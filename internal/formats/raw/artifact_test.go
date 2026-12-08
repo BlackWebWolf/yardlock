@@ -25,7 +25,7 @@ func TestChecksumFor(t *testing.T) {
 		{"garbage", "not a hash  tool", "tool", "", true},
 	}
 	for _, c := range cases {
-		got, err := checksumFor([]byte(c.sums), c.file)
+		got, err := ChecksumFor([]byte(c.sums), c.file)
 		if (err != nil) != c.err || got != c.want {
 			t.Errorf("%s: got %q, %v want %q err=%v", c.name, got, err, c.want, c.err)
 		}

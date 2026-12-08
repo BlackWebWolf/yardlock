@@ -122,12 +122,12 @@ func sri(b []byte) string {
 func TestSHA512FromSRI(t *testing.T) {
 	data := []byte("hello")
 	s := sha512.Sum512(data)
-	got, err := sha512FromSRI("sha1-AAAA " + sri(data) + "?opt")
+	got, err := SHA512FromSRI("sha1-AAAA " + sri(data) + "?opt")
 	if err != nil || !bytes.Equal(got, s[:]) {
 		t.Fatalf("got %x, %v", got, err)
 	}
 	for _, bad := range []string{"", "sha1-AAAA", "sha512-!!!", "sha512-AAAA"} {
-		if _, err := sha512FromSRI(bad); !errors.Is(err, ErrIntegrity) {
+		if _, err := SHA512FromSRI(bad); !errors.Is(err, ErrIntegrity) {
 			t.Errorf("%q: %v", bad, err)
 		}
 	}
@@ -143,7 +143,7 @@ func TestIntegrityTransport(t *testing.T) {
 		_, _ = w.Write(data)
 	}))
 	t.Cleanup(srv.Close)
-	want, _ := sha512FromSRI(sri(data))
+	want, _ := SHA512FromSRI(sri(data))
 	c := http.Client{Transport: integrityTransport{base: http.DefaultTransport}}
 	get := func(path string, withWant bool) error {
 		ctx := context.Background()

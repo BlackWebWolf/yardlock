@@ -27,6 +27,8 @@ type Config struct {
 	HTTP *http.Client
 	// BaseURL builds request_url when AdapterDeps.RequestURL is nil.
 	BaseURL string
+	// Provenance, when set, stores the publisher checksum, signature and key of each fetched file.
+	Provenance core.ProvenanceRecorder
 }
 
 type Adapter struct {

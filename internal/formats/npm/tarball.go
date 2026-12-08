@@ -119,7 +119,7 @@ func (a *Adapter) FetchUpstream(ctx context.Context, k core.VersionKey) (core.Up
 	if u, err := url.Parse(ver.Dist.Tarball); err != nil || (u.Scheme != "http" && u.Scheme != "https") {
 		return core.UpstreamVersion{}, fmt.Errorf("%w: %s@%s: bad dist.tarball", core.ErrUpstream, name, k.Version)
 	}
-	want, err := sha512FromSRI(ver.Dist.Integrity)
+	want, err := SHA512FromSRI(ver.Dist.Integrity)
 	if err != nil {
 		return core.UpstreamVersion{}, fmt.Errorf("%s@%s: %w", name, k.Version, err)
 	}
@@ -154,6 +154,20 @@ func (a *Adapter) FetchUpstream(ctx context.Context, k core.VersionKey) (core.Up
 	})
 	if err != nil {
 		return core.UpstreamVersion{}, err
+	}
+	if a.cfg.Provenance != nil {
+		keys, err := json.Marshal(struct {
+			Keys []RegistryKey `json:"keys"`
+		}{a.cfg.Keys})
+		if err != nil {
+			return core.UpstreamVersion{}, err
+		}
+		if err := a.cfg.Provenance.RecordProvenance(ctx, v.ID,
+			core.ProvenanceInput{Kind: core.ProvNPMVersion, SourceURL: a.cl.PackumentURL(name), Data: raw},
+			core.ProvenanceInput{Kind: core.ProvNPMRegistryKeys, SourceURL: a.cl.Base + "/-/npm/v1/keys", Data: keys},
+		); err != nil {
+			return core.UpstreamVersion{}, fmt.Errorf("record provenance: %w", err)
+		}
 	}
 	out := core.UpstreamVersion{
 		Name: k.Version, PublishedAt: published,

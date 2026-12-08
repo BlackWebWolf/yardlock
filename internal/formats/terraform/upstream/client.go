@@ -82,6 +82,14 @@ type Download struct {
 	SigningKeyID  string
 	SigningKeyFpr string
 	FirstSighting bool
+
+	// Verified material, for persistence by the caller.
+	SHA256SUMS   []byte
+	Signature    []byte
+	SigningKeys  []string // ASCII-armored keys the registry supplied
+	InfoURL      string
+	ShasumsURL   string
+	SignatureURL string
 }
 
 type downloadInfo struct {
@@ -230,19 +238,21 @@ func (c *Client) Fetch(ctx context.Context, namespace, typ, version string, p Pl
 		return nil, err
 	}
 	var keyring openpgp.EntityList
+	var armored []string
 	for _, k := range info.SigningKeys.GPG {
+		armored = append(armored, k.ASCIIArmor)
 		el, err := openpgp.ReadArmoredKeyRing(strings.NewReader(k.ASCIIArmor))
 		if err != nil {
 			return nil, fmt.Errorf("%w: unreadable signing key: %v", ErrSignature, err)
 		}
 		keyring = append(keyring, el...)
 	}
-	signer, err := verifySig(keyring, sums, sig)
+	signer, err := VerifySignature(keyring, bytes.NewReader(sums), sig)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrSignature, err)
 	}
 
-	listed, ok := parseSums(sums)[info.Filename]
+	listed, ok := ParseSums(sums)[info.Filename]
 	if !ok {
 		return nil, fmt.Errorf("%w: %s not listed in SHA256SUMS", core.ErrDigestMismatch, info.Filename)
 	}
@@ -273,6 +283,12 @@ func (c *Client) Fetch(ctx context.Context, namespace, typ, version string, p Pl
 		SigningKeyID:  signer.PrimaryKey.KeyIdString(),
 		SigningKeyFpr: fpr,
 		FirstSighting: first,
+		SHA256SUMS:    sums,
+		Signature:     sig,
+		SigningKeys:   armored,
+		InfoURL:       u,
+		ShasumsURL:    info.ShasumsURL,
+		SignatureURL:  info.ShasumsSig,
 	}, nil
 }
 
@@ -310,17 +326,19 @@ func (c *Client) stream(ctx context.Context, u string, dst io.Writer) (int64, st
 	return n, hex.EncodeToString(h.Sum(nil)), nil
 }
 
-func verifySig(keyring openpgp.EntityList, signed, sig []byte) (*openpgp.Entity, error) {
+// VerifySignature checks a detached (armored or binary) signature and returns the signer.
+func VerifySignature(keyring openpgp.EntityList, signed io.Reader, sig []byte) (*openpgp.Entity, error) {
 	if len(keyring) == 0 {
 		return nil, errors.New("registry supplied no signing keys")
 	}
 	if bytes.HasPrefix(bytes.TrimSpace(sig), []byte("-----BEGIN")) {
-		return openpgp.CheckArmoredDetachedSignature(keyring, bytes.NewReader(signed), bytes.NewReader(sig), nil)
+		return openpgp.CheckArmoredDetachedSignature(keyring, signed, bytes.NewReader(sig), nil)
 	}
-	return openpgp.CheckDetachedSignature(keyring, bytes.NewReader(signed), bytes.NewReader(sig), nil)
+	return openpgp.CheckDetachedSignature(keyring, signed, bytes.NewReader(sig), nil)
 }
 
-func parseSums(b []byte) map[string]string {
+// ParseSums maps file name to lower-case sha256 from SHA256SUMS content.
+func ParseSums(b []byte) map[string]string {
 	m := map[string]string{}
 	for line := range strings.SplitSeq(string(b), "\n") {
 		if f := strings.Fields(line); len(f) == 2 {

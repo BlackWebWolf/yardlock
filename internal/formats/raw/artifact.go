@@ -70,8 +70,8 @@ func fileName(u string) (string, error) {
 	return n, nil
 }
 
-// checksumFor extracts the hash listed for file; a lone bare hash applies to any file.
-func checksumFor(sums []byte, file string) (string, error) {
+// ChecksumFor extracts the hash listed for file; a lone bare hash applies to any file.
+func ChecksumFor(sums []byte, file string) (string, error) {
 	var bare string
 	lines := 0
 	for line := range strings.SplitSeq(string(sums), "\n") {

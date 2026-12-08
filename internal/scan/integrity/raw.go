@@ -3,15 +3,14 @@ package integrity
 import (
 	"bytes"
 	"context"
-	"encoding/hex"
-	"fmt"
 	"io"
-	"path"
 	"strings"
 
 	"github.com/ProtonMail/go-crypto/openpgp"
 
 	"github.com/BlackWebWolf/yardlock/internal/core"
+	"github.com/BlackWebWolf/yardlock/internal/formats/raw"
+	"github.com/BlackWebWolf/yardlock/internal/formats/terraform/upstream"
 )
 
 // RawMaterial is the publisher verification data of one raw file. At least one of
@@ -50,7 +49,7 @@ func (s *Scanner) raw(ctx context.Context, a core.Artifact, sums map[string]hash
 }
 
 func (*Scanner) rawChecksum(f core.VersionFile, m RawMaterial, sums map[string]hashes, rep *report) {
-	want, err := checksumFor(m.Checksums, f.Path)
+	want, err := raw.ChecksumFor(m.Checksums, f.Path)
 	if err != nil {
 		rep.fail(RuleChecksum, f.Path, "%v", err)
 		return
@@ -84,38 +83,7 @@ func (*Scanner) rawSignature(ctx context.Context, a core.Artifact, f core.Versio
 		defer func() { _ = rc.Close() }()
 		signed = rc
 	}
-	if _, err := checkDetached(ring, signed, m.Signature); err != nil {
+	if _, err := upstream.VerifySignature(ring, signed, m.Signature); err != nil {
 		rep.fail(RuleSig, f.Path, "publisher signature: %v", err)
 	}
-}
-
-func checksumFor(sums []byte, file string) (string, error) {
-	var bare string
-	lines := 0
-	for line := range strings.SplitSeq(string(sums), "\n") {
-		f := strings.Fields(line)
-		switch {
-		case len(f) == 0:
-		case len(f) == 1 && isHash(f[0]):
-			bare = strings.ToLower(f[0])
-			lines++
-		case len(f) == 2 && isHash(f[0]):
-			lines++
-			if path.Base(strings.TrimPrefix(f[1], "*")) == file {
-				return strings.ToLower(f[0]), nil
-			}
-		}
-	}
-	if bare != "" && lines == 1 {
-		return bare, nil
-	}
-	return "", fmt.Errorf("no publisher checksum for %s", file)
-}
-
-func isHash(s string) bool {
-	if len(s) != 64 && len(s) != 128 {
-		return false
-	}
-	_, err := hex.DecodeString(s)
-	return err == nil
 }

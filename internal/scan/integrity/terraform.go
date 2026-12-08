@@ -3,14 +3,13 @@ package integrity
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
-	"io"
 	"strings"
 
 	"github.com/ProtonMail/go-crypto/openpgp"
 
 	"github.com/BlackWebWolf/yardlock/internal/core"
+	"github.com/BlackWebWolf/yardlock/internal/formats/terraform/upstream"
 )
 
 // TerraformMaterial is what the upstream client verified at fetch time.
@@ -52,7 +51,7 @@ func (s *Scanner) terraform(ctx context.Context, a core.Artifact, sums map[strin
 		}
 		ring = append(ring, el...)
 	}
-	signer, err := checkDetached(ring, bytes.NewReader(m.SHA256SUMS), m.Signature)
+	signer, err := upstream.VerifySignature(ring, bytes.NewReader(m.SHA256SUMS), m.Signature)
 	if err != nil {
 		rep.fail(RuleSig, loc, "SHA256SUMS signature: %v", err)
 		return nil
@@ -61,12 +60,7 @@ func (s *Scanner) terraform(ctx context.Context, a core.Artifact, sums map[strin
 	if !containsFold(m.PinnedFingerprints, fpr) {
 		rep.fail(RuleKey, loc, "signed by %s, pinned %s", fpr, strings.Join(m.PinnedFingerprints, ","))
 	}
-	listed := map[string]string{}
-	for line := range strings.SplitSeq(string(m.SHA256SUMS), "\n") {
-		if f := strings.Fields(line); len(f) == 2 {
-			listed[strings.TrimPrefix(f[1], "*")] = strings.ToLower(f[0])
-		}
-	}
+	listed := upstream.ParseSums(m.SHA256SUMS)
 	for _, f := range a.Files {
 		h, ok := sums[f.Path]
 		if !ok {
@@ -81,16 +75,6 @@ func (s *Scanner) terraform(ctx context.Context, a core.Artifact, sums map[strin
 		}
 	}
 	return nil
-}
-
-func checkDetached(ring openpgp.EntityList, signed io.Reader, sig []byte) (*openpgp.Entity, error) {
-	if len(ring) == 0 {
-		return nil, errors.New("no signing keys")
-	}
-	if bytes.HasPrefix(bytes.TrimSpace(sig), []byte("-----BEGIN")) {
-		return openpgp.CheckArmoredDetachedSignature(ring, signed, bytes.NewReader(sig), nil)
-	}
-	return openpgp.CheckDetachedSignature(ring, signed, bytes.NewReader(sig), nil)
 }
 
 func containsFold(ss []string, s string) bool {

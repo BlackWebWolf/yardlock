@@ -2,6 +2,8 @@ package terraform
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -29,19 +31,65 @@ func (a *Adapter) FetchUpstream(ctx context.Context, k core.VersionKey) (core.Up
 		if v.Version != k.Version {
 			continue
 		}
+		var versionID core.ID
 		for _, p := range v.Platforms {
-			f, err := a.fetchPlatform(ctx, ns, typ, k.Version, p)
+			f, dl, err := a.fetchPlatform(ctx, ns, typ, k.Version, p)
 			if err != nil {
 				return uv, err
 			}
 			uv.Files = append(uv.Files, f)
+			if a.cfg.Provenance == nil {
+				continue
+			}
+			if versionID == 0 {
+				if versionID, err = a.discover(ctx, k); err != nil {
+					return uv, err
+				}
+			}
+			if err := a.cfg.Provenance.RecordProvenance(ctx, versionID, provenanceInputs(dl)...); err != nil {
+				return uv, fmt.Errorf("record provenance: %w", err)
+			}
+			if kd, ok := a.cfg.Upstream.Keys.(KeyDigester); ok {
+				sum := sha256.Sum256(keysBlob(dl))
+				if err := kd.SetKeyDigest(ctx, ns, dl.SigningKeyFpr, core.Digest("sha256:"+hex.EncodeToString(sum[:]))); err != nil {
+					return uv, fmt.Errorf("record signing key digest: %w", err)
+				}
+			}
 		}
 		return uv, nil
 	}
 	return uv, fmt.Errorf("%w: %s", core.ErrNotFound, k)
 }
 
-func (a *Adapter) fetchPlatform(ctx context.Context, ns, typ, version string, p upstream.Platform) (core.VersionFile, error) {
+func (a *Adapter) discover(ctx context.Context, k core.VersionKey) (core.ID, error) {
+	if _, err := a.deps.Catalog.UpsertPackage(ctx, k.Ref, a.cfg.Upstream.Base); err != nil {
+		return 0, err
+	}
+	v, err := a.deps.Catalog.DiscoverVersion(ctx, core.Version{Ref: k.Ref, Name: k.Version})
+	return v.ID, err
+}
+
+// KeyDigester is implemented by key stores that also record the digest of the armored key material.
+type KeyDigester interface {
+	SetKeyDigest(ctx context.Context, namespace, fingerprint string, d core.Digest) error
+}
+
+// keysBlob is the stored form of tf_signing_key: a JSON array of armored keys.
+func keysBlob(dl *upstream.Download) []byte {
+	b, _ := json.Marshal(dl.SigningKeys)
+	return b
+}
+
+func provenanceInputs(dl *upstream.Download) []core.ProvenanceInput {
+	keys := keysBlob(dl)
+	return []core.ProvenanceInput{
+		{Kind: core.ProvTFShasums, SourceURL: dl.ShasumsURL, Data: dl.SHA256SUMS},
+		{Kind: core.ProvTFShasumsSig, SourceURL: dl.SignatureURL, Data: dl.Signature},
+		{Kind: core.ProvTFSigningKey, SourceURL: dl.InfoURL, Data: keys},
+	}
+}
+
+func (a *Adapter) fetchPlatform(ctx context.Context, ns, typ, version string, p upstream.Platform) (core.VersionFile, *upstream.Download, error) {
 	pr, pw := io.Pipe()
 	type putResult struct {
 		info core.BlobInfo
@@ -57,16 +105,16 @@ func (a *Adapter) fetchPlatform(ctx context.Context, ns, typ, version string, p 
 	_ = pw.CloseWithError(err)
 	res := <-done
 	if err != nil {
-		return core.VersionFile{}, err
+		return core.VersionFile{}, nil, err
 	}
 	if res.err != nil {
-		return core.VersionFile{}, res.err
+		return core.VersionFile{}, nil, res.err
 	}
 	d := core.Digest("sha256:" + dl.SHA256)
 	if res.info.Digest != d {
-		return core.VersionFile{}, fmt.Errorf("%w: stored %s, verified %s", core.ErrDigestMismatch, res.info.Digest, d)
+		return core.VersionFile{}, nil, fmt.Errorf("%w: stored %s, verified %s", core.ErrDigestMismatch, res.info.Digest, d)
 	}
-	return core.VersionFile{Path: dl.Filename, Digest: d, Size: dl.Size, MediaType: "application/zip"}, nil
+	return core.VersionFile{Path: dl.Filename, Digest: d, Size: dl.Size, MediaType: "application/zip"}, dl, nil
 }
 
 // FilterMetadata keeps only approved versions in a registry "versions" document.

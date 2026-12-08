@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 
 	"github.com/BlackWebWolf/yardlock/internal/core"
 	"github.com/BlackWebWolf/yardlock/internal/pinning"
@@ -51,21 +52,25 @@ func (a *Adapter) fetchFile(ctx context.Context, art *Artifact, v core.Version, 
 	}
 
 	var want string
+	var sums, sig []byte
+	sumsURL, sigURL := expand(art.Checksum, v.Name, p), expand(art.Signature, v.Name, p)
+	if art.Signature != "" {
+		var err error
+		if sig, err = a.small(ctx, sigURL); err != nil {
+			return core.VersionFile{}, err
+		}
+	}
 	if art.Checksum != "" {
-		sums, err := a.small(ctx, expand(art.Checksum, v.Name, p))
-		if err != nil {
+		var err error
+		if sums, err = a.small(ctx, sumsURL); err != nil {
 			return core.VersionFile{}, err
 		}
 		if art.Signature != "" {
-			sig, err := a.small(ctx, expand(art.Signature, v.Name, p))
-			if err != nil {
-				return core.VersionFile{}, err
-			}
 			if err := art.verifySig(sums, sig); err != nil {
 				return core.VersionFile{}, err
 			}
 		}
-		if want, err = checksumFor(sums, name); err != nil {
+		if want, err = ChecksumFor(sums, name); err != nil {
 			return core.VersionFile{}, err
 		}
 	}
@@ -76,15 +81,24 @@ func (a *Adapter) fetchFile(ctx context.Context, art *Artifact, v core.Version, 
 	case len(want) == 64:
 		opts = append(opts, pinning.WithExpected(core.Digest("sha256:"+want)))
 	case want != "" || art.Signature != "":
-		verify, err := a.verifier(ctx, art, v, p, want)
-		if err != nil {
-			return core.VersionFile{}, err
-		}
-		opts = append(opts, pinning.WithVerify(verify))
+		opts = append(opts, pinning.WithVerify(a.verifier(art, sig, want)))
 	}
 	res, err := a.cfg.Fetcher.Fetch(ctx, req, opts...)
 	if err != nil {
 		return core.VersionFile{}, err
+	}
+	if a.cfg.Provenance != nil {
+		in := []core.ProvenanceInput{
+			{Kind: core.ProvRawChecksum, Name: name, SourceURL: sumsURL, Data: sums},
+			{Kind: core.ProvRawSignature, Name: name, SourceURL: sigURL, Data: sig},
+		}
+		if art.Signature != "" {
+			in = append(in, core.ProvenanceInput{Kind: core.ProvRawPublisherKey, Data: []byte(art.PublisherKey)})
+		}
+		in = slices.DeleteFunc(in, func(p core.ProvenanceInput) bool { return len(p.Data) == 0 })
+		if err := a.cfg.Provenance.RecordProvenance(ctx, v.ID, in...); err != nil {
+			return core.VersionFile{}, fmt.Errorf("record provenance: %w", err)
+		}
 	}
 	return core.VersionFile{
 		VersionID: v.ID, Path: name, Digest: res.Info.Digest, Size: res.Info.Size, MediaType: req.MediaType,
@@ -92,7 +106,7 @@ func (a *Adapter) fetchFile(ctx context.Context, art *Artifact, v core.Version, 
 }
 
 // verifier covers what cannot be known before download: sha512 checksums and signatures of the artifact itself.
-func (a *Adapter) verifier(ctx context.Context, art *Artifact, v core.Version, p Platform, want string) (pinning.VerifyFunc, error) {
+func (*Adapter) verifier(art *Artifact, sig []byte, want string) pinning.VerifyFunc {
 	if want != "" {
 		return func(r io.Reader, _ int64) error {
 			h := hasher(len(want))
@@ -103,11 +117,7 @@ func (a *Adapter) verifier(ctx context.Context, art *Artifact, v core.Version, p
 				return fmt.Errorf("%w: publisher checksum %s, bytes hash to %s", core.ErrDigestMismatch, want, got)
 			}
 			return nil
-		}, nil
-	}
-	sig, err := a.small(ctx, expand(art.Signature, v.Name, p))
-	if err != nil {
-		return nil, err
+		}
 	}
 	return func(r io.Reader, _ int64) error {
 		body, err := io.ReadAll(r)
@@ -115,7 +125,7 @@ func (a *Adapter) verifier(ctx context.Context, art *Artifact, v core.Version, p
 			return err
 		}
 		return art.verifySig(body, sig)
-	}, nil
+	}
 }
 
 func (a *Adapter) small(ctx context.Context, u string) ([]byte, error) {
