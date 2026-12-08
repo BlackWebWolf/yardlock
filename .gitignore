@@ -1,0 +1,8 @@
+/bin/
+/dist/
+*.test
+*.out
+coverage.*
+.env
+node_modules/
+.DS_Store
