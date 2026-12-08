@@ -250,7 +250,7 @@ func TestUpstreamMovedTagAndServing(t *testing.T) {
 	first, err := u.ad.FetchUpstream(ctx, u.key("v1"))
 	ok(t, err)
 	u.approve(must(u.cat.GetVersion(ctx, u.key(first.Name))), "prod")
-	repoPath := "/v2/" + logicalHost + "/" + fakeupstream.OCIRepo
+	repoPath := "/v2/prod/" + logicalHost + "/" + fakeupstream.OCIRepo
 
 	run(t, "approved but unpromoted blobs are not served", func(t *testing.T) {
 		for _, p := range []string{"/manifests/v1", "/manifests/" + first.Name} {
@@ -274,7 +274,7 @@ func TestUpstreamMovedTagAndServing(t *testing.T) {
 			ok(t, u.blobs.Promote(ctx, f.Digest))
 		}
 		srvHost := strings.TrimPrefix(u.srv.URL, "http://")
-		ref := must(name.ParseReference(srvHost + "/" + logicalHost + "/" + fakeupstream.OCIRepo + ":v1"))
+		ref := must(name.ParseReference(srvHost + "/prod/" + logicalHost + "/" + fakeupstream.OCIRepo + ":v1"))
 		got := must(remote.Image(ref))
 		want := must(remote.Image(u.fake.Ref("v1")))
 		if string(must(got.RawManifest())) != string(must(want.RawManifest())) {
