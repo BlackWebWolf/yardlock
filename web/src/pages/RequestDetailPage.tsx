@@ -8,10 +8,10 @@ import {
   promoteVersion,
   type Feed,
   type RequestDetail,
-  type RequestExtras,
 } from '../api/client'
 import { useMe } from '../api/me'
 import { DecisionDialog } from '../components/DecisionDialog'
+import { KindBadge } from '../components/KindBadge'
 import { ScanEvidence } from '../components/ScanEvidence'
 import { canDecide, isOwn, promotionTargets } from '../lib/requests'
 import { fmtDate } from '../lib/time'
@@ -55,7 +55,6 @@ export function RequestDetailPage() {
   if (failed) return <p role="alert">Could not load the request.</p>
   if (!req) return <p>Loading…</p>
 
-  const extras = req as RequestDetail & RequestExtras
   const decidable = canDecide(req, me)
 
   const post = async (e: React.FormEvent) => {
@@ -105,16 +104,18 @@ export function RequestDetailPage() {
         <dd>{req.feeds.join(', ')}</dd>
         <dt>Created</dt>
         <dd>{fmtDate(req.created_at)}</dd>
-        {extras.kind && (
+        {req.kind && req.kind !== 'normal' && (
           <>
             <dt>Kind</dt>
-            <dd>{extras.kind}</dd>
+            <dd>
+              <KindBadge kind={req.kind} />
+            </dd>
           </>
         )}
-        {extras.expires_at && (
+        {req.expires_at && (
           <>
             <dt>Expires</dt>
-            <dd>{fmtDate(extras.expires_at)}</dd>
+            <dd>{fmtDate(req.expires_at)}</dd>
           </>
         )}
         <dt>Justification</dt>

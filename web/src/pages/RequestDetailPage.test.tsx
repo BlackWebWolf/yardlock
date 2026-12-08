@@ -65,4 +65,22 @@ describe('RequestDetailPage', () => {
     expect(await screen.findByText('hashicorp/aws 5.81.0 promoted to prod.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Promote/ })).not.toBeInTheDocument()
   })
+
+  it('shows the break-glass badge, and kind and expiry of seed requests, from typed fields', async () => {
+    const first = renderAs('alice', 104)
+    const bg = await screen.findByText('Kind')
+    expect(bg.nextElementSibling).toHaveTextContent('break-glass')
+    expect(screen.getByText('INC-4711 prod outage, patched lodash needed now')).toBeInTheDocument()
+    first.unmount()
+    renderAs('alice', 105)
+    const kind = await screen.findByText('Kind')
+    expect(kind.nextElementSibling).toHaveTextContent('seed')
+    expect(screen.getByText('Expires').nextElementSibling).toHaveTextContent('2027-06-01')
+  })
+
+  it('shows no kind row for a normal request', async () => {
+    renderAs('alice', 101)
+    await screen.findByText('Request #101')
+    expect(screen.queryByText('Kind')).not.toBeInTheDocument()
+  })
 })

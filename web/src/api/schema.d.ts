@@ -88,6 +88,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/packages/{format}/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getPackage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/packages/{format}/{name}/versions": {
         parameters: {
             query?: never;
@@ -113,8 +129,25 @@ export interface paths {
         };
         get: operations["listRequests"];
         put?: never;
-        /** @description Request approval of one version or a batch into one or more feeds. */
+        /** @description Request approval of one version or a batch into one or more feeds. kind break_glass needs a non-empty reason and is flagged in audit (request.break_glass) and notifications; it still needs an approver other than the requester. */
         post: operations["createRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/requests/parse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Parses a dependency manifest (package-lock.json, npm-shrinkwrap.json, .terraform.lock.hcl, yardlock-tools.yaml, Dockerfile or image YAML) with the same parser as the CLI and returns the distinct items and parser warnings. Nothing is created; submit the items with createRequest (at most 500 per request). The file is at most 5 MiB (413 above). Send multipart/form-data with a `file` part (its filename selects the format), or the raw bytes with `filename` in the query. */
+        post: operations["parseLockfile"];
         delete?: never;
         options?: never;
         head?: never;
@@ -210,6 +243,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/approvals/queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Undecided items of requests in needs_review whose every target feed the caller approves (Me.approver_feeds), oldest item first. The caller's own requests are never listed. Callers who approve no feed, and pipelines, get an empty list. */
+        get: operations["approvalQueue"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/approvals/promotable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Approved, unexpired versions that hold an active approval in the `promotes_from` feed of `feed` and none in `feed` itself, longest in the source feed first. 403 unless the caller approves `feed`; 400 if `feed` has no promotes_from. */
+        get: operations["promotableVersions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/feeds": {
         parameters: {
             query?: never;
@@ -267,6 +334,74 @@ export interface paths {
             cookie?: never;
         };
         get: operations["verifyAudit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/audit/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Audit events newest first, filtered; same group restriction as /audit/export. */
+        get: operations["listAuditEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/stats/blocked": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Most-blocked package versions ("not approved" responses from format adapters), most first. */
+        get: operations["blockedStats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/stats/expiring": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Approved versions whose global expiry falls within `within` from now, soonest first. */
+        get: operations["expiringStats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/stats/scans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Recent scan runs across all packages, newest first. */
+        get: operations["scanStats"];
         put?: never;
         post?: never;
         delete?: never;
@@ -355,7 +490,56 @@ export interface components {
             expires_at?: string | null;
             feeds?: components["schemas"]["FeedApproval"][];
             aliases?: string[];
+            /** @description Most recent served pull from any feed; null if never pulled. */
+            last_pulled?: components["schemas"]["PullSummary"] | null;
+            /** @description Latest finished scan (listPackageVersions, approvalQueue and promotableVersions only); null if never scanned. */
+            scan?: components["schemas"]["ScanSummary"] | null;
         };
+        PullSummary: {
+            /** Format: date-time */
+            at: string;
+            feed: string;
+            /** @description Subject of the puller; null for anonymous. */
+            principal: string | null;
+        };
+        ScanSummary: {
+            scanner: string;
+            /** @enum {string} */
+            status: "pass" | "warn" | "fail" | "error";
+            summary?: string;
+            /** @description Number of findings. */
+            findings: number;
+            max_severity: components["schemas"]["Severity"];
+            /** Format: date-time */
+            finished_at: string;
+        };
+        ScanRunSummary: components["schemas"]["ScanSummary"] & {
+            /** Format: int64 */
+            version_id: number;
+            format: components["schemas"]["Format"];
+            package: string;
+            version: string;
+        };
+        BlockedStat: {
+            feed: string;
+            format: components["schemas"]["Format"];
+            package: string;
+            /** @description As requested; empty for metadata requests. */
+            version: string;
+            /** Format: int64 */
+            count: number;
+            /**
+             * Format: int64
+             * @description Distinct authenticated callers.
+             */
+            principals: number;
+            /** Format: date-time */
+            first_at: string;
+            /** Format: date-time */
+            last_at: string;
+        };
+        /** @enum {string} */
+        RequestKind: "normal" | "seed" | "break_glass";
         VersionRef: {
             format: components["schemas"]["Format"];
             package: string;
@@ -366,7 +550,14 @@ export interface components {
             items: components["schemas"]["VersionRef"][];
             /** @description Target feeds shared by all items. */
             feeds: string[];
+            /** @description Required (non-blank) for kind break_glass. */
             reason?: string;
+            kind?: components["schemas"]["RequestKind"];
+            /**
+             * Format: date-time
+             * @description Upper bound for the global expiry of approvals from this request (seed plans set it); the earliest target-feed default still wins when sooner. Must be in the future.
+             */
+            expires_at?: string | null;
         };
         Outcome: {
             kind: components["schemas"]["OutcomeKind"];
@@ -394,11 +585,51 @@ export interface components {
             /** @description Target feeds shared by all items. */
             feeds: string[];
             status: components["schemas"]["RequestStatus"];
+            kind?: components["schemas"]["RequestKind"];
+            /**
+             * Format: date-time
+             * @description See CreateRequest.expires_at.
+             */
+            expires_at?: string | null;
             items: components["schemas"]["RequestItem"][];
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
             updated_at?: string;
+        };
+        ParseWarning: {
+            /** @description Entry the warning is about, when known. */
+            source?: string;
+            message: string;
+        };
+        ParseResult: {
+            filename: string;
+            /** @description Distinct items; may exceed the 500-item limit of createRequest, so split before submitting. */
+            items: components["schemas"]["VersionRef"][];
+            warnings: components["schemas"]["ParseWarning"][];
+        };
+        /** @description One undecided request item with its request context; item.version.scan and item.outcome hold the evidence. */
+        QueueItem: {
+            /** Format: int64 */
+            request_id: number;
+            requester: components["schemas"]["Principal"];
+            kind: components["schemas"]["RequestKind"];
+            reason?: string;
+            feeds: string[];
+            /** Format: date-time */
+            expires_at?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            item: components["schemas"]["RequestItem"];
+        };
+        PromotableVersion: {
+            version: components["schemas"]["Version"];
+            source_feed: string;
+            /**
+             * Format: date-time
+             * @description When the version was approved in the source feed.
+             */
+            in_source_since: string;
         };
         Finding: {
             id: string;
@@ -669,6 +900,33 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getPackage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                format: components["schemas"]["Format"];
+                /** @description URL-encoded package name (e.g. hashicorp%2Faws, %40scope%2Fpkg). */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Package */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Package"];
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
     listPackageVersions: {
         parameters: {
             query?: {
@@ -709,6 +967,8 @@ export interface operations {
             query?: {
                 /** @description Subject; "me" for the caller. */
                 requester?: string;
+                /** @description Only requests that target this feed (404 if the feed does not exist). */
+                feed?: string;
                 status?: components["schemas"]["RequestStatus"][];
                 limit?: components["parameters"]["Limit"];
                 cursor?: components["parameters"]["Cursor"];
@@ -737,7 +997,10 @@ export interface operations {
     createRequest: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Required on cookie-authenticated state-changing requests (ADR 0008); any non-empty value, the UI sends "1". */
+                "X-Yardlock-CSRF"?: components["parameters"]["CSRF"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -758,6 +1021,43 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    parseLockfile: {
+        parameters: {
+            query?: {
+                /** @description Required for a raw body; fallback for a multipart file part without a filename. */
+                filename?: string;
+            };
+            header?: {
+                /** @description Required on cookie-authenticated state-changing requests (ADR 0008); any non-empty value, the UI sends "1". */
+                "X-Yardlock-CSRF"?: components["parameters"]["CSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /** Format: binary */
+                    file: string;
+                };
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description Parsed items */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ParseResult"];
+                };
+            };
+            400: components["responses"]["Error"];
+            413: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };
@@ -788,7 +1088,10 @@ export interface operations {
     decideRequest: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Required on cookie-authenticated state-changing requests (ADR 0008); any non-empty value, the UI sends "1". */
+                "X-Yardlock-CSRF"?: components["parameters"]["CSRF"];
+            };
             path: {
                 id: components["parameters"]["RequestID"];
             };
@@ -817,7 +1120,10 @@ export interface operations {
     addComment: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Required on cookie-authenticated state-changing requests (ADR 0008); any non-empty value, the UI sends "1". */
+                "X-Yardlock-CSRF"?: components["parameters"]["CSRF"];
+            };
             path: {
                 id: components["parameters"]["RequestID"];
             };
@@ -846,7 +1152,10 @@ export interface operations {
     revokeVersion: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Required on cookie-authenticated state-changing requests (ADR 0008); any non-empty value, the UI sends "1". */
+                "X-Yardlock-CSRF"?: components["parameters"]["CSRF"];
+            };
             path: {
                 id: number;
             };
@@ -876,7 +1185,10 @@ export interface operations {
     promoteVersion: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Required on cookie-authenticated state-changing requests (ADR 0008); any non-empty value, the UI sends "1". */
+                "X-Yardlock-CSRF"?: components["parameters"]["CSRF"];
+            };
             path: {
                 id: number;
             };
@@ -903,6 +1215,64 @@ export interface operations {
             };
             403: components["responses"]["Error"];
             409: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    approvalQueue: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Queue */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["QueueItem"][];
+                        next_cursor?: string;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    promotableVersions: {
+        parameters: {
+            query: {
+                /** @description Target feed. */
+                feed: string;
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Promotable versions */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["PromotableVersion"][];
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };
@@ -1003,6 +1373,136 @@ export interface operations {
                     };
                 };
             };
+            default: components["responses"]["Error"];
+        };
+    };
+    listAuditEvents: {
+        parameters: {
+            query?: {
+                /** @description Action, e.g. request.break_glass. */
+                type?: string;
+                /** @description Principal subject. */
+                actor?: string;
+                /** @description Events whose subject is this version. */
+                version_id?: number;
+                /** @description Events whose subject is this request. */
+                request_id?: number;
+                /** @description Inclusive lower bound on at. */
+                from?: string;
+                /** @description Exclusive upper bound on at. */
+                to?: string;
+                limit?: components["parameters"]["Limit"];
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Matching events */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["AuditEvent"][];
+                        next_cursor?: string;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    blockedStats: {
+        parameters: {
+            query?: {
+                feed?: string;
+                since?: string;
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Aggregated blocked fetches */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["BlockedStat"][];
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    expiringStats: {
+        parameters: {
+            query?: {
+                /** @description "<n>d" or a Go duration such as "36h"; default 14d, at most 3650d. */
+                within?: string;
+                /** @description Only versions active in this feed. */
+                feed?: string;
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Expiring versions */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Version"][];
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    scanStats: {
+        parameters: {
+            query?: {
+                status?: ("pass" | "warn" | "fail" | "error")[];
+                /** @description Lower bound on finished_at. */
+                since?: string;
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Scan runs */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["ScanRunSummary"][];
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };

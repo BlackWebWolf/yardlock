@@ -148,10 +148,16 @@ func (e *env) do(who caller, method, path string, body any, invalidInput ...bool
 		raw, err = json.Marshal(body)
 		noErr(e.t, err)
 	}
+	return e.send(who, method, path, "application/json", raw, invalidInput...)
+}
+
+// send is do with an explicit content type and raw body.
+func (e *env) send(who caller, method, path, ctype string, raw []byte, invalidInput ...bool) result {
+	e.t.Helper()
 	mk := func() *http.Request {
 		r := httptest.NewRequest(method, "/api/v1"+path, bytes.NewReader(raw))
 		if raw != nil {
-			r.Header.Set("Content-Type", "application/json")
+			r.Header.Set("Content-Type", ctype)
 		}
 		if who != nil {
 			who(e, r)

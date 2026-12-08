@@ -45,7 +45,7 @@ test('revoke flow: reason required, success state, focus handling', async ({ pag
   await expect(page.getByRole('row', { name: /^5\.81\.0/ })).toContainText('dev: revoked 2026-12-08')
 })
 
-test('dashboards render all panels, including the explicit gap', async ({ page }) => {
+test('dashboards render all panels from the stats endpoints', async ({ page }) => {
   await signIn(page, '/dashboards')
   await expect(page.getByRole('table', { name: /expires within 14 days/ })).toBeVisible()
   await expect(page.getByRole('table', { name: /fail or error verdict/ })).toBeVisible()

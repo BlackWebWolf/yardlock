@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { listFeeds, queryRequests, type Feed, type Request, type RequestStatus } from '../api/client'
+import { ExpiryNote, KindBadge } from '../components/KindBadge'
 import { fmtDate } from '../lib/time'
 
 const STATUSES: RequestStatus[] = ['open', 'scanning', 'needs_review', 'decided', 'cancelled']
@@ -19,7 +20,7 @@ export function RequestsPage() {
 
   useEffect(() => {
     const ctl = new AbortController()
-    queryRequests({ status: status ? [status] : undefined, mine }, ctl.signal).then(
+    queryRequests({ status: status ? [status] : undefined, mine, feed: feed || undefined }, ctl.signal).then(
       (r) => {
         setFailed(false)
         setRows(r)
@@ -27,9 +28,9 @@ export function RequestsPage() {
       () => !ctl.signal.aborted && setFailed(true),
     )
     return () => ctl.abort()
-  }, [status, mine])
+  }, [status, mine, feed])
 
-  const shown = rows?.filter((r) => !feed || r.feeds.includes(feed))
+  const shown = rows
 
   return (
     <section>
@@ -78,13 +79,14 @@ export function RequestsPage() {
             {shown.map((r) => (
               <tr key={r.id}>
                 <th scope="row">
-                  <Link to={`/requests/${r.id}`}>#{r.id}</Link>
+                  <Link to={`/requests/${r.id}`}>#{r.id}</Link> <KindBadge kind={r.kind} />
                 </th>
                 <td>{r.requester.display ?? r.requester.subject}</td>
                 <td>{r.feeds.join(', ')}</td>
                 <td>{r.items.length}</td>
                 <td>
                   <span className="badge">{r.status}</span>
+                  <ExpiryNote expiresAt={r.expires_at} />
                 </td>
                 <td>{fmtDate(r.created_at)}</td>
               </tr>

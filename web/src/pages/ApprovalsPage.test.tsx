@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { MemoryRouter } from 'react-router-dom'
-import { afterEach, beforeEach } from 'vitest'
+import { afterEach, beforeEach, vi } from 'vitest'
 import type { Me } from '../api/client'
 import { MeContext } from '../api/me'
 import { decideBehindBack } from '../mocks/handlers'
@@ -27,22 +27,42 @@ afterEach(() => sessionStorage.clear())
 beforeEach(() => sessionStorage.clear())
 
 describe('ApprovalsPage', () => {
-  it('lists pending items in feeds the user approves and shows no approve control for own requests', async () => {
-    // Bob requests prod (request 101); Alice approves prod. Carol approves dev only, so sees nothing for prod.
+  it('lists the queue from /approvals/queue with outcome, scan and kind, and never fetches request lists', async () => {
+    const lists = vi.fn()
+    server.use(http.get('*/api/v1/requests', () => (lists(), HttpResponse.json({ items: [] }))))
     renderAs('alice')
     const table = await screen.findByRole('table', { name: /awaiting a decision/ })
     expect(within(table).getByRole('button', { name: 'Review hashicorp/aws 5.82.0 in request 101' })).toBeInTheDocument()
+    const row = within(table).getByRole('button', { name: 'Review hashicorp/aws 5.82.0 in request 101' }).closest('tr')!
+    expect(row).toHaveTextContent('needs review')
+    expect(row).toHaveTextContent('fail')
+    expect(row).toHaveTextContent('3 findings, max critical')
     expect(within(table).queryByText(/Your request/)).not.toBeInTheDocument()
+    expect(lists).not.toHaveBeenCalled()
   })
 
-  it('shows requests of other feeds only to their approvers', async () => {
-    renderAs('carol')
-    expect(await screen.findByText('Nothing is waiting for your decision.')).toBeInTheDocument()
+  it('marks break-glass and seed requests in the queue', async () => {
+    renderAs('alice')
+    const table = await screen.findByRole('table', { name: /awaiting a decision/ })
+    const breakGlass = within(table).getByRole('button', { name: /^Review .* in request 104$/ }).closest('tr')!
+    expect(within(breakGlass).getByText('break-glass')).toBeInTheDocument()
+    const seed = within(table).getByRole('button', { name: /^Review .* in request 105$/ }).closest('tr')!
+    expect(within(seed).getByText('seed')).toBeInTheDocument()
+    expect(seed).toHaveTextContent('expires 2027-06-01')
   })
 
-  it('has no approve action for a requester who also approves the feed', async () => {
+  it('shows requests only to their approvers and never to their requester', async () => {
+    renderAs('carol') // approves dev only: sees the dev seed request, not the prod ones, and not her own break-glass request
+    const table = await screen.findByRole('table', { name: /awaiting a decision/ })
+    expect(within(table).getAllByRole('button', { name: /^Review / })).toHaveLength(1)
+    expect(within(table).getByRole('button', { name: /in request 105$/ })).toBeInTheDocument()
+    expect(within(table).queryByRole('button', { name: /in request 101$/ })).not.toBeInTheDocument()
+    expect(within(table).queryByRole('button', { name: /in request 104$/ })).not.toBeInTheDocument()
+  })
+
+  it('has no queue entry for a requester who also approves the feed', async () => {
     sessionStorage.setItem(SESSION_KEY, 'alice')
-    // Alice files her own request through the API and sees it without a review button.
+    // Alice files her own request through the API; the server leaves it out of her queue.
     const res = await fetch('/api/v1/requests', {
       method: 'POST',
       headers: { 'X-Yardlock-CSRF': '1', 'content-type': 'application/json' },
@@ -50,9 +70,30 @@ describe('ApprovalsPage', () => {
     })
     expect(res.status).toBe(201)
     renderAs('alice')
-    const own = await screen.findByText('Your request: someone else must decide')
-    expect(own).toBeInTheDocument()
+    await screen.findByRole('table', { name: /awaiting a decision/ })
     expect(screen.queryByRole('button', { name: /Review hashicorp\/aws 5\.60\.0/ })).not.toBeInTheDocument()
+  })
+
+  it('lists promotable versions from /approvals/promotable with time in source and verdict, then promotes', async () => {
+    renderAs('alice')
+    const user = userEvent.setup()
+    const table = await screen.findByRole('table', { name: /can be promoted/ })
+    const row = within(table).getByRole('button', { name: 'Promote hashicorp/aws 5.81.0 to prod' }).closest('tr')!
+    expect(row).toHaveTextContent('dev')
+    expect(row).toHaveTextContent(/\d+ days/)
+    expect(row).toHaveTextContent('warn')
+    expect(row).toHaveTextContent('2 findings, max low')
+    // Already in prod, so not offered.
+    expect(within(table).queryByRole('button', { name: 'Promote hashicorp/aws 5.80.0 to prod' })).not.toBeInTheDocument()
+    await user.click(within(row).getByRole('button', { name: /^Promote/ }))
+    expect(await screen.findByText('hashicorp/aws 5.81.0 promoted to prod.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Promote hashicorp/aws 5.81.0 to prod' })).not.toBeInTheDocument()
+  })
+
+  it('shows an error when the queue cannot be loaded', async () => {
+    server.use(http.get('*/api/v1/approvals/queue', () => HttpResponse.json({ code: 'internal', message: 'x' }, { status: 500 })))
+    renderAs('alice')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the approval queue.')
   })
 
   it('approves from the dialog with evidence, rule ids and a required reason', async () => {

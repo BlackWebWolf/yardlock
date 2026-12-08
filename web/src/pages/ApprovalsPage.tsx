@@ -1,12 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ApiError, listFeeds, promoteVersion, queryRequests, type Feed, type Request } from '../api/client'
+import {
+  ApiError,
+  approvalQueue,
+  listFeeds,
+  promotableVersions,
+  promoteVersion,
+  type PromotableVersion,
+  type QueueItem,
+} from '../api/client'
 import { useMe } from '../api/me'
 import { DecisionDialog } from '../components/DecisionDialog'
-import { canDecide, isOwn, promotionTargets } from '../lib/requests'
+import { ExpiryNote, KindBadge, ScanBadge } from '../components/KindBadge'
 import { fmtDate } from '../lib/time'
 
-type Load = { pending: Request[]; decided: Request[]; feeds: Feed[] }
+type Load = { queue: QueueItem[]; promotable: { feed: string; source: string; rows: PromotableVersion[] }[] }
+
+const daysSince = (iso: string) => Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000))
 
 export function ApprovalsPage() {
   const me = useMe()
@@ -15,20 +25,29 @@ export function ApprovalsPage() {
   const [deciding, setDeciding] = useState<{ request: number; item: number } | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const noticeRef = useRef<HTMLParagraphElement>(null)
+  const approverFeeds = me?.approver_feeds
 
-  const load = useCallback(async (signal?: AbortSignal) => {
-    try {
-      const [pending, decided, feeds] = await Promise.all([
-        queryRequests({ status: ['needs_review'] }, signal),
-        queryRequests({ status: ['decided'] }, signal),
-        listFeeds(signal),
-      ])
-      setFailed(false)
-      setData({ pending, decided, feeds })
-    } catch {
-      if (!signal?.aborted) setFailed(true)
-    }
-  }, [])
+  const load = useCallback(
+    async (signal?: AbortSignal) => {
+      try {
+        const [queue, feeds] = await Promise.all([approvalQueue(signal), listFeeds(signal)])
+        // One call per feed the user may promote into; the server lists what is not there yet.
+        const targets = feeds.filter((f) => f.promotes_from && (approverFeeds ?? []).includes(f.name))
+        const promotable = await Promise.all(
+          targets.map(async (f) => ({
+            feed: f.name,
+            source: f.promotes_from ?? '',
+            rows: await promotableVersions(f.name, signal),
+          })),
+        )
+        setFailed(false)
+        setData({ queue, promotable })
+      } catch {
+        if (!signal?.aborted) setFailed(true)
+      }
+    },
+    [approverFeeds],
+  )
 
   useEffect(() => {
     const ctl = new AbortController()
@@ -44,15 +63,7 @@ export function ApprovalsPage() {
   if (!data) return <p>Loading…</p>
 
   const mine = me?.approver_feeds ?? []
-  // Only requests whose feeds the user approves; the server rejects partial scopes.
-  const queue = data.pending
-    .filter((r) => r.feeds.every((f) => mine.includes(f)))
-    .flatMap((r) => r.items.filter((i) => i.status === 'pending').map((item) => ({ r, item })))
-  const promotable = data.decided.flatMap((r) =>
-    r.items
-      .filter((i) => i.status === 'approved')
-      .flatMap((item) => promotionTargets(item.version, data.feeds, me).map((feed) => ({ r, item, feed }))),
-  )
+  const promotable = data.promotable.flatMap(({ feed, source, rows }) => rows.map((row) => ({ feed, source, row })))
 
   const finish = (message: string) => {
     setDeciding(null)
@@ -78,7 +89,7 @@ export function ApprovalsPage() {
       {mine.length === 0 && <p>You are not an approver of any feed.</p>}
 
       <h2>Awaiting decision</h2>
-      {queue.length === 0 ? (
+      {data.queue.length === 0 ? (
         <p>Nothing is waiting for your decision.</p>
       ) : (
         <table>
@@ -89,34 +100,41 @@ export function ApprovalsPage() {
               <th scope="col">Version</th>
               <th scope="col">Feeds</th>
               <th scope="col">Requested by</th>
+              <th scope="col">Policy outcome</th>
+              <th scope="col">Scan</th>
               <th scope="col">Request</th>
               <th scope="col">Actions</th>
             </tr>
           </thead>
           <tbody>
-            {queue.map(({ r, item }) => {
-              const label = `${item.version.package} ${item.version.version}`
+            {data.queue.map((q) => {
+              const v = q.item.version
+              const label = `${v.package} ${v.version}`
               return (
-                <tr key={item.id}>
-                  <th scope="row">{item.version.package}</th>
-                  <td>{item.version.version}</td>
-                  <td>{r.feeds.join(', ')}</td>
-                  <td>{r.requester.display ?? r.requester.subject}</td>
+                <tr key={q.item.id}>
+                  <th scope="row">{v.package}</th>
+                  <td>{v.version}</td>
+                  <td>{q.feeds.join(', ')}</td>
                   <td>
-                    <Link to={`/requests/${r.id}`}>#{r.id}</Link> <span className="muted">{fmtDate(r.created_at)}</span>
+                    {q.requester.display ?? q.requester.subject} <KindBadge kind={q.kind} />
+                    <ExpiryNote expiresAt={q.expires_at} />
+                  </td>
+                  <td>{q.item.outcome ? q.item.outcome.kind.replace('_', ' ') : '—'}</td>
+                  <td>
+                    <ScanBadge scan={v.scan} />
                   </td>
                   <td>
-                    {canDecide(r, me) ? (
-                      <button
-                        type="button"
-                        aria-label={`Review ${label} in request ${r.id}`}
-                        onClick={() => setDeciding({ request: r.id, item: item.id })}
-                      >
-                        Review
-                      </button>
-                    ) : isOwn(r, me) ? (
-                      <span className="muted">Your request: someone else must decide</span>
-                    ) : null}
+                    <Link to={`/requests/${q.request_id}`}>#{q.request_id}</Link>{' '}
+                    <span className="muted">{fmtDate(q.created_at)}</span>
+                  </td>
+                  <td>
+                    <button
+                      type="button"
+                      aria-label={`Review ${label} in request ${q.request_id}`}
+                      onClick={() => setDeciding({ request: q.request_id, item: q.item.id })}
+                    >
+                      Review
+                    </button>
                   </td>
                 </tr>
               )
@@ -136,26 +154,32 @@ export function ApprovalsPage() {
               <th scope="col">Package</th>
               <th scope="col">Version</th>
               <th scope="col">From</th>
+              <th scope="col">Time in source</th>
+              <th scope="col">Latest scan</th>
               <th scope="col">Actions</th>
             </tr>
           </thead>
           <tbody>
-            {promotable.map(({ r, item, feed }) => {
-              const label = `${item.version.package} ${item.version.version}`
+            {promotable.map(({ feed, source, row }) => {
+              const v = row.version
+              const label = `${v.package} ${v.version}`
+              const days = daysSince(row.in_source_since)
               return (
-                <tr key={`${item.id}-${feed.name}`}>
-                  <th scope="row">{item.version.package}</th>
-                  <td>{item.version.version}</td>
+                <tr key={`${v.id}-${feed}`}>
+                  <th scope="row">{v.package}</th>
+                  <td>{v.version}</td>
+                  <td>{source}</td>
+                  <td>{days === 0 ? 'today' : `${days} day${days === 1 ? '' : 's'}`}</td>
                   <td>
-                    {feed.promotes_from} (request <Link to={`/requests/${r.id}`}>#{r.id}</Link>)
+                    <ScanBadge scan={v.scan} />
                   </td>
                   <td>
                     <button
                       type="button"
-                      aria-label={`Promote ${label} to ${feed.name}`}
-                      onClick={() => void promote(item.version.id, feed.name, label)}
+                      aria-label={`Promote ${label} to ${feed}`}
+                      onClick={() => void promote(v.id, feed, label)}
                     >
-                      Promote to {feed.name}
+                      Promote to {feed}
                     </button>
                   </td>
                 </tr>

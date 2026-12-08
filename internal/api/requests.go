@@ -169,7 +169,21 @@ func (a *API) listRequests(w http.ResponseWriter, r *http.Request) {
 			f.Statuses = append(f.Statuses, core.RequestStatus(st))
 		}
 	}
-	reqs, next, err := a.cat.ListRequests(r.Context(), f)
+	var reqs []core.Request
+	var next string
+	if feed := q.Get("feed"); feed != "" {
+		if a.queries == nil {
+			a.fail(w, r, errNoQueries)
+			return
+		}
+		if _, err := a.cat.GetFeed(r.Context(), feed); err != nil {
+			a.fail(w, r, err)
+			return
+		}
+		reqs, next, err = a.queries.ListRequestsByFeed(r.Context(), feed, f)
+	} else {
+		reqs, next, err = a.cat.ListRequests(r.Context(), f)
+	}
 	if err != nil {
 		a.fail(w, r, err)
 		return

@@ -1,4 +1,4 @@
-import type { Feed, Me, Pkg, Request, RequestDetail, ScanVerdict, VersionRow } from '../api/client'
+import type { BlockedStat, Feed, Me, Pkg, Request, RequestDetail, ScanSummary, ScanVerdict, VersionRow } from '../api/client'
 
 /** The mock world's "today"; e2e pins the browser clock to this instant. */
 export const MOCK_NOW = '2026-12-08T12:00:00Z'
@@ -44,7 +44,7 @@ const ap = (feed: string, at: string, active = true, revoked_at: string | null =
   revoked_at,
   active,
 })
-const scan = (status: 'pass' | 'warn' | 'fail' | 'error', findings: number, max: string, summary: string) => ({
+const scan = (status: ScanSummary['status'], findings: number, max: ScanSummary['max_severity'], summary: string): ScanSummary => ({
   scanner: 'trivy',
   status,
   summary,
@@ -159,10 +159,14 @@ type Spec = {
   created_at: string
   versions: number[]
   itemStatus?: 'pending' | 'approved' | 'rejected'
+  kind?: Request['kind']
+  expires_at?: string
 }
 
 const specs: Spec[] = [
   { id: 101, requester: bob, status: 'needs_review', feeds: ['prod'], created_at: '2026-12-05T10:00:00Z', versions: [13, 32] },
+  { id: 104, requester: carol, status: 'needs_review', feeds: ['prod'], created_at: '2026-12-08T09:30:00Z', versions: [61], kind: 'break_glass' },
+  { id: 105, requester: bob, status: 'needs_review', feeds: ['dev'], created_at: '2026-12-02T09:00:00Z', versions: [41], kind: 'seed', expires_at: '2027-06-01T00:00:00Z' },
   { id: 102, requester: carol, status: 'scanning', feeds: ['dev'], created_at: '2026-12-07T15:30:00Z', versions: [52] },
   { id: 103, requester: alice, status: 'open', feeds: ['dev', 'prod'], created_at: '2026-12-08T08:15:00Z', versions: [41] },
   { id: 90, requester: bob, status: 'decided', feeds: ['dev', 'prod'], created_at: '2026-10-18T10:00:00Z', versions: [11, 14, 31], itemStatus: 'approved' },
@@ -198,8 +202,10 @@ export function buildRequests(all: VersionRow[]): RequestDetail[] {
     requester: s.requester,
     feeds: s.feeds,
     status: s.status,
+    kind: s.kind ?? 'normal',
+    expires_at: s.expires_at ?? null,
     created_at: s.created_at,
-    reason: 'Needed for the next release',
+    reason: s.kind === 'break_glass' ? 'INC-4711 prod outage, patched lodash needed now' : 'Needed for the next release',
     items: s.versions.map((vid, i) => ({
       id: s.id * 10 + i,
       status: s.itemStatus ?? 'pending',
@@ -215,3 +221,9 @@ export function buildRequests(all: VersionRow[]): RequestDetail[] {
     comments: [],
   }))
 }
+
+export const mockBlocked: BlockedStat[] = [
+  { feed: 'prod', format: 'npm', package: 'lodash', version: '4.17.22', count: 41, principals: 6, first_at: '2026-12-01T09:00:00Z', last_at: '2026-12-08T10:30:00Z' },
+  { feed: 'dev', format: 'terraform', package: 'hashicorp/aws', version: '5.82.0', count: 9, principals: 2, first_at: '2026-12-05T09:00:00Z', last_at: '2026-12-07T16:00:00Z' },
+  { feed: 'prod', format: 'oci', package: 'docker.io/alpine/terragrunt', version: '', count: 3, principals: 1, first_at: '2026-12-06T09:00:00Z', last_at: '2026-12-06T09:05:00Z' },
+]

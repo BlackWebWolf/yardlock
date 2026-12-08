@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ApiError, decideRequest, getRequest, type RequestDetail } from '../api/client'
+import { KindBadge } from './KindBadge'
 import { Modal } from './Modal'
 import { ScanEvidence } from './ScanEvidence'
 
@@ -76,8 +77,11 @@ export function DecisionDialog({ requestId, itemId, onClose, onDecided, onConfli
         >
           <p>
             Request #{req.id} by {req.requester.display ?? req.requester.subject} for feeds{' '}
-            <strong>{req.feeds.join(', ')}</strong>
+            <strong>{req.feeds.join(', ')}</strong> <KindBadge kind={req.kind} />
           </p>
+          {req.kind === 'break_glass' && (
+            <p className="warning">Emergency request. Check the stated justification before approving: {req.reason || 'none given'}</p>
+          )}
           <h3>Policy outcome</h3>
           {item.outcome ? (
             <p>

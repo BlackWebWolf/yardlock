@@ -1,6 +1,16 @@
 import { http, HttpResponse } from 'msw'
-import type { Me, RequestDetail, Schemas, VersionRow } from '../api/client'
-import { buildRequests, mockFeeds, mockMe, mockPackages, mockUsers, scanVerdict, seedVersions, versionsOf } from './data'
+import type { Me, ParseResult, QueueItem, RequestDetail, Schemas, VersionRow } from '../api/client'
+import {
+  buildRequests,
+  mockBlocked,
+  mockFeeds,
+  mockMe,
+  mockPackages,
+  mockUsers,
+  scanVerdict,
+  seedVersions,
+  versionsOf,
+} from './data'
 import { SESSION_KEY } from './key'
 
 export const mockUser = mockMe
@@ -105,9 +115,12 @@ export const handlers = [
     const raw = url.searchParams.getAll('status')
     const status = raw.length ? raw.flatMap((s) => s.split(',')) : null
     const requester = url.searchParams.get('requester')
+    const feed = url.searchParams.get('feed')
+    if (feed && !mockFeeds.some((f) => f.name === feed)) return err(404, 'not_found', 'feed not found')
     const me = sessionUser()
     const items = state.requests
       .filter((r) => !status || status.includes(r.status))
+      .filter((r) => !feed || r.feeds.includes(feed))
       .filter((r) => !requester || r.requester.subject === (requester === 'me' ? me?.subject : requester))
       .map(summary)
     return HttpResponse.json({ items })
@@ -123,8 +136,10 @@ export const handlers = [
       items?: { format: string; package: string; version: string }[]
       feeds?: string[]
       reason?: string
+      kind?: Schemas['RequestKind']
     }
-    if (!b.items?.length) return err(400, 'invalid', 'items must hold 1 to 500 entries')
+    if (!b.items?.length || b.items.length > 500) return err(400, 'invalid', 'items must hold 1 to 500 entries')
+    if (b.kind === 'break_glass' && !b.reason?.trim()) return err(400, 'invalid', 'break_glass requests need a reason')
     if (!b.feeds?.length) return err(400, 'invalid', 'feeds must not be empty')
     const items: RequestDetail['items'] = []
     for (const it of b.items) {
@@ -137,13 +152,15 @@ export const handlers = [
         outcome: { kind: 'needs_review', rule_ids: ['manual-review'], reasons: ['no auto-approve rule matched'] },
       })
     }
-    const passScan = { scanner: 'trivy', status: 'pass' as const, findings: 0, max_severity: 'unknown', finished_at: now() }
+    const passScan = { scanner: 'trivy', status: 'pass' as const, findings: 0, max_severity: 'unknown' as const, finished_at: now() }
     const detail: RequestDetail = {
       id: ++state.seq,
       requester: principal(g.me),
       reason: b.reason,
       feeds: [...b.feeds].sort(),
       status: 'needs_review',
+      kind: b.kind ?? 'normal',
+      expires_at: null,
       items,
       created_at: now(),
       scans: items.map((i) => scanVerdict(i.version.id, (i.version as VersionRow).scan ?? passScan)),
@@ -248,4 +265,95 @@ export const handlers = [
       decided_at: at,
     })
   }),
+  http.post('*/api/v1/requests/parse', async ({ request }) => {
+    const g = guard(request)
+    if ('res' in g) return g.res
+    const name = new URL(request.url).searchParams.get('filename')
+    if (!name) return err(400, 'invalid', 'filename is required')
+    const bytes = await request.arrayBuffer()
+    if (bytes.byteLength > 5 << 20) return err(413, 'invalid', 'lock file is larger than 5 MiB')
+    return parseMock(name, new TextDecoder().decode(bytes))
+  }),
+  http.get('*/api/v1/approvals/queue', () => {
+    const me = sessionUser()
+    if (!me) return err(401, 'unauthenticated', 'no session')
+    const items: QueueItem[] = state.requests
+      .filter((r) => r.status === 'needs_review' && r.requester.subject !== me.subject && r.feeds.every((f) => me.approver_feeds.includes(f)))
+      .flatMap((r) => {
+        const fr = fresh(r)
+        return fr.items
+          .filter((i) => i.status === 'pending')
+          .map((item) => ({
+            request_id: r.id,
+            requester: r.requester,
+            kind: r.kind ?? 'normal',
+            reason: r.reason,
+            feeds: r.feeds,
+            expires_at: r.expires_at ?? null,
+            created_at: r.created_at,
+            item,
+          }))
+      })
+    return HttpResponse.json({ items })
+  }),
+  http.get('*/api/v1/approvals/promotable', ({ request }) => {
+    const me = sessionUser()
+    if (!me) return err(401, 'unauthenticated', 'no session')
+    const name = new URL(request.url).searchParams.get('feed')
+    const target = mockFeeds.find((f) => f.name === name)
+    if (!target) return err(404, 'not_found', `feed ${name} not found`)
+    if (!me.approver_feeds.includes(target.name)) return err(403, 'forbidden', `not an approver of feed ${target.name}`)
+    if (!target.promotes_from) return err(400, 'invalid', `feed ${target.name} has no promotes_from`)
+    const source = target.promotes_from
+    const items = state.versions.flatMap((version) => {
+      const src = (version.feeds ?? []).find((f) => f.feed === source && f.active)
+      const there = (version.feeds ?? []).some((f) => f.feed === target.name && f.active)
+      return version.state === 'approved' && src && !there
+        ? [{ version, source_feed: source, in_source_since: src.approved_at }]
+        : []
+    })
+    return HttpResponse.json({ items })
+  }),
+  http.get('*/api/v1/stats/expiring', ({ request }) => {
+    const days = Number.parseInt(new URL(request.url).searchParams.get('within') ?? '14', 10)
+    const horizon = Date.now() + days * 86_400_000
+    const items = state.versions
+      .filter((v) => v.state === 'approved' && v.expires_at && Date.parse(v.expires_at) < horizon)
+      .sort((a, b) => (a.expires_at ?? '').localeCompare(b.expires_at ?? ''))
+    return HttpResponse.json({ items })
+  }),
+  http.get('*/api/v1/stats/scans', ({ request }) => {
+    const q = new URL(request.url).searchParams
+    const statuses = q.getAll('status').flatMap((s) => s.split(','))
+    const since = q.get('since')
+    const items = state.versions
+      .filter((v) => v.scan && (!statuses.length || statuses.includes(v.scan.status)) && (!since || v.scan.finished_at >= since))
+      .map((v) => ({ ...v.scan!, version_id: v.id, format: v.format, package: v.package, version: v.version }))
+      .sort((a, b) => b.finished_at.localeCompare(a.finished_at) || b.version_id - a.version_id)
+    return HttpResponse.json({ items })
+  }),
+  http.get('*/api/v1/stats/blocked', () => HttpResponse.json({ items: mockBlocked })),
 ]
+
+/** A tiny stand-in for the server parser: package-lock.json only, which is all the UI tests need. */
+function parseMock(filename: string, text: string): Response {
+  const base = filename.split(/[\\/]/).pop() ?? ''
+  if (base !== 'package-lock.json') return err(400, 'invalid', `lockfile: unsupported file name "${filename}"`)
+  let lock: { packages?: Record<string, { version?: string; integrity?: string }> }
+  try {
+    lock = JSON.parse(text)
+  } catch {
+    return err(400, 'invalid', `${filename}: invalid JSON`)
+  }
+  const seen = new Set<string>()
+  const result: ParseResult = { filename: base, items: [], warnings: [] }
+  for (const [path, p] of Object.entries(lock.packages ?? {})) {
+    const pkg = path.split('node_modules/').pop()
+    if (!path || !pkg || !p.version) continue
+    if (!p.integrity) result.warnings.push({ source: pkg, message: 'no integrity hash recorded' })
+    if (seen.has(`${pkg}@${p.version}`)) continue
+    seen.add(`${pkg}@${p.version}`)
+    result.items.push({ format: 'npm', package: pkg, version: p.version })
+  }
+  return HttpResponse.json(result)
+}
