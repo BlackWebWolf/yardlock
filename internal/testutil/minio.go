@@ -14,7 +14,7 @@ func StartMinIO(t *testing.T) (endpoint, accessKey, secretKey string) {
 	t.Helper()
 	ctx := context.Background()
 	accessKey, secretKey = "yardlock", "yardlock-secret"
-	c, err := minio.Run(ctx, "cgr.dev/chainguard/minio:latest",
+	c, err := minio.Run(ctx, "cgr.dev/chainguard/minio:latest@sha256:b76ffa2ab2e8ce1e2616995370c6c512c8acca40643f3c4240be6b1a67ae504c",
 		minio.WithUsername(accessKey),
 		minio.WithPassword(secretKey),
 	)
