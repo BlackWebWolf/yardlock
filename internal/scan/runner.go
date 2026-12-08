@@ -18,9 +18,9 @@ import (
 
 const DefaultTimeout = 5 * time.Minute
 
-// VerdictSink persists signed verdicts; the catalog's SaveScan will back it.
+// VerdictSink persists signed verdicts; core.Catalog satisfies it.
 type VerdictSink interface {
-	SaveVerdict(ctx context.Context, v SignedVerdict) error
+	SaveScan(ctx context.Context, versionID core.ID, v core.ScanVerdict) error
 }
 
 // VersionSource is the read-only slice of core.Catalog the worker needs.
@@ -79,11 +79,11 @@ func (r *Runner) Handle(ctx context.Context, j core.Job) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	sv, err := SignVerdict(r.Key, SignedVerdict{VersionID: v.ID, Digest: v.Digest, Verdict: verdict})
+	sv, err := SignVerdict(r.Key, v.ID, v.Digest, verdict, r.clock())
 	if err != nil {
 		return err
 	}
-	return r.Sink.SaveVerdict(ctx, sv)
+	return r.Sink.SaveScan(ctx, v.ID, sv)
 }
 
 func (r *Runner) open(ctx context.Context, f core.VersionFile) (io.ReadCloser, error) {

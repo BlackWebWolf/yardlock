@@ -23,6 +23,11 @@
 | Default expiry | prod/staging 365 days, sandbox 30 days; sandbox has no release-age gate |
 | Expiry on promotion | Promotion resets the global expiry to now + target feed default (ADR 0007) |
 | Who may promote | Members of the target feed's approver group (prod needs prod approvers); auto promotion = `system:policy` |
+| Signed scan verdicts | Ed25519 over RFC 8785 JCS of the verdict bound to version id + digest, times truncated to µs; `key_id` = `ed25519:` + hex(SHA-256(pub)[:8]); unsigned/invalid = `error` (ADR 0006) |
+| Verdict -> policy | fail -> reject; warn, error -> needs_review; pass -> eligible (ADR 0006) |
+| Approver groups | `feeds.approver_groups`; empty = nobody may approve/promote into the feed (fail closed) |
+| UI session routes | `GET /api/v1/me`, `GET /auth/login?return_to=` (same-origin relative path only), `GET /auth/callback`, `POST /auth/logout` |
+| CSRF | SameSite=Lax session cookie + required `X-Yardlock-CSRF` header on cookie-authenticated unsafe methods; bearer requests exempt (ADR 0008) |
 
 ## Agent rules
 - One task = one branch `t<ID>-<slug>`, commits on that branch only. Never push, never touch `main`.

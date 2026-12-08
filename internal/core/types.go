@@ -107,7 +107,10 @@ type Feed struct {
 	// PromotionMinAge: with PromotionAuto, promote after this long in the source
 	// feed with no new findings.
 	PromotionMinAge time.Duration
-	CreatedAt       time.Time
+	// ApproverGroups are the Principal.Groups allowed to approve or promote into
+	// this feed; empty = nobody (fail closed).
+	ApproverGroups []string
+	CreatedAt      time.Time
 }
 
 type PromotionMode string
@@ -296,13 +299,22 @@ type Finding struct {
 	URL         string
 }
 
+// ScanVerdict is one scan result. The scan worker signs it (ADR 0006): the
+// signature covers the RFC 8785 JCS of every field except Signature, bound to
+// VersionID and Digest so it cannot be replayed onto another version.
+// Times are truncated to microseconds before signing (Postgres precision).
 type ScanVerdict struct {
+	VersionID  ID
+	Digest     Digest // pinned version digest the scan ran against
 	Scanner    string
 	Status     VerdictStatus
-	Findings   []Finding
+	Findings   []Finding // order is signed; storage must preserve it
 	Summary    string
 	StartedAt  time.Time
 	FinishedAt time.Time
+	KeyID      string // identifies the scan worker's Ed25519 public key
+	SignedAt   time.Time
+	Signature  []byte // Ed25519; nil = unsigned, which policy must treat as VerdictError
 }
 
 func (v ScanVerdict) MaxSeverity() Severity {

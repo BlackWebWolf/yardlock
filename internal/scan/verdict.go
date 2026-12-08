@@ -2,26 +2,22 @@ package scan
 
 import (
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"strings"
 	"time"
 
+	"github.com/BlackWebWolf/yardlock/internal/audit"
 	"github.com/BlackWebWolf/yardlock/internal/core"
 )
 
 var ErrBadSignature = errors.New("scan verdict signature invalid")
 
-// SignedVerdict is the verdict plus the identity it is bound to and the worker's signature.
-type SignedVerdict struct {
-	VersionID core.ID
-	Digest    core.Digest
-	Verdict   core.ScanVerdict
-	Signature []byte
-}
+// SignedType separates verdict signatures from any other JCS-signed object.
+const SignedType = "yardlock.scan_verdict.v1"
 
 type canonFinding struct {
 	ID          string `json:"id"`
@@ -34,6 +30,7 @@ type canonFinding struct {
 }
 
 type canonVerdict struct {
+	Type       string         `json:"type"`
 	VersionID  int64          `json:"version_id"`
 	Digest     string         `json:"digest"`
 	Scanner    string         `json:"scanner"`
@@ -42,28 +39,49 @@ type canonVerdict struct {
 	Summary    string         `json:"summary"`
 	StartedAt  string         `json:"started_at"`
 	FinishedAt string         `json:"finished_at"`
+	KeyID      string         `json:"key_id"`
+	SignedAt   string         `json:"signed_at"`
 }
 
-// Fixed-order struct encoding; replace with T12's RFC 8785 JCS once it lands.
-func canonicalBytes(v SignedVerdict) ([]byte, error) {
+func formatTime(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
+
+// SigningBytes returns the RFC 8785 JCS bytes the Ed25519 signature covers (ADR 0006).
+func SigningBytes(v core.ScanVerdict) ([]byte, error) {
 	c := canonVerdict{
+		Type:       SignedType,
 		VersionID:  int64(v.VersionID),
 		Digest:     string(v.Digest),
-		Scanner:    v.Verdict.Scanner,
-		Status:     string(v.Verdict.Status),
-		Findings:   make([]canonFinding, 0, len(v.Verdict.Findings)),
-		Summary:    v.Verdict.Summary,
-		StartedAt:  v.Verdict.StartedAt.UTC().Format(time.RFC3339Nano),
-		FinishedAt: v.Verdict.FinishedAt.UTC().Format(time.RFC3339Nano),
+		Scanner:    v.Scanner,
+		Status:     string(v.Status),
+		Findings:   make([]canonFinding, 0, len(v.Findings)),
+		Summary:    v.Summary,
+		StartedAt:  formatTime(v.StartedAt),
+		FinishedAt: formatTime(v.FinishedAt),
+		KeyID:      v.KeyID,
+		SignedAt:   formatTime(v.SignedAt),
 	}
-	for _, f := range v.Verdict.Findings {
+	for _, f := range v.Findings {
 		c.Findings = append(c.Findings, canonFinding{f.ID, f.Severity.String(), f.Title, f.Description, f.Location, f.FixedIn, f.URL})
 	}
-	return json.Marshal(c)
+	return audit.Canonicalize(c)
 }
 
-func SignVerdict(priv ed25519.PrivateKey, v SignedVerdict) (SignedVerdict, error) {
-	b, err := canonicalBytes(v)
+// KeyID names a scan public key: "ed25519:" + first 8 bytes of SHA-256(pub), hex.
+func KeyID(pub ed25519.PublicKey) string {
+	h := sha256.Sum256(pub)
+	return "ed25519:" + hex.EncodeToString(h[:8])
+}
+
+// SignVerdict binds v to versionID and digest, truncates times to the database's
+// microsecond precision so stored verdicts still verify, and signs.
+func SignVerdict(priv ed25519.PrivateKey, versionID core.ID, digest core.Digest, v core.ScanVerdict, now time.Time) (core.ScanVerdict, error) {
+	v.VersionID, v.Digest = versionID, digest
+	v.StartedAt = v.StartedAt.UTC().Truncate(time.Microsecond)
+	v.FinishedAt = v.FinishedAt.UTC().Truncate(time.Microsecond)
+	v.SignedAt = now.UTC().Truncate(time.Microsecond)
+	v.KeyID = KeyID(priv.Public().(ed25519.PublicKey))
+	v.Signature = nil
+	b, err := SigningBytes(v)
 	if err != nil {
 		return v, err
 	}
@@ -71,12 +89,16 @@ func SignVerdict(priv ed25519.PrivateKey, v SignedVerdict) (SignedVerdict, error
 	return v, nil
 }
 
-func VerifyVerdict(pub ed25519.PublicKey, v SignedVerdict) error {
-	b, err := canonicalBytes(v)
+// VerifyVerdict checks v was signed by pub; v.KeyID must name pub.
+func VerifyVerdict(pub ed25519.PublicKey, v core.ScanVerdict) error {
+	if len(pub) != ed25519.PublicKeySize || len(v.Signature) != ed25519.SignatureSize || v.KeyID != KeyID(pub) {
+		return ErrBadSignature
+	}
+	b, err := SigningBytes(v)
 	if err != nil {
 		return err
 	}
-	if len(pub) != ed25519.PublicKeySize || !ed25519.Verify(pub, b, v.Signature) {
+	if !ed25519.Verify(pub, b, v.Signature) {
 		return ErrBadSignature
 	}
 	return nil

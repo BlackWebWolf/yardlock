@@ -17,10 +17,10 @@ import (
 
 type memSink struct {
 	mu sync.Mutex
-	vs []SignedVerdict
+	vs []core.ScanVerdict
 }
 
-func (m *memSink) SaveVerdict(_ context.Context, v SignedVerdict) error {
+func (m *memSink) SaveScan(_ context.Context, _ core.ID, v core.ScanVerdict) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.vs = append(m.vs, v)
@@ -86,17 +86,17 @@ func TestNoopVerdictVerifies(t *testing.T) {
 		t.Fatalf("stored %d", len(sink.vs))
 	}
 	v := sink.vs[0]
-	if v.Verdict.Status != core.VerdictPass {
-		t.Fatalf("status %s", v.Verdict.Status)
+	if v.Status != core.VerdictPass {
+		t.Fatalf("status %s", v.Status)
 	}
 	if err := VerifyVerdict(pub, v); err != nil {
 		t.Fatal(err)
 	}
-	v.Verdict.Status = core.VerdictFail
+	v.Status = core.VerdictFail
 	if VerifyVerdict(pub, v) == nil {
 		t.Fatal("tampered verdict verified")
 	}
-	v.Verdict.Status = core.VerdictPass
+	v.Status = core.VerdictPass
 	v.Digest = core.Digest("sha256:" + string(bytes.Repeat([]byte("0"), 64)))
 	if VerifyVerdict(pub, v) == nil {
 		t.Fatal("rebound digest verified")
@@ -128,7 +128,7 @@ func TestTimeoutIsNotPass(t *testing.T) {
 	}}
 	r, sink, _ := setup(t, s)
 	run(t, r)
-	if st := sink.vs[0].Verdict.Status; st != core.VerdictError {
+	if st := sink.vs[0].Status; st != core.VerdictError {
 		t.Fatalf("status %s", st)
 	}
 }
@@ -139,7 +139,7 @@ func TestPanicRecovered(t *testing.T) {
 	}}
 	r, sink, _ := setup(t, s, noop.Scanner{})
 	run(t, r)
-	if st := sink.vs[0].Verdict.Status; st != core.VerdictError {
+	if st := sink.vs[0].Status; st != core.VerdictError {
 		t.Fatalf("status %s", st)
 	}
 }
@@ -152,7 +152,7 @@ func TestWorstWins(t *testing.T) {
 	}
 	r, sink, _ := setup(t, mk("a", core.VerdictWarn), mk("b", core.VerdictFail), mk("c", core.VerdictPass))
 	run(t, r)
-	v := sink.vs[0].Verdict
+	v := sink.vs[0]
 	if v.Status != core.VerdictFail || len(v.Findings) != 3 {
 		t.Fatalf("got %s with %d findings", v.Status, len(v.Findings))
 	}
@@ -175,7 +175,7 @@ func TestNoApplicableScannersIsNotPass(t *testing.T) {
 	oci := &fakeScanner{name: "oci", format: core.FormatOCI}
 	r, sink, _ := setup(t, oci)
 	run(t, r)
-	if st := sink.vs[0].Verdict.Status; st == core.VerdictPass {
+	if st := sink.vs[0].Status; st == core.VerdictPass {
 		t.Fatal("pass without any scanner")
 	}
 }
