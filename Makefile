@@ -25,3 +25,14 @@ fmt:
 
 tidy:
 	go mod tidy
+
+.PHONY: ui-install ui-build ui-test
+
+ui-install:
+	cd web && npm ci
+
+ui-build: ui-install
+	cd web && npm run lint && npm run typecheck && npm run build && npm run licenses
+
+ui-test: ui-install
+	cd web && npm test && npx playwright install chromium && npm run e2e
