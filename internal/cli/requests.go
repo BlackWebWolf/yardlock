@@ -1,0 +1,298 @@
+package cli
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/BlackWebWolf/yardlock/internal/core"
+	"github.com/BlackWebWolf/yardlock/internal/lockfile"
+)
+
+var requestSpec = spec{
+	name:    "request",
+	summary: "request approval of a lockfile, Dockerfile or single package",
+	usage:   "<file> --feed prod [--feed staging] --reason TEXT\n       yardlock request pkg <format> <name> <version> --feed prod --reason TEXT",
+	flags: func(o *opts, fs *flag.FlagSet) {
+		fs.Var(&o.feeds, "feed", "target feed (repeatable)")
+		fs.StringVar(&o.reason, "reason", "", "justification (required)")
+	},
+	run: runRequest,
+}
+
+func runRequest(ctx context.Context, r *runner, pos []string) error {
+	if len(r.o.feeds) == 0 || strings.TrimSpace(r.o.reason) == "" {
+		return usagef("--feed and --reason are required")
+	}
+	var items []lockfile.Item
+	switch {
+	case len(pos) == 4 && pos[0] == "pkg":
+		items = []lockfile.Item{{Format: core.Format(pos[1]), Package: pos[2], Version: pos[3]}}
+	case len(pos) == 1:
+		f, err := os.Open(pos[0])
+		if err != nil {
+			return err
+		}
+		defer func() { _ = f.Close() }()
+		var warns []lockfile.Warning
+		if items, warns, err = lockfile.Parse(pos[0], f); err != nil {
+			return err
+		}
+		for _, w := range warns {
+			_, _ = fmt.Fprintln(r.errw, "warning:", w)
+		}
+		if len(items) == 0 {
+			return fmt.Errorf("%w: no requestable entries in %s", core.ErrInvalid, pos[0])
+		}
+	default:
+		return usagef("expected <file> or pkg <format> <name> <version>")
+	}
+	var created []request
+	var raws []any
+	var failure error
+	for len(items) > 0 {
+		n := min(len(items), lockfile.MaxItems)
+		body, err := lockfile.ToCreateRequest(items[:n], r.o.feeds, r.o.reason)
+		if err != nil {
+			failure = err
+			break
+		}
+		rq, raw, err := fetch[request](ctx, r, "POST", "/requests", nil, body)
+		if err != nil {
+			failure = err
+			break
+		}
+		created, raws = append(created, rq), append(raws, raw)
+		items = items[n:]
+	}
+	if r.o.json {
+		if err := r.printJSON(raws); err != nil {
+			return err
+		}
+	} else if len(created) > 0 {
+		tw := newTable(r.out)
+		row(tw, "REQUEST", "ITEMS", "FEEDS", "STATUS", "LINK")
+		for _, rq := range created {
+			row(tw, rq.ID, len(rq.Items), strings.Join(rq.Feeds, ","), rq.Status, r.link(rq.ID))
+		}
+		_ = tw.Flush()
+	}
+	if failure != nil && len(created) > 0 {
+		return fmt.Errorf("%w (%d request(s) were created before the failure)", failure, len(created))
+	}
+	return failure
+}
+
+var statusSpec = spec{
+	name: "status", summary: "show a request with per-item outcome and scan summary", usage: "<request-id>",
+	run: func(ctx context.Context, r *runner, pos []string) error {
+		id, err := idArg(pos, "request-id")
+		if err != nil {
+			return err
+		}
+		rq, raw, err := fetch[request](ctx, r, "GET", "/requests/"+id, nil, nil)
+		if err != nil {
+			return err
+		}
+		if r.o.json {
+			return r.printJSON(raw)
+		}
+		_, _ = fmt.Fprintf(r.out, "Request %d  %s  feeds=%s  requester=%s\n", rq.ID, rq.Status, strings.Join(rq.Feeds, ","), rq.Requester.Subject)
+		if rq.Reason != "" {
+			_, _ = fmt.Fprintf(r.out, "Reason: %s\n", rq.Reason)
+		}
+		_, _ = fmt.Fprintf(r.out, "Link: %s\n\n", r.link(rq.ID))
+		r.printItems(rq)
+		if len(rq.Scans) == 0 {
+			return nil
+		}
+		names := map[int64]string{}
+		for _, it := range rq.Items {
+			names[it.Version.ID] = it.Version.Package + "@" + it.Version.Version
+		}
+		_, _ = fmt.Fprintln(r.out)
+		tw := newTable(r.out)
+		row(tw, "SCAN OF", "SCANNER", "RESULT", "FINDINGS", "SUMMARY")
+		for _, s := range rq.Scans {
+			row(tw, dash(names[s.VersionID]), s.Scanner, s.Status, len(s.Findings), dash(s.Summary))
+		}
+		return tw.Flush()
+	},
+}
+
+var approveSpec = decideSpec("approve", "approve a request's items")
+var rejectSpec = decideSpec("reject", "reject a request's items")
+
+func decideSpec(kind, summary string) spec {
+	usage := "<request-id> [--item ID ...] --reason TEXT [--feed NAME ...]"
+	if kind == "approve" {
+		usage += " [--expires 30d]"
+	}
+	return spec{name: kind, summary: summary, usage: usage,
+		flags: func(o *opts, fs *flag.FlagSet) {
+			fs.Var(&o.items, "item", "request item id (repeatable; default all undecided)")
+			fs.Var(&o.feeds, "feed", "limit to these feeds of the request (repeatable)")
+			fs.StringVar(&o.reason, "reason", "", "decision reason (required)")
+			if kind == "approve" {
+				fs.StringVar(&o.expires, "expires", "", "global expiry: 30d, 12w, 720h, RFC 3339 or YYYY-MM-DD")
+			}
+		},
+		run: func(ctx context.Context, r *runner, pos []string) error {
+			id, err := idArg(pos, "request-id")
+			if err != nil {
+				return err
+			}
+			if strings.TrimSpace(r.o.reason) == "" {
+				return usagef("--reason is required")
+			}
+			body := map[string]any{"kind": kind, "reason": r.o.reason}
+			if len(r.o.items) > 0 {
+				ids := make([]int64, 0, len(r.o.items))
+				for _, s := range r.o.items {
+					n, err := strconv.ParseInt(s, 10, 64)
+					if err != nil || n < 1 {
+						return usagef("invalid --item %q", s)
+					}
+					ids = append(ids, n)
+				}
+				body["item_ids"] = ids
+			}
+			if len(r.o.feeds) > 0 {
+				body["feeds"] = r.o.feeds
+			}
+			if r.o.expires != "" {
+				t, err := parseExpiry(r.o.expires, r.env.Now())
+				if err != nil {
+					return err
+				}
+				body["expires_at"] = t.UTC().Format(time.RFC3339)
+			}
+			rq, raw, err := fetch[request](ctx, r, "POST", "/requests/"+id+"/decision", nil, body)
+			if err != nil {
+				return err
+			}
+			if r.o.json {
+				return r.printJSON(raw)
+			}
+			_, _ = fmt.Fprintf(r.out, "Request %d  %s\n\n", rq.ID, rq.Status)
+			r.printItems(rq)
+			return nil
+		}}
+}
+
+var promoteSpec = spec{
+	name: "promote", summary: "promote an approved version into the next feed", usage: "<version-id> --to FEED [--reason TEXT]",
+	flags: func(o *opts, fs *flag.FlagSet) {
+		fs.StringVar(&o.to, "to", "", "target feed (required)")
+		fs.StringVar(&o.reason, "reason", "", "reason")
+	},
+	run: func(ctx context.Context, r *runner, pos []string) error {
+		id, err := idArg(pos, "version-id")
+		if err != nil {
+			return err
+		}
+		if r.o.to == "" {
+			return usagef("--to is required")
+		}
+		body := map[string]string{"feed": r.o.to}
+		if r.o.reason != "" {
+			body["reason"] = r.o.reason
+		}
+		d, raw, err := fetch[decision](ctx, r, "POST", "/versions/"+id+"/promote", nil, body)
+		if err != nil {
+			return err
+		}
+		if r.o.json {
+			return r.printJSON(raw)
+		}
+		src := "-"
+		if d.Source != nil {
+			src = *d.Source
+		}
+		_, _ = fmt.Fprintf(r.out, "Promoted version %d from %s to %s (decision %d)\n", d.VersionID, src, strings.Join(d.Feeds, ","), d.ID)
+		return nil
+	},
+}
+
+var revokeSpec = spec{
+	name: "revoke", summary: "revoke an approved version in all feeds", usage: "<version-id> --reason TEXT",
+	flags: func(o *opts, fs *flag.FlagSet) { fs.StringVar(&o.reason, "reason", "", "reason (required)") },
+	run: func(ctx context.Context, r *runner, pos []string) error {
+		id, err := idArg(pos, "version-id")
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(r.o.reason) == "" {
+			return usagef("--reason is required")
+		}
+		v, raw, err := fetch[version](ctx, r, "POST", "/versions/"+id+"/revoke", nil, map[string]string{"reason": r.o.reason})
+		if err != nil {
+			return err
+		}
+		if r.o.json {
+			return r.printJSON(raw)
+		}
+		_, _ = fmt.Fprintf(r.out, "Revoked %s %s@%s (version %d)\n", v.Format, v.Package, v.Version, v.ID)
+		return nil
+	},
+}
+
+var meSpec = spec{
+	name: "me", summary: "show the authenticated principal", usage: "",
+	run: func(ctx context.Context, r *runner, pos []string) error {
+		if len(pos) != 0 {
+			return usagef("unexpected arguments")
+		}
+		m, raw, err := fetch[me](ctx, r, "GET", "/me", nil, nil)
+		if err != nil {
+			return err
+		}
+		if r.o.json {
+			return r.printJSON(raw)
+		}
+		tw := newTable(r.out)
+		row(tw, "Subject:", m.Subject)
+		row(tw, "Display:", dash(m.Display))
+		row(tw, "Kind:", m.Kind)
+		row(tw, "Groups:", dash(strings.Join(m.Groups, ",")))
+		row(tw, "Approver of:", dash(strings.Join(m.ApproverFeeds, ",")))
+		return tw.Flush()
+	},
+}
+
+func idArg(pos []string, what string) (string, error) {
+	if len(pos) != 1 {
+		return "", usagef("expected exactly one <%s>", what)
+	}
+	if n, err := strconv.ParseInt(pos[0], 10, 64); err != nil || n < 1 {
+		return "", usagef("invalid %s %q", what, pos[0])
+	}
+	return pos[0], nil
+}
+
+// parseExpiry accepts Nd/Nw, Go durations, RFC 3339 and YYYY-MM-DD.
+func parseExpiry(s string, now time.Time) (time.Time, error) {
+	if n, ok := strings.CutSuffix(s, "d"); ok {
+		if d, err := strconv.Atoi(n); err == nil && d > 0 {
+			return now.AddDate(0, 0, d), nil
+		}
+	}
+	if n, ok := strings.CutSuffix(s, "w"); ok {
+		if w, err := strconv.Atoi(n); err == nil && w > 0 {
+			return now.AddDate(0, 0, 7*w), nil
+		}
+	}
+	if d, err := time.ParseDuration(s); err == nil && d > 0 {
+		return now.Add(d), nil
+	}
+	for _, layout := range []string{time.RFC3339, time.DateOnly} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t, nil
+		}
+	}
+	return time.Time{}, usagef("invalid --expires %q", s)
+}
