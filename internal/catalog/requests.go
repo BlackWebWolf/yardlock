@@ -1,0 +1,386 @@
+package catalog
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/BlackWebWolf/yardlock/internal/core"
+)
+
+const catalogActor = "system:catalog"
+
+func (c *Catalog) CreateRequest(ctx context.Context, r core.Request) (core.Request, error) {
+	if r.Requester.Subject == "" || len(r.Feeds) == 0 || len(r.Items) == 0 {
+		return core.Request{}, invalid("request needs requester, feeds and items")
+	}
+	var id core.ID
+	err := c.inTx(ctx, func(tx pgx.Tx) error {
+		if _, err := feedsByName(ctx, tx, r.Feeds); err != nil {
+			return err
+		}
+		now := c.now().UTC()
+		if err := tx.QueryRow(ctx, `
+			INSERT INTO requests (requester, requester_display, reason, feeds, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, $5, $5) RETURNING id`,
+			r.Requester.Subject, r.Requester.Display, r.Reason, r.Feeds, now).Scan(&id); err != nil {
+			return err
+		}
+		for _, it := range r.Items {
+			vid := it.VersionID
+			if vid == 0 {
+				err := tx.QueryRow(ctx, `SELECT v.id FROM versions v JOIN packages p ON p.id = v.package_id
+					WHERE p.format = $1 AND p.name = $2 AND v.version = $3`,
+					string(it.Key.Ref.Format), it.Key.Ref.Name, it.Key.Version).Scan(&vid)
+				if err != nil {
+					return mapErr(err)
+				}
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO request_items (request_id, version_id) VALUES ($1, $2)`, id, vid); err != nil {
+				return err
+			}
+		}
+		return c.emit(ctx, tx, now, r.Requester.Subject, "request.create", fmt.Sprintf("request:%d", id),
+			map[string]any{"feeds": r.Feeds, "items": len(r.Items), "reason": r.Reason})
+	})
+	if err != nil {
+		return core.Request{}, err
+	}
+	return c.GetRequest(ctx, id)
+}
+
+func (c *Catalog) GetRequest(ctx context.Context, id core.ID) (core.Request, error) {
+	var r core.Request
+	var status, subj string
+	err := c.pool.QueryRow(ctx, `SELECT id, requester, requester_display, reason, feeds, status, created_at, updated_at
+		FROM requests WHERE id = $1`, id).Scan(&r.ID, &subj, &r.Requester.Display, &r.Reason, &r.Feeds, &status, &r.CreatedAt, &r.UpdatedAt)
+	if err != nil {
+		return core.Request{}, mapErr(err)
+	}
+	r.Requester.Subject = subj
+	r.Status = core.RequestStatus(status)
+	rows, err := c.pool.Query(ctx, `
+		SELECT i.id, i.request_id, i.version_id, p.format, p.name, v.version, i.status,
+		       i.outcome, i.outcome_until, i.outcome_reasons
+		FROM request_items i JOIN versions v ON v.id = i.version_id JOIN packages p ON p.id = v.package_id
+		WHERE i.request_id = $1 ORDER BY i.id`, id)
+	if err != nil {
+		return core.Request{}, mapErr(err)
+	}
+	r.Items, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (core.RequestItem, error) {
+		var it core.RequestItem
+		var format, status string
+		var outcome *string
+		var until *time.Time
+		var reasons []string
+		err := row.Scan(&it.ID, &it.RequestID, &it.VersionID, &format, &it.Key.Ref.Name, &it.Key.Version, &status,
+			&outcome, &until, &reasons)
+		it.Key.Ref.Format = core.Format(format)
+		it.Status = core.ItemStatus(status)
+		if outcome != nil {
+			it.Outcome = &core.Outcome{Kind: core.OutcomeKind(*outcome), Until: until, Reasons: reasons}
+		}
+		return it, err
+	})
+	return r, mapErr(err)
+}
+
+func (c *Catalog) ListRequests(ctx context.Context, f core.RequestFilter) ([]core.Request, string, error) {
+	before, hasBefore, err := decodeCursor(f.Page.Cursor)
+	if err != nil {
+		return nil, "", err
+	}
+	limit := pageLimit(f.Page)
+	statuses := make([]string, len(f.Statuses))
+	for i, s := range f.Statuses {
+		statuses[i] = string(s)
+	}
+	rows, err := c.pool.Query(ctx, `SELECT id FROM requests
+		WHERE ($1 = '' OR requester = $1) AND (cardinality($2::text[]) = 0 OR status = ANY($2))
+		  AND (NOT $3 OR id < $4)
+		ORDER BY id DESC LIMIT $5`, f.Requester, statuses, hasBefore, before, limit+1)
+	if err != nil {
+		return nil, "", mapErr(err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[core.ID])
+	if err != nil {
+		return nil, "", mapErr(err)
+	}
+	next := ""
+	if len(ids) > limit {
+		ids = ids[:limit]
+		next = encodeCursor(int64(ids[limit-1]))
+	}
+	out := make([]core.Request, 0, len(ids))
+	for _, id := range ids {
+		r, err := c.GetRequest(ctx, id)
+		if err != nil {
+			return nil, "", err
+		}
+		out = append(out, r)
+	}
+	return out, next, nil
+}
+
+func (c *Catalog) SetRequestStatus(ctx context.Context, id core.ID, s core.RequestStatus) error {
+	return c.inTx(ctx, func(tx pgx.Tx) error {
+		now := c.now().UTC()
+		var old string
+		err := tx.QueryRow(ctx, `UPDATE requests r SET status = $2, updated_at = $3
+			FROM (SELECT status FROM requests WHERE id = $1 FOR UPDATE) o WHERE r.id = $1 RETURNING o.status`,
+			id, string(s), now).Scan(&old)
+		if err != nil {
+			return err
+		}
+		return c.emit(ctx, tx, now, catalogActor, "request.status", fmt.Sprintf("request:%d", id),
+			map[string]any{"from": old, "to": string(s)})
+	})
+}
+
+func (c *Catalog) SetItemOutcome(ctx context.Context, itemID core.ID, o core.Outcome) error {
+	if o.Kind == core.OutcomeHold && o.Until == nil {
+		return invalid("hold outcome needs Until")
+	}
+	reasons := o.Reasons
+	if reasons == nil {
+		reasons = []string{}
+	}
+	tag, err := c.pool.Exec(ctx, `UPDATE request_items SET outcome = $2, outcome_until = $3, outcome_reasons = $4,
+		evaluated_at = $5 WHERE id = $1`, itemID, string(o.Kind), o.Until, reasons, c.now().UTC())
+	if err != nil {
+		return mapErr(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return core.ErrNotFound
+	}
+	return nil
+}
+
+func (c *Catalog) AddComment(ctx context.Context, cm core.Comment) (core.Comment, error) {
+	if cm.Body == "" || cm.Author.Subject == "" {
+		return core.Comment{}, invalid("comment needs author and body")
+	}
+	err := c.inTx(ctx, func(tx pgx.Tx) error {
+		now := c.now().UTC()
+		if err := tx.QueryRow(ctx, `INSERT INTO request_comments (request_id, author, body, created_at)
+			VALUES ($1, $2, $3, $4) RETURNING id, created_at`,
+			cm.RequestID, cm.Author.Subject, cm.Body, now).Scan(&cm.ID, &cm.CreatedAt); err != nil {
+			return err
+		}
+		return c.emit(ctx, tx, now, cm.Author.Subject, "request.comment", fmt.Sprintf("request:%d", cm.RequestID),
+			map[string]any{"comment_id": int64(cm.ID)})
+	})
+	return cm, err
+}
+
+func (c *Catalog) ListComments(ctx context.Context, requestID core.ID) ([]core.Comment, error) {
+	rows, err := c.pool.Query(ctx, `SELECT id, request_id, author, body, created_at FROM request_comments
+		WHERE request_id = $1 ORDER BY id`, requestID)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (core.Comment, error) {
+		var cm core.Comment
+		err := r.Scan(&cm.ID, &cm.RequestID, &cm.Author.Subject, &cm.Body, &cm.CreatedAt)
+		return cm, err
+	})
+	return out, mapErr(err)
+}
+
+// RecordDecision stores the decision and, for approve/reject, the item status. An approve also sets the
+// version's global expiry (explicit, else earliest target-feed default) unless it is already approved:
+// later approvals never extend it (ADR 0004). The state change itself is a separate Transition.
+func (c *Catalog) RecordDecision(ctx context.Context, d core.Decision) (core.Decision, error) {
+	switch d.Kind {
+	case core.DecisionApprove, core.DecisionReject:
+		if d.RequestItemID == 0 {
+			return core.Decision{}, invalid("%s decision needs a request item", d.Kind)
+		}
+	case core.DecisionRevoke:
+	default:
+		return core.Decision{}, invalid("decision kind %q (use Promote for promotions)", d.Kind)
+	}
+	if d.Decider.Subject == "" {
+		return core.Decision{}, invalid("decider")
+	}
+	feeds := d.Feeds
+	if feeds == nil {
+		feeds = []string{}
+	}
+	err := c.inTx(ctx, func(tx pgx.Tx) error {
+		now := orNow(d.DecidedAt, c.now().UTC())
+		if d.Kind != core.DecisionRevoke {
+			if err := c.checkItemDecision(ctx, tx, &d, feeds, now); err != nil {
+				return err
+			}
+		}
+		v, err := loadVersion(ctx, tx, d.VersionID, true)
+		if err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `
+			INSERT INTO decisions (request_item_id, version_id, kind, decider, decider_kind, feeds, reason, expires_at, decided_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+			nullable(d.RequestItemID), d.VersionID, string(d.Kind), d.Decider.Subject, deciderKind(d.Decider.Kind),
+			feeds, d.Reason, d.ExpiresAt, now).Scan(&d.ID); err != nil {
+			return err
+		}
+		d.DecidedAt = now
+		return c.emit(ctx, tx, now, d.Decider.Subject, "decision."+string(d.Kind), versionSubject(v), map[string]any{
+			"decision_id": int64(d.ID), "feeds": feeds, "reason": d.Reason, "request_item_id": int64(d.RequestItemID)})
+	})
+	if err != nil {
+		return core.Decision{}, err
+	}
+	return d, nil
+}
+
+func (c *Catalog) checkItemDecision(ctx context.Context, tx pgx.Tx, d *core.Decision, feeds []string, now time.Time) error {
+	var requester string
+	var reqFeeds []string
+	var itemVersion core.ID
+	err := tx.QueryRow(ctx, `SELECT r.requester, r.feeds, i.version_id FROM request_items i
+		JOIN requests r ON r.id = i.request_id WHERE i.id = $1 FOR UPDATE OF i`, d.RequestItemID).Scan(&requester, &reqFeeds, &itemVersion)
+	if err != nil {
+		return err
+	}
+	if requester == d.Decider.Subject {
+		return core.ErrSelfApproval
+	}
+	if itemVersion != d.VersionID {
+		return invalid("item belongs to another version")
+	}
+	if d.Kind == core.DecisionReject {
+		_, err = tx.Exec(ctx, `UPDATE request_items SET status = 'rejected' WHERE id = $1`, d.RequestItemID)
+		return err
+	}
+	if len(feeds) == 0 {
+		return invalid("approve needs target feeds")
+	}
+	for _, f := range feeds {
+		if !contains(reqFeeds, f) {
+			return invalid("feed %s is not in the request", f)
+		}
+	}
+	targets, err := feedsByName(ctx, tx, feeds)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE request_items SET status = 'approved' WHERE id = $1`, d.RequestItemID); err != nil {
+		return err
+	}
+	expires := d.ExpiresAt
+	if expires == nil {
+		expires = core.DefaultExpiry(now, targets)
+	}
+	_, err = tx.Exec(ctx, `UPDATE versions SET expires_at = $2 WHERE id = $1 AND state <> 'approved'`, d.VersionID, expires)
+	return err
+}
+
+func contains(s []string, v string) bool {
+	for _, x := range s {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Catalog) ListDecisions(ctx context.Context, versionID core.ID) ([]core.Decision, error) {
+	rows, err := c.pool.Query(ctx, `SELECT id, request_item_id, version_id, kind, decider, decider_kind, feeds,
+		source_feed, reason, expires_at, decided_at FROM decisions WHERE version_id = $1 ORDER BY id`, versionID)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (core.Decision, error) {
+		var d core.Decision
+		var item *core.ID
+		var kind, dk string
+		var src *string
+		err := r.Scan(&d.ID, &item, &d.VersionID, &kind, &d.Decider.Subject, &dk, &d.Feeds, &src, &d.Reason, &d.ExpiresAt, &d.DecidedAt)
+		d.Kind, d.Decider.Kind = core.DecisionKind(kind), core.PrincipalKind(dk)
+		if item != nil {
+			d.RequestItemID = *item
+		}
+		if src != nil {
+			d.SourceFeed = *src
+		}
+		return d, err
+	})
+	return out, mapErr(err)
+}
+
+func (c *Catalog) SaveScan(ctx context.Context, versionID core.ID, v core.ScanVerdict) error {
+	return c.inTx(ctx, func(tx pgx.Tx) error {
+		now := c.now().UTC()
+		started, finished := orNow(v.StartedAt, now), orNow(v.FinishedAt, now)
+		var runID int64
+		if err := tx.QueryRow(ctx, `INSERT INTO scan_runs (version_id, scanner, status, summary, started_at, finished_at)
+			VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+			versionID, v.Scanner, string(v.Status), v.Summary, started, finished).Scan(&runID); err != nil {
+			return err
+		}
+		for _, f := range v.Findings {
+			if _, err := tx.Exec(ctx, `INSERT INTO findings (scan_run_id, rule_id, severity, title, description, location, fixed_in, url)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+				runID, f.ID, f.Severity.String(), f.Title, f.Description, f.Location, f.FixedIn, f.URL); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (c *Catalog) ListScans(ctx context.Context, versionID core.ID) ([]core.ScanVerdict, error) {
+	rows, err := c.pool.Query(ctx, `SELECT id, scanner, status, summary, started_at, finished_at FROM scan_runs
+		WHERE version_id = $1 ORDER BY id`, versionID)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	type run struct {
+		id int64
+		v  core.ScanVerdict
+	}
+	runs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (run, error) {
+		var x run
+		var st string
+		err := r.Scan(&x.id, &x.v.Scanner, &st, &x.v.Summary, &x.v.StartedAt, &x.v.FinishedAt)
+		x.v.Status = core.VerdictStatus(st)
+		return x, err
+	})
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	out := make([]core.ScanVerdict, 0, len(runs))
+	for _, x := range runs {
+		frows, err := c.pool.Query(ctx, `SELECT rule_id, severity, title, description, location, fixed_in, url
+			FROM findings WHERE scan_run_id = $1 ORDER BY id`, x.id)
+		if err != nil {
+			return nil, mapErr(err)
+		}
+		x.v.Findings, err = pgx.CollectRows(frows, func(r pgx.CollectableRow) (core.Finding, error) {
+			var f core.Finding
+			var sev string
+			err := r.Scan(&f.ID, &sev, &f.Title, &f.Description, &f.Location, &f.FixedIn, &f.URL)
+			if err != nil {
+				return f, err
+			}
+			f.Severity, err = core.ParseSeverity(sev)
+			return f, err
+		})
+		if err != nil {
+			return nil, mapErr(err)
+		}
+		out = append(out, x.v)
+	}
+	return out, nil
+}
+
+func (c *Catalog) LogPull(ctx context.Context, p core.PullRecord) error {
+	_, err := c.pool.Exec(ctx, `INSERT INTO pull_log (at, feed, version_id, digest, client, served)
+		VALUES ($1, $2, $3, $4, $5, $6)`, orNow(p.At, c.now().UTC()), p.Feed, nullable(p.VersionID),
+		nullable(string(p.Digest)), p.Client, p.Served)
+	return mapErr(err)
+}
