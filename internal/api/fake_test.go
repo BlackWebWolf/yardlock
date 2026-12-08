@@ -280,7 +280,7 @@ func (f *fakeCatalog) Decide(ctx context.Context, in core.DecideInput) (core.Dec
 		if err != nil {
 			return res, err
 		}
-		if it.Status != core.ItemPending || v.State != core.StateNeedsReview && !(v.State == core.StateApproved && in.Kind == core.DecisionApprove) {
+		if it.Status != core.ItemPending || (v.State != core.StateNeedsReview && (v.State != core.StateApproved || in.Kind != core.DecisionApprove)) {
 			return res, core.ErrConflict
 		}
 	}

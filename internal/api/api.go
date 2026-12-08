@@ -137,7 +137,6 @@ func (e *apiError) Error() string { return e.message }
 
 func badRequest(msg string) error { return &apiError{http.StatusBadRequest, "invalid", msg} }
 func forbidden(msg string) error  { return &apiError{http.StatusForbidden, "forbidden", msg} }
-func conflict(msg string) error   { return &apiError{http.StatusConflict, "conflict", msg} }
 
 func (a *API) fail(w http.ResponseWriter, r *http.Request, err error) {
 	var ae *apiError
