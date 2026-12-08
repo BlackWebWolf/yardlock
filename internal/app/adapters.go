@@ -11,6 +11,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/BlackWebWolf/yardlock/internal/config"
 	"github.com/BlackWebWolf/yardlock/internal/core"
 	"github.com/BlackWebWolf/yardlock/internal/formats/npm"
 	"github.com/BlackWebWolf/yardlock/internal/formats/oci"
@@ -19,6 +20,7 @@ import (
 	"github.com/BlackWebWolf/yardlock/internal/formats/terraform/upstream"
 	"github.com/BlackWebWolf/yardlock/internal/pinning"
 	"github.com/BlackWebWolf/yardlock/internal/provenance"
+	"github.com/BlackWebWolf/yardlock/internal/upstreamhttp"
 )
 
 func isNotFound(err error) bool { return errors.Is(err, core.ErrNotFound) }
@@ -51,6 +53,9 @@ func (d *Deps) buildAdapters(reg prometheus.Registerer, ociAuth *oci.AuthConfig)
 	cfg := d.Config
 	deps := d.adapterDeps()
 	out := Adapters{}
+	if err := configureUpstreamHTTP(cfg); err != nil {
+		return nil, err
+	}
 	if cfg.HasFormat("terraform") {
 		keys := &keyAlerter{KeyStore: provenance.NewKeyStore(d.Catalog), notifier: d.Notifier, log: d.Log}
 		out[core.FormatTerraform] = terraform.New(terraform.Config{
@@ -72,6 +77,7 @@ func (d *Deps) buildAdapters(reg prometheus.Registerer, ociAuth *oci.AuthConfig)
 		out[core.FormatNPM] = npm.New(deps, npm.Config{
 			Upstream: cfg.NPMUpstream, BaseURL: cfg.PublicURL, Logger: d.Log, Keys: keys,
 			AllowUnsigned: cfg.NPMAllowUnsigned, Pinning: d.pinningConfig(reg, "npm"), Provenance: d.Provenance,
+			StoredProvenance: d.Catalog,
 		})
 	}
 	if cfg.HasFormat("oci") {
@@ -109,6 +115,20 @@ func (d *Deps) buildAdapters(reg prometheus.Registerer, ociAuth *oci.AuthConfig)
 		out[core.FormatRaw] = a
 	}
 	return out, nil
+}
+
+// configureUpstreamHTTP applies the upstream allow/deny lists to every client built afterwards.
+func configureUpstreamHTTP(cfg config.Config) error {
+	allow, err := upstreamhttp.ParseCIDRs(cfg.UpstreamAllowCIDRs)
+	if err != nil {
+		return fmt.Errorf("upstream allow CIDRs: %w", err)
+	}
+	deny, err := upstreamhttp.ParseCIDRs(cfg.UpstreamDenyCIDRs)
+	if err != nil {
+		return fmt.Errorf("upstream deny CIDRs: %w", err)
+	}
+	upstreamhttp.SetDefault(upstreamhttp.Options{AllowCIDRs: allow, DenyCIDRs: deny, AllowHTTPHosts: cfg.UpstreamAllowHTTPHosts})
+	return nil
 }
 
 // keyAlerter notifies when a Terraform namespace is signed by a key other than the pinned ones.

@@ -19,6 +19,7 @@ import (
 	"github.com/ProtonMail/go-crypto/openpgp"
 
 	"github.com/BlackWebWolf/yardlock/internal/core"
+	"github.com/BlackWebWolf/yardlock/internal/upstreamhttp"
 )
 
 const (
@@ -57,7 +58,7 @@ type Client struct {
 func New(base string, keys KeyStore) *Client {
 	return &Client{
 		Base:            strings.TrimRight(base, "/"),
-		HTTP:            &http.Client{},
+		HTTP:            upstreamhttp.Default(),
 		Keys:            keys,
 		MaxDownload:     DefaultMaxDownload,
 		Timeout:         DefaultTimeout,

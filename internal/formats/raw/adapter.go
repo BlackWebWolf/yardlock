@@ -16,6 +16,7 @@ import (
 	"github.com/BlackWebWolf/yardlock/internal/auth"
 	"github.com/BlackWebWolf/yardlock/internal/core"
 	"github.com/BlackWebWolf/yardlock/internal/pinning"
+	"github.com/BlackWebWolf/yardlock/internal/upstreamhttp"
 )
 
 const presignTTL = 5 * time.Minute
@@ -41,7 +42,7 @@ var _ core.FormatAdapter = (*Adapter)(nil)
 
 func New(cfg Config, deps core.AdapterDeps) (*Adapter, error) {
 	if cfg.HTTP == nil {
-		cfg.HTTP = http.DefaultClient
+		cfg.HTTP = upstreamhttp.Default()
 	}
 	if deps.Now == nil {
 		deps.Now = time.Now
