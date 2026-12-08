@@ -63,7 +63,7 @@ func (c *Catalog) GetRequest(ctx context.Context, id core.ID) (core.Request, err
 	r.Status = core.RequestStatus(status)
 	rows, err := c.pool.Query(ctx, `
 		SELECT i.id, i.request_id, i.version_id, p.format, p.name, v.version, i.status,
-		       i.outcome, i.outcome_until, i.outcome_reasons
+		       i.outcome, i.outcome_until, i.outcome_reasons, i.outcome_rule_ids, i.outcome_expires_at
 		FROM request_items i JOIN versions v ON v.id = i.version_id JOIN packages p ON p.id = v.package_id
 		WHERE i.request_id = $1 ORDER BY i.id`, id)
 	if err != nil {
@@ -74,13 +74,14 @@ func (c *Catalog) GetRequest(ctx context.Context, id core.ID) (core.Request, err
 		var format, status string
 		var outcome *string
 		var until *time.Time
-		var reasons []string
+		var expires *time.Time
+		var reasons, ruleIDs []string
 		err := row.Scan(&it.ID, &it.RequestID, &it.VersionID, &format, &it.Key.Ref.Name, &it.Key.Version, &status,
-			&outcome, &until, &reasons)
+			&outcome, &until, &reasons, &ruleIDs, &expires)
 		it.Key.Ref.Format = core.Format(format)
 		it.Status = core.ItemStatus(status)
 		if outcome != nil {
-			it.Outcome = &core.Outcome{Kind: core.OutcomeKind(*outcome), Until: until, Reasons: reasons}
+			it.Outcome = &core.Outcome{Kind: core.OutcomeKind(*outcome), Until: until, ExpiresAt: expires, Reasons: reasons, RuleIDs: ruleIDs}
 		}
 		return it, err
 	})
@@ -147,8 +148,13 @@ func (c *Catalog) SetItemOutcome(ctx context.Context, itemID core.ID, o core.Out
 	if reasons == nil {
 		reasons = []string{}
 	}
+	ruleIDs := o.RuleIDs
+	if ruleIDs == nil {
+		ruleIDs = []string{}
+	}
 	tag, err := c.pool.Exec(ctx, `UPDATE request_items SET outcome = $2, outcome_until = $3, outcome_reasons = $4,
-		evaluated_at = $5 WHERE id = $1`, itemID, string(o.Kind), o.Until, reasons, c.now().UTC())
+		outcome_rule_ids = $5, outcome_expires_at = $6, evaluated_at = $7 WHERE id = $1`,
+		itemID, string(o.Kind), o.Until, reasons, ruleIDs, o.ExpiresAt, c.now().UTC())
 	if err != nil {
 		return mapErr(err)
 	}
@@ -316,10 +322,18 @@ func (c *Catalog) SaveScan(ctx context.Context, versionID core.ID, v core.ScanVe
 	return c.inTx(ctx, func(tx pgx.Tx) error {
 		now := c.now().UTC()
 		started, finished := orNow(v.StartedAt, now), orNow(v.FinishedAt, now)
+		var keyID *string
+		var signedAt *time.Time
+		var sig []byte
+		if len(v.Signature) > 0 {
+			keyID, signedAt, sig = &v.KeyID, &v.SignedAt, v.Signature
+		}
 		var runID int64
-		if err := tx.QueryRow(ctx, `INSERT INTO scan_runs (version_id, scanner, status, summary, started_at, finished_at)
-			VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-			versionID, v.Scanner, string(v.Status), v.Summary, started, finished).Scan(&runID); err != nil {
+		if err := tx.QueryRow(ctx, `INSERT INTO scan_runs (version_id, scanner, status, summary, started_at, finished_at,
+				digest, key_id, signed_at, signature)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+			versionID, v.Scanner, string(v.Status), v.Summary, started, finished,
+			nullable(string(v.Digest)), keyID, signedAt, sig).Scan(&runID); err != nil {
 			return err
 		}
 		for _, f := range v.Findings {
@@ -334,7 +348,7 @@ func (c *Catalog) SaveScan(ctx context.Context, versionID core.ID, v core.ScanVe
 }
 
 func (c *Catalog) ListScans(ctx context.Context, versionID core.ID) ([]core.ScanVerdict, error) {
-	rows, err := c.pool.Query(ctx, `SELECT id, scanner, status, summary, started_at, finished_at FROM scan_runs
+	rows, err := c.pool.Query(ctx, `SELECT id, scanner, status, summary, started_at, finished_at, digest, key_id, signed_at, signature FROM scan_runs
 		WHERE version_id = $1 ORDER BY id`, versionID)
 	if err != nil {
 		return nil, mapErr(err)
@@ -346,8 +360,20 @@ func (c *Catalog) ListScans(ctx context.Context, versionID core.ID) ([]core.Scan
 	runs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (run, error) {
 		var x run
 		var st string
-		err := r.Scan(&x.id, &x.v.Scanner, &st, &x.v.Summary, &x.v.StartedAt, &x.v.FinishedAt)
-		x.v.Status = core.VerdictStatus(st)
+		var digest, keyID *string
+		var signedAt *time.Time
+		err := r.Scan(&x.id, &x.v.Scanner, &st, &x.v.Summary, &x.v.StartedAt, &x.v.FinishedAt,
+			&digest, &keyID, &signedAt, &x.v.Signature)
+		x.v.VersionID, x.v.Status = versionID, core.VerdictStatus(st)
+		if digest != nil {
+			x.v.Digest = core.Digest(*digest)
+		}
+		if keyID != nil {
+			x.v.KeyID = *keyID
+		}
+		if signedAt != nil {
+			x.v.SignedAt = *signedAt
+		}
 		return x, err
 	})
 	if err != nil {

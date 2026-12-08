@@ -4,6 +4,7 @@ package catalog_test
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/BlackWebWolf/yardlock/internal/catalog"
 	"github.com/BlackWebWolf/yardlock/internal/core"
+	"github.com/BlackWebWolf/yardlock/internal/scan"
 	"github.com/BlackWebWolf/yardlock/internal/testutil"
 	"github.com/BlackWebWolf/yardlock/migrations"
 )
@@ -143,6 +145,9 @@ func TestCatalog(t *testing.T) {
 		"scans pulls comments":        testScansPullsComments,
 		"re-request does not revive":  testReRequestDoesNotRevive,
 		"revoked version is terminal": testRevokedTerminal,
+		"signed scan roundtrip":       testSignedScanRoundtrip,
+		"feed approver groups":        testFeedApproverGroups,
+		"outcome rule ids and expiry": testOutcomeRuleIDsExpiry,
 	}
 	for name, fn := range tests {
 		run(t, name, func(t *testing.T) { fn(t, newHarness(t)) })
@@ -804,5 +809,77 @@ func testScansPullsComments(t *testing.T, h *harness) {
 	}
 	if _, err := h.cat.UpsertPackage(ctx, core.PackageRef{Format: "bogus", Name: "x"}, ""); !errors.Is(err, core.ErrInvalid) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func testSignedScanRoundtrip(t *testing.T, h *harness) {
+	v := h.version("1.0.0")
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	ok(t, err)
+	digest := core.Digest("sha256:" + strings.Repeat("ab", 32))
+	in := core.ScanVerdict{Scanner: "osv", Status: core.VerdictWarn, Summary: "s", StartedAt: t0, FinishedAt: t0.Add(time.Second),
+		Findings: []core.Finding{{ID: "B", Severity: core.SeverityLow}, {ID: "A", Severity: core.SeverityHigh, Title: "t", URL: "u"}}}
+	sv, err := scan.SignVerdict(priv, v.ID, digest, in, t0.Add(2*time.Second))
+	ok(t, err)
+	ok(t, h.cat.SaveScan(ctx, v.ID, sv))
+	got := must(h.cat.ListScans(ctx, v.ID))
+	if len(got) != 1 || got[0].VersionID != v.ID || got[0].Digest != digest || got[0].KeyID != scan.KeyID(pub) {
+		t.Fatalf("scans = %+v", got)
+	}
+	ok(t, scan.VerifyVerdict(pub, got[0]))
+
+	for col, val := range map[string]any{"scanner": "other", "status": "pass", "summary": "x",
+		"digest": "sha256:" + strings.Repeat("cd", 32), "signed_at": t0.Add(time.Hour)} {
+		h.exec(`UPDATE scan_runs SET `+col+` = $1`, val)
+		if err := scan.VerifyVerdict(pub, must(h.cat.ListScans(ctx, v.ID))[0]); !errors.Is(err, scan.ErrBadSignature) {
+			t.Fatalf("tampered %s verified: %v", col, err)
+		}
+		h.exec(`DELETE FROM scan_runs`)
+		ok(t, h.cat.SaveScan(ctx, v.ID, sv))
+	}
+	h.exec(`UPDATE findings SET severity = 'critical' WHERE rule_id = 'A'`)
+	if err := scan.VerifyVerdict(pub, must(h.cat.ListScans(ctx, v.ID))[0]); !errors.Is(err, scan.ErrBadSignature) {
+		t.Fatalf("tampered finding verified: %v", err)
+	}
+
+	h.exec(`DELETE FROM scan_runs`)
+	ok(t, h.cat.SaveScan(ctx, v.ID, core.ScanVerdict{Scanner: "osv", Status: core.VerdictPass}))
+	un := must(h.cat.ListScans(ctx, v.ID))[0]
+	if un.Signature != nil || un.KeyID != "" || !un.SignedAt.IsZero() || un.Digest != "" {
+		t.Fatalf("unsigned = %+v", un)
+	}
+}
+
+func testFeedApproverGroups(t *testing.T, h *harness) {
+	if g := must(h.cat.GetFeed(ctx, "prod")).ApproverGroups; len(g) != 0 {
+		t.Fatalf("default groups = %v", g)
+	}
+	h.exec(`UPDATE feeds SET approver_groups = '{prod-approvers,sec}' WHERE name = 'prod'`)
+	want := []string{"prod-approvers", "sec"}
+	if g := must(h.cat.GetFeed(ctx, "prod")).ApproverGroups; fmt.Sprint(g) != fmt.Sprint(want) {
+		t.Fatalf("GetFeed groups = %v", g)
+	}
+	for _, f := range must(h.cat.ListFeeds(ctx)) {
+		if (f.Name == "prod") != (len(f.ApproverGroups) == 2) {
+			t.Fatalf("ListFeeds %s groups = %v", f.Name, f.ApproverGroups)
+		}
+	}
+}
+
+func testOutcomeRuleIDsExpiry(t *testing.T, h *harness) {
+	a := h.version("1.0.0")
+	req := must(h.cat.CreateRequest(ctx, core.Request{Requester: requester, Feeds: []string{"prod"},
+		Items: []core.RequestItem{{VersionID: a.ID}}}))
+	exp := t0.Add(24 * time.Hour)
+	ok(t, h.cat.SetItemOutcome(ctx, req.Items[0].ID, core.Outcome{Kind: core.OutcomeAutoApprove, ExpiresAt: &exp,
+		RuleIDs: []string{"r1", "r2"}, Reasons: []string{"ok"}}))
+	o := must(h.cat.GetRequest(ctx, req.ID)).Items[0].Outcome
+	if o == nil || o.ExpiresAt == nil || !o.ExpiresAt.Equal(exp) || fmt.Sprint(o.RuleIDs) != "[r1 r2]" {
+		t.Fatalf("outcome = %+v", o)
+	}
+	ok(t, h.cat.SetItemOutcome(ctx, req.Items[0].ID, core.Outcome{Kind: core.OutcomeNeedsReview}))
+	o = must(h.cat.GetRequest(ctx, req.ID)).Items[0].Outcome
+	if o.ExpiresAt != nil || len(o.RuleIDs) != 0 {
+		t.Fatalf("outcome not overwritten: %+v", o)
 	}
 }
