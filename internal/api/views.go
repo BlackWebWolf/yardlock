@@ -124,12 +124,17 @@ func (a *API) requestView(r *http.Request, req core.Request, detail bool) (map[s
 	for _, it := range req.Items {
 		itemIDs[it.ID] = true
 	}
+	en := a.enricher(ctx)
 	for _, it := range req.Items {
 		v, err := a.cat.GetVersionByID(ctx, it.VersionID)
 		if err != nil {
 			return nil, err
 		}
-		items = append(items, map[string]any{"id": it.ID, "status": string(it.Status), "version": versionView(v), "outcome": outcomeView(it.Outcome)})
+		vv, err := en.version(v)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, map[string]any{"id": it.ID, "status": string(it.Status), "version": vv, "outcome": outcomeView(it.Outcome)})
 		if !detail {
 			continue
 		}
