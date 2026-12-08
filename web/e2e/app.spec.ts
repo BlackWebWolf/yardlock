@@ -21,7 +21,7 @@ test('log in, search, open a package page, log out', async ({ page }) => {
   await results.getByRole('link', { name: 'hashicorp/aws' }).click()
   await expect(page).toHaveURL(/\/packages\/terraform\/hashicorp%2Faws$/)
   await expect(page.getByRole('heading', { name: 'hashicorp/aws' })).toBeVisible()
-  await expect(page.getByRole('cell', { name: '1.2.3' })).toBeVisible()
+  await expect(page.getByRole('rowheader', { name: '5.80.0' })).toBeVisible()
 
   await page.getByRole('button', { name: 'Log out' }).click()
   await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()

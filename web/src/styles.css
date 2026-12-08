@@ -18,3 +18,16 @@ form[role="search"] { display: flex; gap: 0.5rem; align-items: center; flex-wrap
 .login { max-width: 24rem; margin: 6rem auto; text-align: center; }
 table { border-collapse: collapse; }
 th, td { text-align: left; padding: 0.3rem 1rem 0.3rem 0; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.plain { list-style: none; margin: 0; padding: 0; }
+.digest { font-family: ui-monospace, monospace; font-size: 0.75rem; word-break: break-all; max-width: 22rem; }
+.panel { margin-bottom: 2rem; }
+.error { color: #b91c1c; }
+.verdict-pass { background: #dcfce7; }
+.verdict-warn { background: #fef3c7; }
+.verdict-fail, .verdict-error { background: #fee2e2; }
+.modal-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5); display: grid; place-items: center; }
+.modal { background: #fff; padding: 1.5rem; border-radius: 8px; width: min(32rem, 90vw); }
+.modal textarea { display: block; width: 100%; box-sizing: border-box; }
+.actions { display: flex; gap: 0.5rem; justify-content: flex-end; margin-top: 1rem; }
+td, th { vertical-align: top; }

@@ -4,6 +4,74 @@
  */
 
 export interface paths {
+    "/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The authenticated caller. 401 (code unauthenticated) when there is no valid session or token. */
+        get: operations["getMe"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Starts the OIDC authorization-code flow (PKCE, state, nonce in a short-lived HttpOnly cookie) and redirects to the IdP. `return_to` is kept in that cookie and used after the callback. */
+        get: operations["login"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description OIDC redirect URI. Verifies state, PKCE and nonce, sets the session cookie and redirects to return_to. */
+        get: operations["loginCallback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Clears the session cookie. Cookie-authenticated, so it requires the X-Yardlock-CSRF header (ADR 0008). Idempotent: succeeds without a session too. */
+        post: operations["logout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/packages": {
         parameters: {
             query?: never;
@@ -235,6 +303,16 @@ export interface components {
             /** @enum {string} */
             kind: "user" | "pipeline" | "token" | "system";
         };
+        Me: {
+            subject: string;
+            display?: string;
+            /** @enum {string} */
+            kind: "user" | "pipeline" | "token" | "system";
+            /** @description IdP groups / roles of the caller. */
+            groups: string[];
+            /** @description Feeds whose approver_groups intersect groups; the caller may approve or promote into these. */
+            approver_feeds: string[];
+        };
         Package: {
             /** Format: int64 */
             id: number;
@@ -281,7 +359,7 @@ export interface components {
         VersionRef: {
             format: components["schemas"]["Format"];
             package: string;
-            /** @description Version string */
+            /** @description Version string, OCI digest or tag (tags resolve to a digest). */
             version: string;
         };
         CreateRequest: {
@@ -297,6 +375,7 @@ export interface components {
             /** Format: date-time */
             expires_at?: string | null;
             reasons?: string[];
+            rule_ids?: string[];
         };
         /** @description Decided individually; rejecting one item does not block the others. */
         RequestItem: {
@@ -333,8 +412,13 @@ export interface components {
         ScanVerdict: {
             /** Format: int64 */
             version_id: number;
+            /** @description Pinned version digest the scan ran against; signed. */
+            digest?: string | null;
             scanner: string;
-            /** @enum {string} */
+            /**
+             * @description Policy mapping (ADR 0006): fail -> reject, warn/error -> needs_review, pass -> eligible for other rules.
+             * @enum {string}
+             */
             status: "pass" | "warn" | "fail" | "error";
             summary?: string;
             findings?: components["schemas"]["Finding"][];
@@ -342,6 +426,14 @@ export interface components {
             started_at: string;
             /** Format: date-time */
             finished_at: string;
+            /** @description Scan worker key, "ed25519:" + hex(SHA-256(pub)[:8]). */
+            key_id?: string | null;
+            /** Format: date-time */
+            signed_at?: string | null;
+            /** @description Ed25519 over the JCS signing bytes (ADR 0006); null = unsigned, treated as error. */
+            signature?: string | null;
+            /** @description Verified by the gateway against the configured scan keys when served. */
+            signature_valid?: boolean;
         };
         Decision: {
             /** Format: int64 */
@@ -406,6 +498,8 @@ export interface components {
              * @description For auto promotion.
              */
             promotion_min_age_seconds?: number;
+            /** @description Groups allowed to approve or promote into this feed; empty = nobody. */
+            approver_groups?: string[];
             /** Format: date-time */
             created_at?: string;
         };
@@ -438,6 +532,8 @@ export interface components {
         };
     };
     parameters: {
+        /** @description Required on cookie-authenticated state-changing requests (ADR 0008); any non-empty value, the UI sends "1". */
+        CSRF: string;
         Limit: number;
         Cursor: string;
         RequestID: number;
@@ -448,6 +544,102 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    getMe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current principal */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            401: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    login: {
+        parameters: {
+            query?: {
+                /** @description Same-origin relative path to land on after login. Must start with a single "/" and not "//" or "/\", and contain no scheme or host; anything else is ignored and "/" is used. */
+                return_to?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redirect to the IdP authorization endpoint */
+            302: {
+                headers: {
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    loginCallback: {
+        parameters: {
+            query: {
+                code: string;
+                state: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Logged in; redirect to the validated return_to (default "/") */
+            302: {
+                headers: {
+                    Location?: string;
+                    /** @description yardlock_session (HttpOnly */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    logout: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required on cookie-authenticated state-changing requests (ADR 0008); any non-empty value, the UI sends "1". */
+                "X-Yardlock-CSRF"?: components["parameters"]["CSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Logged out */
+            204: {
+                headers: {
+                    /** @description Expires yardlock_session */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
     searchPackages: {
         parameters: {
             query?: {

@@ -1,0 +1,96 @@
+- main:
+  - heading "Dashboards" [level=1]
+  - region "Pending requests":
+    - heading "Pending requests" [level=2]
+    - table "Requests that are open, scanning or awaiting review":
+      - caption: Requests that are open, scanning or awaiting review
+      - rowgroup:
+        - row "Request Requester Status Feeds Items Created":
+          - columnheader "Request"
+          - columnheader "Requester"
+          - columnheader "Status"
+          - columnheader "Feeds"
+          - columnheader "Items"
+          - columnheader "Created"
+      - rowgroup:
+        - row /#\d+ Bob Builder needs review prod 2 \d+-\d+-\d+/:
+          - rowheader /#\d+/
+          - cell "Bob Builder"
+          - cell "needs review"
+          - cell "prod"
+          - cell "2"
+          - cell /\d+-\d+-\d+/
+        - row /#\d+ Carol Ops scanning dev 1 \d+-\d+-\d+/:
+          - rowheader /#\d+/
+          - cell "Carol Ops"
+          - cell "scanning"
+          - cell "dev"
+          - cell "1"
+          - cell /\d+-\d+-\d+/
+        - row /#\d+ Alice Example open dev, prod 1 \d+-\d+-\d+/:
+          - rowheader /#\d+/
+          - cell "Alice Example"
+          - cell "open"
+          - cell "dev, prod"
+          - cell "1"
+          - cell /\d+-\d+-\d+/
+  - region "Failed or errored scans":
+    - heading "Failed or errored scans" [level=2]
+    - table "Scans with a fail or error verdict on pending requests":
+      - caption: Scans with a fail or error verdict on pending requests
+      - rowgroup:
+        - row "Package Version Scanner Verdict Summary Request":
+          - columnheader "Package"
+          - columnheader "Version"
+          - columnheader "Scanner"
+          - columnheader "Verdict"
+          - columnheader "Summary"
+          - columnheader "Request"
+      - rowgroup:
+        - 'row /hashicorp\/aws \d+\.\d+\.0 trivy fail 1 critical, 2 high findings #\d+/':
+          - rowheader "hashicorp/aws":
+            - link "hashicorp/aws":
+              - /url: /packages/terraform/hashicorp%2Faws
+          - cell /\d+\.\d+\.0/
+          - cell "trivy"
+          - cell "fail"
+          - cell "1 critical, 2 high findings"
+          - cell /#\d+/
+        - 'row /lodash \d+\.\d+\.\d+ trivy error scanner timed out #\d+/':
+          - rowheader "lodash":
+            - link "lodash":
+              - /url: /packages/npm/lodash
+          - cell /\d+\.\d+\.\d+/
+          - cell "trivy"
+          - cell "error"
+          - cell "scanner timed out"
+          - cell /#\d+/
+    - paragraph: /Covers pending requests only \(first \d+\)\./
+  - region /Approvals expiring in \d+ days/:
+    - heading /Approvals expiring in \d+ days/ [level=2]
+    - table /Approved versions whose approval expires within \d+ days/:
+      - caption: /Approved versions whose approval expires within \d+ days/
+      - rowgroup:
+        - row "Package Version Expires Days left":
+          - columnheader "Package"
+          - columnheader "Version"
+          - columnheader "Expires"
+          - columnheader "Days left"
+      - rowgroup:
+        - row /hashicorp\/aws \d+\.\d+\.0 \d+-\d+-\d+ 6/:
+          - rowheader "hashicorp/aws":
+            - link "hashicorp/aws":
+              - /url: /packages/terraform/hashicorp%2Faws
+          - cell /\d+\.\d+\.0/
+          - cell /\d+-\d+-\d+/
+          - cell "6"
+        - row /hashicorp\/aws \d+\.\d+\.0 \d+-\d+-\d+ \d+/:
+          - rowheader "hashicorp/aws":
+            - link "hashicorp/aws":
+              - /url: /packages/terraform/hashicorp%2Faws
+          - cell /\d+\.\d+\.0/
+          - cell /\d+-\d+-\d+/
+          - cell /\d+/
+  - region "Most-blocked packages":
+    - heading "Most-blocked packages" [level=2]
+    - status: Not available yet. No API endpoint provides block counts per package.
