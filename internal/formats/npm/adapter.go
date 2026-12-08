@@ -82,17 +82,9 @@ func (a *Adapter) Mount(r core.Router) {
 	r.Handle("/{feed}/npm/{scope}/{name}/-/{file}", http.HandlerFunc(a.serveTarball))
 }
 
-type feedKey struct{}
-
-// WithFeed tells FilterMetadata which feed's tarball routes to emit.
-func WithFeed(ctx context.Context, feed string) context.Context {
-	return context.WithValue(ctx, feedKey{}, feed)
-}
-
-func (a *Adapter) FilterMetadata(ctx context.Context, ref core.PackageRef, upstream []byte, approved []core.Version) ([]byte, error) {
-	feed, _ := ctx.Value(feedKey{}).(string)
+func (a *Adapter) FilterMetadata(_ context.Context, feed string, ref core.PackageRef, upstream []byte, approved []core.Version) ([]byte, error) {
 	if feed == "" {
-		return nil, fmt.Errorf("%w: npm FilterMetadata needs npm.WithFeed", core.ErrInvalid)
+		return nil, fmt.Errorf("%w: npm FilterMetadata needs a feed", core.ErrInvalid)
 	}
 	return Filter(a.cfg.BaseURL, feed, ref.Name, upstream, approved)
 }
@@ -170,7 +162,7 @@ func (a *Adapter) servePackage(w http.ResponseWriter, r *http.Request) {
 		a.NotFound(w, r, k, a.requestURL(feed, k))
 		return
 	}
-	out, err := a.FilterMetadata(WithFeed(ctx, feed), ref, body, approved)
+	out, err := a.FilterMetadata(ctx, feed, ref, body, approved)
 	if err == nil && acceptsAbbreviated(r) {
 		out, err = Abbreviate(out)
 	}

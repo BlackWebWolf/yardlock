@@ -118,7 +118,7 @@ func (a *Adapter) fetchPlatform(ctx context.Context, ns, typ, version string, p 
 }
 
 // FilterMetadata keeps only approved versions in a registry "versions" document.
-func (a *Adapter) FilterMetadata(_ context.Context, _ core.PackageRef, raw []byte, approved []core.Version) ([]byte, error) {
+func (a *Adapter) FilterMetadata(_ context.Context, _ string, _ core.PackageRef, raw []byte, approved []core.Version) ([]byte, error) {
 	var doc map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return nil, fmt.Errorf("%w: terraform metadata: %v", core.ErrInvalid, err)

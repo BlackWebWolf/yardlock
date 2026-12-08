@@ -303,8 +303,8 @@ type FormatAdapter interface {
 	// FetchUpstream resolves a version and streams its files into the BlobStore
 	// (quarantine), verifying publisher checksums/signatures where the format has them.
 	FetchUpstream(ctx context.Context, k VersionKey) (UpstreamVersion, error)
-	// FilterMetadata rewrites raw upstream metadata so only approved versions remain.
-	FilterMetadata(ctx context.Context, ref PackageRef, upstream []byte, approved []Version) ([]byte, error)
+	// FilterMetadata rewrites raw upstream metadata of feed so only approved versions remain.
+	FilterMetadata(ctx context.Context, feed string, ref PackageRef, upstream []byte, approved []Version) ([]byte, error)
 	// NotFound writes the format's native not-found response plus the
 	// X-Yardlock-Request-URL header pointing at requestURL.
 	NotFound(w http.ResponseWriter, r *http.Request, k VersionKey, requestURL string)
