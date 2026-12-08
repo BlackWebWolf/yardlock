@@ -1,0 +1,105 @@
+package auth
+
+import (
+	"context"
+	"net/http"
+	"slices"
+	"strings"
+
+	"github.com/BlackWebWolf/yardlock/internal/core"
+)
+
+type ctxKey int
+
+const (
+	principalKey ctxKey = iota
+	pipelineKey
+)
+
+func PrincipalFrom(ctx context.Context) (core.Principal, bool) {
+	p, ok := ctx.Value(principalKey).(core.Principal)
+	return p, ok
+}
+
+func PipelineFrom(ctx context.Context) (PipelineInfo, bool) {
+	p, ok := ctx.Value(pipelineKey).(PipelineInfo)
+	return p, ok
+}
+
+// Authenticator implements core.Authenticator. Sessions may be nil.
+type Authenticator struct {
+	JWT      *JWTVerifier
+	Tokens   TokenStore
+	Sessions *SessionManager
+}
+
+var _ core.Authenticator = (*Authenticator)(nil)
+
+func (a *Authenticator) Authenticate(r *http.Request) (core.Principal, error) {
+	p, _, err := a.authenticate(r)
+	return p, err
+}
+
+func (a *Authenticator) authenticate(r *http.Request) (core.Principal, *PipelineInfo, error) {
+	if h := r.Header.Get("Authorization"); h != "" {
+		scheme, tok, ok := strings.Cut(h, " ")
+		if !ok || !strings.EqualFold(scheme, "Bearer") || tok == "" {
+			return core.Principal{}, nil, ErrInvalidToken
+		}
+		if strings.HasPrefix(tok, TokenPrefix) {
+			if a.Tokens == nil {
+				return core.Principal{}, nil, ErrInvalidToken
+			}
+			p, err := VerifyToken(r.Context(), a.Tokens, tok)
+			return p, nil, err
+		}
+		if a.JWT == nil {
+			return core.Principal{}, nil, ErrInvalidToken
+		}
+		p, info, err := a.JWT.Verify(r.Context(), tok)
+		if err != nil {
+			return core.Principal{}, nil, err
+		}
+		return p, &info, nil
+	}
+	if a.Sessions != nil {
+		if p, err := a.Sessions.FromRequest(r); err == nil {
+			return p, nil, nil
+		}
+	}
+	return core.Principal{}, nil, ErrInvalidToken
+}
+
+func (a *Authenticator) Middleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p, info, err := a.authenticate(r)
+		if err != nil {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="yardlock"`)
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		ctx := context.WithValue(r.Context(), principalKey, p)
+		if info != nil {
+			ctx = context.WithValue(ctx, pipelineKey, *info)
+		}
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+// RequireRole admits principals holding at least one of roles (matched against Groups).
+func RequireRole(roles ...string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			p, ok := PrincipalFrom(r.Context())
+			if !ok {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			if !slices.ContainsFunc(p.Groups, func(g string) bool { return slices.Contains(roles, g) }) {
+				http.Error(w, "forbidden", http.StatusForbidden)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
