@@ -1,0 +1,114 @@
+name: linux-ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '17 3 * * *' # nightly: e2e + govulncheck only
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # HashiCorp Security release signing key (C874 011F 0AB4 0511 0D02 1055 3436 5D94 72D7 468F).
+  HASHICORP_GPG_FINGERPRINT: C874011F0AB405110D02105534365D9472D7468F
+  TERRAFORM_VERSION: 1.14.6
+  TRIVY_VERSION: 0.77.0
+  TRIVY_SHA256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+  OSV_SCANNER_VERSION: 2.7.1
+  OSV_SCANNER_SHA256: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
+  GOVULNCHECK_VERSION: v1.10.0
+
+jobs:
+  integration:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Integration tests (testcontainers, race)
+        run: go test -tags integration -race ./...
+
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      TRIVY_CACHE_DIR: ${{ github.workspace }}/.cache/trivy
+      OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY: ${{ github.workspace }}/.cache/osv
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install terraform (checksums GPG-verified against pinned key)
+        run: |
+          set -euo pipefail
+          v="$TERRAFORM_VERSION"
+          base="https://releases.hashicorp.com/terraform/${v}"
+          d="$(mktemp -d)"
+          cd "$d"
+          curl -fsSLO "${base}/terraform_${v}_linux_amd64.zip"
+          curl -fsSLO "${base}/terraform_${v}_SHA256SUMS"
+          curl -fsSLO "${base}/terraform_${v}_SHA256SUMS.sig"
+          curl -fsSL https://www.hashicorp.com/.well-known/pgp-key.txt -o hashicorp.asc
+          export GNUPGHOME="$d/gnupg"; mkdir -m 700 "$GNUPGHOME"
+          gpg --batch --import hashicorp.asc
+          fprs="$(gpg --batch --with-colons --fingerprint | awk -F: '/^fpr:/ {print $10}')"
+          printf '%s\n' "$fprs" | grep -qx "$HASHICORP_GPG_FINGERPRINT" || { echo "pinned HashiCorp key not in downloaded keyring: $fprs"; exit 1; }
+          gpg --batch --status-fd 1 --verify "terraform_${v}_SHA256SUMS.sig" "terraform_${v}_SHA256SUMS" | grep -E "^\[GNUPG:\] VALIDSIG .* ${HASHICORP_GPG_FINGERPRINT}\$"
+          grep " terraform_${v}_linux_amd64.zip\$" "terraform_${v}_SHA256SUMS" | sha256sum -c -
+          unzip -q "terraform_${v}_linux_amd64.zip" terraform
+          sudo install -m 0755 terraform /usr/local/bin/terraform
+          terraform version
+      - name: Install trivy and osv-scanner (pinned, sha256-checked)
+        run: |
+          set -euo pipefail
+          d="$(mktemp -d)"
+          cd "$d"
+          curl -fsSLo trivy.tgz "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          echo "${TRIVY_SHA256}  trivy.tgz" | sha256sum -c -
+          tar -xzf trivy.tgz trivy
+          sudo install -m 0755 trivy /usr/local/bin/trivy
+          curl -fsSLo osv-scanner "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
+          echo "${OSV_SCANNER_SHA256}  osv-scanner" | sha256sum -c -
+          sudo install -m 0755 osv-scanner /usr/local/bin/osv-scanner
+          trivy --version
+          osv-scanner --version
+      - name: Download scanner vulnerability databases
+        run: |
+          set -euo pipefail
+          mkdir -p "$TRIVY_CACHE_DIR" "$OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY"
+          trivy image --download-db-only --cache-dir "$TRIVY_CACHE_DIR"
+          # Scan result is irrelevant here (it has findings by design); only the DB download matters.
+          osv-scanner scan source --offline-vulnerabilities --download-offline-databases -L web/package-lock.json || true
+          test -n "$(find "$OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY" -name '*.zip' -print -quit)"
+      - name: e2e + scanner tests
+        run: go test -tags "integration e2e scanners" ./...
+
+  govulncheck:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION} -tags integration ./...
