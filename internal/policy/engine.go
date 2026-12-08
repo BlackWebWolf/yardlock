@@ -27,6 +27,10 @@ type Options struct {
 	// OnReload is called after every reload attempt; err is nil on success.
 	OnReload     func(err error)
 	PollInterval time.Duration
+	// VerifyScan reports whether a verdict carries a valid signature from a trusted scan key
+	// (ADR 0006). When set, a verdict that fails it, or is not bound to the evaluated version's
+	// id and pinned digest, is evaluated as VerdictError. Production wiring must set it.
+	VerifyScan func(core.ScanVerdict) bool
 }
 
 // Engine evaluates the currently loaded rule set; Reload swaps it atomically.
@@ -136,6 +140,7 @@ func (e *Engine) Evaluate(ctx context.Context, in core.PolicyInput) (core.Outcom
 			RuleIDs: []string{InvariantRevoked},
 		}, nil
 	}
+	in.Scans = trustedScans(in, e.opts.VerifyScan)
 	rs := e.rules.Load()
 	m := matcher{in: in, baseline: baselineFor(in, e.opts.Baseline), ctx: ctx}
 	if rs.usesBump() && m.baseline == nil {
@@ -217,6 +222,24 @@ func applyInvariants(o core.Outcome, in core.PolicyInput) core.Outcome {
 		return downgrade(InvariantScanError, "auto-approve blocked: a scanner did not produce a pass or warn verdict")
 	}
 	return o
+}
+
+// trustedScans downgrades every verdict that verify rejects, or that belongs to another version or
+// digest, to VerdictError, so neither rules nor invariants can see it as pass or warn.
+func trustedScans(in core.PolicyInput, verify func(core.ScanVerdict) bool) []core.ScanVerdict {
+	if verify == nil {
+		return in.Scans
+	}
+	out := make([]core.ScanVerdict, len(in.Scans))
+	for i, v := range in.Scans {
+		out[i] = v
+		bound := in.Version.Digest != "" && v.VersionID == in.Version.ID && v.Digest == in.Version.Digest
+		if !bound || !verify(v) {
+			out[i].Status = core.VerdictError
+			out[i].Summary = "untrusted verdict (unsigned, unknown key or not bound to the pinned digest): " + v.Summary
+		}
+	}
+	return out
 }
 
 // baselineFor prefers the approved set the caller supplied over Options.Baseline.
