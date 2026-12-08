@@ -1,0 +1,55 @@
+{
+  "SchemaVersion": 2,
+  "CreatedAt": "2026-12-08T09:12:44.512301Z",
+  "ArtifactName": "/tmp/yardlock-vuln-123456",
+  "ArtifactType": "filesystem",
+  "Results": [
+    {
+      "Target": "self/package-lock.json",
+      "Class": "lang-pkgs",
+      "Type": "npm",
+      "Vulnerabilities": [
+        {
+          "VulnerabilityID": "CVE-2020-8203",
+          "PkgID": "lodash@4.17.4",
+          "PkgName": "lodash",
+          "PkgIdentifier": {"PURL": "pkg:npm/lodash@4.17.4", "UID": "5b0f1b4f7a1e2c3d"},
+          "InstalledVersion": "4.17.4",
+          "FixedVersion": "4.17.19",
+          "Status": "fixed",
+          "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2020-8203",
+          "Title": "nodejs: prototype pollution in zipObjectDeep function",
+          "Description": "Prototype pollution attack when using _.zipObjectDeep in lodash before 4.17.20.",
+          "Severity": "HIGH",
+          "References": ["https://github.com/advisories/GHSA-p6mc-m468-83gw"]
+        },
+        {
+          "VulnerabilityID": "CVE-2019-10744",
+          "PkgID": "lodash@4.17.4",
+          "PkgName": "lodash",
+          "PkgIdentifier": {"PURL": "pkg:npm/lodash@4.17.4", "UID": "5b0f1b4f7a1e2c3d"},
+          "InstalledVersion": "4.17.4",
+          "FixedVersion": "4.17.12",
+          "Status": "fixed",
+          "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2019-10744",
+          "Title": "nodejs-lodash: prototype pollution in defaultsDeep function leading to modifying properties",
+          "Description": "Versions of lodash lower than 4.17.12 are vulnerable to Prototype Pollution. The function defaultsDeep could be tricked into adding or modifying properties of Object.prototype using a constructor payload.",
+          "Severity": "CRITICAL",
+          "References": ["https://access.redhat.com/errata/RHSA-2019:3024", "https://nvd.nist.gov/vuln/detail/CVE-2019-10744"]
+        },
+        {
+          "VulnerabilityID": "CVE-2018-3721",
+          "PkgID": "lodash@4.17.4",
+          "PkgName": "lodash",
+          "InstalledVersion": "4.17.4",
+          "FixedVersion": "4.17.5",
+          "Status": "fixed",
+          "Title": "lodash: Prototype pollution in utilities function",
+          "Description": "lodash node module before 4.17.5 suffers from a Modification of Assumed-Immutable Data (MAID) vulnerability.",
+          "Severity": "MEDIUM",
+          "References": ["https://nvd.nist.gov/vuln/detail/CVE-2018-3721"]
+        }
+      ]
+    }
+  ]
+}

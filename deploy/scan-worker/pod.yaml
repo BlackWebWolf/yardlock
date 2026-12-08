@@ -31,6 +31,21 @@ spec:
         fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
+      initContainers:
+        # Seed the offline vulnerability DBs (trivy: <cache>/trivy, osv: <cache>/osv) from the internal
+        # mirror; scanners run with --offline and never reach the network. Refresh by rolling the Deployment
+        # or from a scheduled job calling Trivy.UpdateDB/OSV.UpdateDB against the same volume.
+        - name: vuln-db
+          image: <REGISTRY>/yardlock-vuln-db@<DIGEST>
+          args: ["--dest=/var/cache/yardlock/vuln"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: vuln-db
+              mountPath: /var/cache/yardlock/vuln
       containers:
         - name: worker
           image: <REGISTRY>/yardlock@<DIGEST>
@@ -68,10 +83,16 @@ spec:
             - name: scan-key
               mountPath: /var/run/yardlock/scan-key
               readOnly: true
+            - name: vuln-db
+              mountPath: /var/cache/yardlock/vuln
+              readOnly: true
       volumes:
         - name: tmp
           emptyDir:
             sizeLimit: 4Gi
+        - name: vuln-db
+          emptyDir:
+            sizeLimit: 2Gi
         - name: scan-key
           secret:
             secretName: yardlock-scan-signing-key
