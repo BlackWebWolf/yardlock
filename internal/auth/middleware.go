@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -35,6 +36,11 @@ type Authenticator struct {
 
 var _ core.Authenticator = (*Authenticator)(nil)
 
+// ErrCrossOrigin rejects a cookie-authenticated unsafe request from another origin (CSRF).
+var ErrCrossOrigin = errors.New("auth: cross-origin request")
+
+var csrf = http.NewCrossOriginProtection()
+
 func (a *Authenticator) Authenticate(r *http.Request) (core.Principal, error) {
 	p, _, err := a.authenticate(r)
 	return p, err
@@ -64,6 +70,9 @@ func (a *Authenticator) authenticate(r *http.Request) (core.Principal, *Pipeline
 	}
 	if a.Sessions != nil {
 		if p, err := a.Sessions.FromRequest(r); err == nil {
+			if err := csrf.Check(r); err != nil {
+				return core.Principal{}, nil, ErrCrossOrigin
+			}
 			return p, nil, nil
 		}
 	}
@@ -73,6 +82,10 @@ func (a *Authenticator) authenticate(r *http.Request) (core.Principal, *Pipeline
 func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p, info, err := a.authenticate(r)
+		if errors.Is(err, ErrCrossOrigin) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
 		if err != nil {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="yardlock"`)
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
