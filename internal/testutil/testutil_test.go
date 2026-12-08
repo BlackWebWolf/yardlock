@@ -23,14 +23,14 @@ func TestStartPostgres(t *testing.T) {
 	}
 }
 
-func TestStartMinIO(t *testing.T) {
-	endpoint, _, _ := StartMinIO(t)
-	resp, err := http.Get("http://" + endpoint + "/minio/health/live")
+func TestStartS3RejectsAnonymous(t *testing.T) {
+	endpoint, _, _ := StartS3(t)
+	resp, err := http.Get("http://" + endpoint + "/")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status %d", resp.StatusCode)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("anonymous list: status %d, want 403", resp.StatusCode)
 	}
 }

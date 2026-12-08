@@ -17,8 +17,8 @@ import (
 	"github.com/BlackWebWolf/yardlock/internal/testutil"
 )
 
-func TestConformanceMinIO(t *testing.T) {
-	endpoint, ak, sk := testutil.StartMinIO(t)
+func TestConformanceS3(t *testing.T) {
+	endpoint, ak, sk := testutil.StartS3(t)
 	if !strings.Contains(endpoint, "://") {
 		endpoint = "http://" + endpoint
 	}

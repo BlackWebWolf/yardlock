@@ -1,6 +1,6 @@
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
-.PHONY: build test test-integration lint fmt tidy
+.PHONY: build test test-integration lint licenses fmt tidy
 
 build:
 	go build -ldflags "-X main.version=$(VERSION)" -o bin/yardlock ./cmd/yardlock
@@ -19,6 +19,11 @@ endif
 
 lint:
 	go tool golangci-lint run --build-tags integration
+
+# Fails on GPL/LGPL/AGPL/SSPL/BUSL or unrecognised licences in binary and test deps; MPL-2.0 allowed.
+licenses:
+	GOFLAGS=-tags=integration go tool go-licenses check ./... --include_tests \
+		--disallowed_types=forbidden,restricted,unknown --ignore github.com/BlackWebWolf/yardlock
 
 fmt:
 	go tool golangci-lint fmt

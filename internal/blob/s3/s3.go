@@ -25,7 +25,7 @@ type Store struct {
 
 var _ core.BlobStore = (*Store)(nil)
 
-// New wraps an S3 client. For MinIO use a client with BaseEndpoint and UsePathStyle set.
+// New wraps an S3 client. For S3-compatible stores (SeaweedFS, Ceph RGW, Garage) use a client with BaseEndpoint and UsePathStyle set.
 func New(client *awss3.Client, bucket string) *Store {
 	return &Store{client: client, presign: awss3.NewPresignClient(client), bucket: bucket}
 }

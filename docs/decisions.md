@@ -7,7 +7,7 @@
 | Layout | `cmd/yardlock`, `internal/{core,catalog,blob,policy,audit,queue,auth,scan,server}`, `internal/formats/{terraform,npm,oci,raw}`, `internal/testutil`, `web/` (React+TS+Vite, later), `deploy/helm`, `api/openapi.yaml`, `migrations/`, `testdata/` |
 | Libraries | chi router, pgx v5 + sqlc, River (Postgres queue), aws-sdk-go-v2, go-containerregistry, ProtonMail/go-crypto, log/slog, OpenTelemetry |
 | Dev tools | Pinned as Go tool dependencies (`go get -tool`), invoked via `go tool <name>`; no global installs |
-| Tests | `go test ./...`; integration tests use testcontainers-go (Postgres 16, MinIO) behind the `integration` build tag |
+| Tests | `go test ./...`; integration tests use testcontainers-go (Postgres 16, SeaweedFS S3) behind the `integration` build tag |
 | Approval state | Database first; Git export later |
 | Release-age gate | 7 days default, per-feed configurable |
 | Docker | Approve digests; tags are aliases |
@@ -19,6 +19,7 @@
 | Feed promotion | Feeds have optional `promotes_from`; promoting an approved version from the source feed is one action, no re-scan/review, recorded as Decision kind `promotion`; manual or auto (min age, no new findings); direct approval still allowed. Seed: staging <- sandbox, prod <- staging (ADR 0007) |
 | Batch requests | Target feeds live on the request and are shared by all items; decisions and item status are per item, so rejecting one item does not block others |
 | Audit hash | `hash = SHA-256(prev_hash \|\| JCS(event without hash fields))`, JCS = RFC 8785 (ADR 0005; implemented in T12) |
+| Licences | `make licenses` (go-licenses) fails CI on GPL/LGPL/AGPL/SSPL/BUSL/unknown in binary and test deps; MPL-2.0 allowed. Dev tools (golangci-lint is GPL-3.0) are not linked and not checked |
 | Default expiry | prod/staging 365 days, sandbox 30 days; sandbox has no release-age gate |
 | Expiry on promotion | Promotion resets the global expiry to now + target feed default (ADR 0007) |
 | Who may promote | Members of the target feed's approver group (prod needs prod approvers); auto promotion = `system:policy` |
