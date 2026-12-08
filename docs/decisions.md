@@ -33,6 +33,9 @@
 | Blob deletion | `BlobStore.Delete(zone, digest)` is idempotent; pinning deletes a quarantine blob after a failed verify unless `Catalog.DigestReferenced` says another version uses it |
 | Alias history | `version_alias_history` keeps every alias -> version mapping with first/last seen; `SetAlias` writes it |
 | Request kinds | `normal` \| `seed` \| `break_glass`; request `expires_at` caps the approval expiry (never past the feed default). `break_glass` needs a reason, emits `request.break_glass` audit + notification, and still needs a non-requester approver of every target feed (ADR 0010) |
+| Expiry bounds | An approver's explicit `expires_at` may only shorten the expiry: it is clamped (catalog) / rejected (API, 400) when later than the target feeds' earliest default TTL or the request's `expires_at`, in every decide path including versions already approved in another feed. No override permission exists (F28) |
+| API errors | Error bodies carry only the sentinel's fixed message, the stable `code` and a `request_id`; the wrapped detail is logged server-side with the same id (F24) |
+| Release signing | Tag builds run in a separate job (the only one with `packages`/`id-token`/`attestations: write`), build without cache, and sign by digest with keyless cosign plus an SPDX SBOM attestation; PR jobs are read-only (F26) |
 | Blocked fetches | Adapters call `Catalog.LogBlocked` on every "not approved" response; `GET /stats/blocked` aggregates per feed/package/version |
 | Audit list | `GET /audit/events` (filters type/actor/version/request/time, newest first, seq cursor) has the same group restriction as `/audit/export` |
 | Periodic jobs | `queue.WithPeriodicJobs` + `queue.Periodic`; `feed_promote` and `advisory_recheck` are ordinary queue kinds registered by `schedule.Scheduler.Register` |
