@@ -223,32 +223,37 @@ func (c *Catalog) RecordDecision(ctx context.Context, d core.Decision) (core.Dec
 	if feeds == nil {
 		feeds = []string{}
 	}
-	err := c.inTx(ctx, func(tx pgx.Tx) error {
-		now := orNow(d.DecidedAt, c.now().UTC())
-		if d.Kind != core.DecisionRevoke {
-			if err := c.checkItemDecision(ctx, tx, &d, feeds, now); err != nil {
-				return err
-			}
-		}
-		v, err := loadVersion(ctx, tx, d.VersionID, true)
-		if err != nil {
-			return err
-		}
-		if err := tx.QueryRow(ctx, `
-			INSERT INTO decisions (request_item_id, version_id, kind, decider, decider_kind, feeds, reason, expires_at, decided_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
-			nullable(d.RequestItemID), d.VersionID, string(d.Kind), d.Decider.Subject, deciderKind(d.Decider.Kind),
-			feeds, d.Reason, d.ExpiresAt, now).Scan(&d.ID); err != nil {
-			return err
-		}
-		d.DecidedAt = now
-		return c.emit(ctx, tx, now, d.Decider.Subject, "decision."+string(d.Kind), versionSubject(v), map[string]any{
-			"decision_id": int64(d.ID), "feeds": feeds, "reason": d.Reason, "request_item_id": int64(d.RequestItemID)})
+	err := c.inTx(ctx, func(tx pgx.Tx) (err error) {
+		d, err = c.recordDecisionTx(ctx, tx, d, feeds)
+		return err
 	})
 	if err != nil {
 		return core.Decision{}, err
 	}
 	return d, nil
+}
+
+func (c *Catalog) recordDecisionTx(ctx context.Context, tx pgx.Tx, d core.Decision, feeds []string) (core.Decision, error) {
+	now := orNow(d.DecidedAt, c.now().UTC())
+	if d.Kind != core.DecisionRevoke {
+		if err := c.checkItemDecision(ctx, tx, &d, feeds, now); err != nil {
+			return d, err
+		}
+	}
+	v, err := loadVersion(ctx, tx, d.VersionID, true)
+	if err != nil {
+		return d, err
+	}
+	if err := tx.QueryRow(ctx, `
+		INSERT INTO decisions (request_item_id, version_id, kind, decider, decider_kind, feeds, reason, expires_at, decided_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+		nullable(d.RequestItemID), d.VersionID, string(d.Kind), d.Decider.Subject, deciderKind(d.Decider.Kind),
+		feeds, d.Reason, d.ExpiresAt, now).Scan(&d.ID); err != nil {
+		return d, err
+	}
+	d.DecidedAt = now
+	return d, c.emit(ctx, tx, now, d.Decider.Subject, "decision."+string(d.Kind), versionSubject(v), map[string]any{
+		"decision_id": int64(d.ID), "feeds": feeds, "reason": d.Reason, "request_item_id": int64(d.RequestItemID)})
 }
 
 func (c *Catalog) checkItemDecision(ctx context.Context, tx pgx.Tx, d *core.Decision, feeds []string, now time.Time) error {

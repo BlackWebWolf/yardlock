@@ -92,7 +92,7 @@ func upsertFeedVersion(ctx context.Context, tx pgx.Tx, a core.FeedApproval) erro
 	if tag.RowsAffected() == 0 {
 		return fmt.Errorf("%w: version %d already approved in feed %d", core.ErrAlreadyExists, a.VersionID, a.FeedID)
 	}
-	return nil
+	return notifyFeedChange(ctx, tx, a.VersionID)
 }
 
 func (c *Catalog) ApproveInFeed(ctx context.Context, a core.FeedApproval) error {
@@ -142,6 +142,9 @@ func (c *Catalog) RevokeInFeed(ctx context.Context, feedID, versionID core.ID, a
 		if err != nil {
 			return err
 		}
+		if err := notifyFeedChange(ctx, tx, versionID); err != nil {
+			return err
+		}
 		return c.emit(ctx, tx, at, catalogActor, "feed.revoke", versionSubject(v), map[string]any{"feed": fname})
 	})
 }
@@ -163,7 +166,7 @@ func (c *Catalog) FeedApprovals(ctx context.Context, versionID core.ID) ([]core.
 func (c *Catalog) ApprovedVersions(ctx context.Context, feed string, packageID core.ID, now time.Time) ([]core.Version, error) {
 	rows, err := c.pool.Query(ctx, `SELECT `+versionCols+versionFrom+`
 		JOIN feed_versions fv ON fv.version_id = v.id JOIN feeds f ON f.id = fv.feed_id
-		WHERE f.name = $1 AND v.package_id = $2 AND fv.revoked_at IS NULL AND v.state = 'approved'
+		WHERE f.name = $1 AND v.package_id = $2 AND fv.revoked_at IS NULL AND v.state = 'approved' AND NOT v.blobs_pending
 		  AND (v.expires_at IS NULL OR $3 < v.expires_at)
 		ORDER BY v.id`, feed, packageID, now)
 	if err != nil {
@@ -178,7 +181,7 @@ func (c *Catalog) IsServable(ctx context.Context, feed string, d core.Digest, no
 	err := c.pool.QueryRow(ctx, `SELECT EXISTS (
 		SELECT 1 FROM versions v
 		JOIN feed_versions fv ON fv.version_id = v.id JOIN feeds f ON f.id = fv.feed_id
-		WHERE f.name = $1 AND fv.revoked_at IS NULL AND v.state = 'approved'
+		WHERE f.name = $1 AND fv.revoked_at IS NULL AND v.state = 'approved' AND NOT v.blobs_pending
 		  AND (v.expires_at IS NULL OR $3 < v.expires_at)
 		  AND (v.digest = $2 OR EXISTS (SELECT 1 FROM version_files vf WHERE vf.version_id = v.id AND vf.digest = $2)))`,
 		feed, string(d), now).Scan(&ok)

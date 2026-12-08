@@ -63,12 +63,14 @@ type Version struct {
 	// ExpiresAt is the global approval expiry (ADR 0004); nil = never. At
 	// ExpiresAt the version goes Approved -> Expired and leaves every feed.
 	ExpiresAt *time.Time
+	// BlobsPending is true from approval until the promote job has copied every blob to approved/.
+	BlobsPending bool
 }
 
 // Servable reports whether the version may be served from any feed at now;
 // the feed must additionally hold an active FeedApproval.
 func (v Version) Servable(now time.Time) bool {
-	return v.State.Servable() && (v.ExpiresAt == nil || now.Before(*v.ExpiresAt))
+	return v.State.Servable() && !v.BlobsPending && (v.ExpiresAt == nil || now.Before(*v.ExpiresAt))
 }
 
 // VersionFile is one blob belonging to a version (tarball, provider zip,
