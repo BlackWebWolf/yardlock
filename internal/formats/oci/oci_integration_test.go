@@ -1,0 +1,443 @@
+//go:build integration
+
+package oci_test
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/go-containerregistry/pkg/name"
+	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/empty"
+	"github.com/google/go-containerregistry/pkg/v1/mutate"
+	"github.com/google/go-containerregistry/pkg/v1/random"
+	"github.com/google/go-containerregistry/pkg/v1/remote"
+	"github.com/google/go-containerregistry/pkg/v1/types"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	blobfs "github.com/BlackWebWolf/yardlock/internal/blob/fs"
+	"github.com/BlackWebWolf/yardlock/internal/catalog"
+	"github.com/BlackWebWolf/yardlock/internal/core"
+	"github.com/BlackWebWolf/yardlock/internal/formats/oci"
+	"github.com/BlackWebWolf/yardlock/internal/testutil"
+)
+
+var (
+	ctx       = context.Background()
+	reviewer  = core.Principal{Subject: "oidc:reviewer", Kind: core.PrincipalUser}
+	requester = core.Principal{Subject: "oidc:requester", Kind: core.PrincipalUser}
+)
+
+type tagCatalog struct {
+	*catalog.Catalog
+	pool *pgxpool.Pool
+}
+
+func (c tagCatalog) ListAliases(ctx context.Context, id core.ID) ([]core.VersionAlias, error) {
+	rows, err := c.pool.Query(ctx, `SELECT package_id, alias, version_id FROM version_aliases WHERE package_id = $1`, id)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[core.VersionAlias])
+}
+
+type env struct {
+	t     *testing.T
+	cat   tagCatalog
+	blobs core.BlobStore
+	feeds map[string]core.Feed
+	srv   *httptest.Server
+}
+
+func must[T any](v T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return v
+}
+
+func run(t *testing.T, name string, fn func(t *testing.T)) {
+	t.Run(name, func(t *testing.T) {
+		defer func() {
+			if r := recover(); r != nil {
+				t.Fatalf("%v", r)
+			}
+		}()
+		fn(t)
+	})
+}
+
+func ok(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	dsn := testutil.StartPostgres(t)
+	pool, err := pgxpool.New(ctx, dsn)
+	ok(t, err)
+	t.Cleanup(pool.Close)
+	ok(t, catalog.Migrate(ctx, pool))
+	e := &env{t: t, cat: tagCatalog{catalog.New(pool), pool}, feeds: map[string]core.Feed{}}
+	bs, err := blobfs.New(t.TempDir())
+	ok(t, err)
+	e.blobs = bs
+	for _, f := range must(e.cat.ListFeeds(ctx)) {
+		e.feeds[f.Name] = f
+	}
+	deps := core.AdapterDeps{
+		Catalog: e.cat,
+		Blobs:   e.blobs,
+		RequestURL: func(feed string, k core.VersionKey) string {
+			return "https://yardlock.test/request?feed=" + feed + "&pkg=" + k.Ref.Name + "&version=" + k.Version
+		},
+	}
+	r := chi.NewRouter()
+	r.Route("/{feed}/oci", func(r chi.Router) { oci.New(deps, nil).Mount(r) })
+	e.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if strings.HasPrefix(req.URL.Path, "/v2/") {
+			req.URL.Path = "/prod/oci" + req.URL.Path
+		}
+		r.ServeHTTP(w, req)
+	}))
+	t.Cleanup(e.srv.Close)
+	return e
+}
+
+type seeded struct {
+	version core.Version
+	digest  string
+	layers  []string
+}
+
+// seed registers an image or index as a version of repo; approved ones are promoted and approved in prod.
+func (e *env) seed(repo string, img any, tags []string, approve bool) seeded {
+	return e.seedBlobs(repo, img, tags, approve, approve)
+}
+
+func (e *env) seedBlobs(repo string, img any, tags []string, approve, promote bool) seeded {
+	e.t.Helper()
+	t := e.t
+	ref := core.PackageRef{Format: core.FormatOCI, Name: repo}
+	pkg := must(e.cat.UpsertPackage(ctx, ref, "https://registry-1.docker.io"))
+	var raw []byte
+	var mt types.MediaType
+	var digest v1.Hash
+	type blobSrc struct {
+		path string
+		h    v1.Hash
+		mt   string
+		open func() (io.ReadCloser, error)
+		size int64
+	}
+	var srcs []blobSrc
+	var layers []string
+	switch x := img.(type) {
+	case v1.Image:
+		raw, mt, digest = must(x.RawManifest()), must(x.MediaType()), must(x.Digest())
+		cfg := must(x.ConfigName())
+		rawCfg := must(x.RawConfigFile())
+		srcs = append(srcs, blobSrc{path: "config", h: cfg, mt: string(types.DockerConfigJSON), size: int64(len(rawCfg)),
+			open: func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(string(rawCfg))), nil }})
+		for i, l := range must(x.Layers()) {
+			mtl := must(l.MediaType())
+			srcs = append(srcs, blobSrc{path: "layer-" + string(rune('0'+i)), h: must(l.Digest()), mt: string(mtl), size: must(l.Size()), open: l.Compressed})
+			layers = append(layers, must(l.Digest()).String())
+		}
+	case v1.ImageIndex:
+		raw, mt, digest = must(x.RawManifest()), must(x.MediaType()), must(x.Digest())
+	}
+	srcs = append(srcs, blobSrc{path: "manifest", h: digest, mt: string(mt), size: int64(len(raw)),
+		open: func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(string(raw))), nil }})
+
+	v := must(e.cat.DiscoverVersion(ctx, core.Version{Ref: ref, Name: digest.String()}))
+	ok(t, e.cat.PinDigest(ctx, v.ID, core.Digest(digest.String()), int64(len(raw))))
+	var files []core.VersionFile
+	for _, s := range srcs {
+		rc := must(s.open())
+		_, err := e.blobs.Put(ctx, core.Digest(s.h.String()), rc)
+		ok(t, err)
+		_ = rc.Close()
+		files = append(files, core.VersionFile{VersionID: v.ID, Path: s.path, Digest: core.Digest(s.h.String()), Size: s.size, MediaType: s.mt})
+		if promote {
+			ok(t, e.blobs.Promote(ctx, core.Digest(s.h.String())))
+		}
+	}
+	ok(t, e.cat.PutFiles(ctx, v.ID, files))
+	for _, tag := range tags {
+		ok(t, e.cat.SetAlias(ctx, core.VersionAlias{PackageID: pkg.ID, Alias: tag, VersionID: v.ID}))
+	}
+	if approve {
+		v = e.approve(v, "prod")
+	}
+	return seeded{version: v, digest: digest.String(), layers: layers}
+}
+
+func (e *env) approve(v core.Version, feed string) core.Version {
+	t := e.t
+	step := func(from, to core.VersionState) {
+		v = must(e.cat.Transition(ctx, core.TransitionInput{VersionID: v.ID, From: from, To: to, Actor: reviewer}))
+	}
+	step(core.StateDiscovered, core.StateRequested)
+	req := must(e.cat.CreateRequest(ctx, core.Request{Requester: requester, Feeds: []string{feed}, Items: []core.RequestItem{{VersionID: v.ID}}}))
+	step(core.StateRequested, core.StateQuarantined)
+	d := must(e.cat.RecordDecision(ctx, core.Decision{RequestItemID: req.Items[0].ID, VersionID: v.ID, Kind: core.DecisionApprove, Decider: reviewer, Feeds: []string{feed}}))
+	step(core.StateQuarantined, core.StateApproved)
+	ok(t, e.cat.ApproveInFeed(ctx, core.FeedApproval{FeedID: e.feeds[feed].ID, VersionID: v.ID, DecisionID: d.ID}))
+	return v
+}
+
+func (e *env) do(method, path string) (*http.Response, []byte) {
+	e.t.Helper()
+	req := must(http.NewRequest(method, e.srv.URL+path, nil))
+	resp := must(http.DefaultClient.Do(req))
+	defer func() { _ = resp.Body.Close() }()
+	return resp, must(io.ReadAll(resp.Body))
+}
+
+type errBody struct {
+	Errors []struct {
+		Code   string         `json:"code"`
+		Detail map[string]any `json:"detail"`
+	} `json:"errors"`
+}
+
+func (e *env) wantErr(method, path string, status int, code string, requestURL bool) {
+	e.t.Helper()
+	resp, body := e.do(method, path)
+	if resp.StatusCode != status {
+		e.t.Fatalf("%s %s = %d, want %d: %s", method, path, resp.StatusCode, status, body)
+	}
+	if method == http.MethodHead {
+		return
+	}
+	var eb errBody
+	ok(e.t, json.Unmarshal(body, &eb))
+	if len(eb.Errors) != 1 || eb.Errors[0].Code != code {
+		e.t.Fatalf("%s %s errors = %s, want %s", method, path, body, code)
+	}
+	got, _ := eb.Errors[0].Detail["request_url"].(string)
+	if requestURL && (got == "" || resp.Header.Get("X-Yardlock-Request-URL") != got) {
+		e.t.Fatalf("%s %s: missing request_url: %s", method, path, body)
+	}
+}
+
+func TestOCIRead(t *testing.T) {
+	e := newEnv(t)
+	const repo = "docker.io/library/tiny"
+	v1img := must(random.Image(512, 2))
+	v2img := must(random.Image(512, 1))
+	good := e.seed(repo, v1img, []string{"v1", "latest"}, true)
+	bad := e.seed(repo, v2img, []string{"v2"}, false)
+
+	a, b := must(random.Image(256, 1)), must(random.Image(256, 1))
+	idx := mutate.IndexMediaType(empty.Index, types.OCIImageIndex)
+	idx = mutate.AppendManifests(idx,
+		mutate.IndexAddendum{Add: a, Descriptor: v1.Descriptor{Platform: &v1.Platform{OS: "linux", Architecture: "amd64"}}},
+		mutate.IndexAddendum{Add: b, Descriptor: v1.Descriptor{Platform: &v1.Platform{OS: "linux", Architecture: "arm64"}}})
+	childA := e.seedBlobs("docker.io/library/multi", a, nil, false, true)
+	e.seedBlobs("docker.io/library/multi", b, nil, false, true)
+	index := e.seed("docker.io/library/multi", idx, []string{"multi"}, true)
+
+	e.seed("ghcr.io/org/app", must(random.Image(128, 1)), []string{"1.0"}, true)
+	e.seed("docker.io/library/hidden", must(random.Image(128, 1)), []string{"x"}, false)
+
+	run(t, "version check", func(t *testing.T) {
+		resp, body := e.do("GET", "/v2/")
+		if resp.StatusCode != 200 || strings.TrimSpace(string(body)) != "{}" || resp.Header.Get("Docker-Distribution-API-Version") != "registry/2.0" {
+			t.Fatalf("%d %s %v", resp.StatusCode, body, resp.Header)
+		}
+	})
+
+	run(t, "tags list only approved", func(t *testing.T) {
+		resp, body := e.do("GET", "/v2/library/tiny/tags/list")
+		if resp.StatusCode != 200 {
+			t.Fatalf("%d %s", resp.StatusCode, body)
+		}
+		var tl struct {
+			Name string
+			Tags []string
+		}
+		ok(t, json.Unmarshal(body, &tl))
+		if tl.Name != "library/tiny" || strings.Join(tl.Tags, ",") != "latest,v1" {
+			t.Fatalf("tags = %+v", tl)
+		}
+		resp, body = e.do("GET", "/v2/library/tiny/tags/list?n=1")
+		ok(t, json.Unmarshal(body, &tl))
+		if len(tl.Tags) != 1 || tl.Tags[0] != "latest" || !strings.Contains(resp.Header.Get("Link"), "last=latest") {
+			t.Fatalf("page 1 = %+v %q", tl, resp.Header.Get("Link"))
+		}
+		_, body = e.do("GET", "/v2/library/tiny/tags/list?n=5&last=latest")
+		ok(t, json.Unmarshal(body, &tl))
+		if strings.Join(tl.Tags, ",") != "v1" {
+			t.Fatalf("page 2 = %+v", tl)
+		}
+		e.wantErr("GET", "/v2/library/hidden/tags/list", 404, "NAME_UNKNOWN", true)
+		e.wantErr("GET", "/v2/library/nope/tags/list", 404, "NAME_UNKNOWN", true)
+	})
+
+	run(t, "manifest by tag and digest", func(t *testing.T) {
+		want := must(v1img.RawManifest())
+		for _, ref := range []string{"v1", good.digest} {
+			for _, method := range []string{"GET", "HEAD"} {
+				resp, body := e.do(method, "/v2/library/tiny/manifests/"+ref)
+				if resp.StatusCode != 200 {
+					t.Fatalf("%s %s = %d %s", method, ref, resp.StatusCode, body)
+				}
+				h := resp.Header
+				if h.Get("Content-Type") != string(types.DockerManifestSchema2) || h.Get("Docker-Content-Digest") != good.digest ||
+					h.Get("Content-Length") != itoa(len(want)) {
+					t.Fatalf("%s %s headers = %v", method, ref, h)
+				}
+				if method == "GET" && string(body) != string(want) {
+					t.Fatal("manifest bytes differ")
+				}
+				if method == "HEAD" && len(body) != 0 {
+					t.Fatal("HEAD returned a body")
+				}
+			}
+		}
+	})
+
+	run(t, "unapproved digest and tag", func(t *testing.T) {
+		for _, m := range []string{"GET", "HEAD"} {
+			e.wantErr(m, "/v2/library/tiny/manifests/"+bad.digest, 404, "MANIFEST_UNKNOWN", true)
+			e.wantErr(m, "/v2/library/tiny/manifests/v2", 404, "MANIFEST_UNKNOWN", true)
+		}
+		e.wantErr("GET", "/v2/library/tiny/manifests/nope", 404, "MANIFEST_UNKNOWN", true)
+		e.wantErr("GET", "/v2/library/tiny/manifests/sha256:"+strings.Repeat("0", 64), 404, "MANIFEST_UNKNOWN", true)
+		e.wantErr("GET", "/v2/library/tiny/manifests/bad:ref", 400, "MANIFEST_INVALID", false)
+		e.wantErr("PUT", "/v2/library/tiny/manifests/v1", 403, "DENIED", false)
+	})
+
+	run(t, "blobs", func(t *testing.T) {
+		layer := good.layers[0]
+		l := must(v1img.LayerByDigest(must(v1.NewHash(layer))))
+		want := must(io.ReadAll(must(l.Compressed())))
+		resp, body := e.do("GET", "/v2/library/tiny/blobs/"+layer)
+		if resp.StatusCode != 200 || string(body) != string(want) || resp.Header.Get("Docker-Content-Digest") != layer {
+			t.Fatalf("blob = %d len %d", resp.StatusCode, len(body))
+		}
+		resp, _ = e.do("HEAD", "/v2/library/tiny/blobs/"+layer)
+		if resp.StatusCode != 200 || resp.Header.Get("Content-Length") != itoa(len(want)) {
+			t.Fatalf("HEAD blob = %d %v", resp.StatusCode, resp.Header)
+		}
+		cfg := must(v1img.ConfigName()).String()
+		if resp, _ = e.do("GET", "/v2/library/tiny/blobs/"+cfg); resp.StatusCode != 200 {
+			t.Fatalf("config blob = %d", resp.StatusCode)
+		}
+		e.wantErr("GET", "/v2/library/tiny/blobs/"+bad.layers[0], 404, "BLOB_UNKNOWN", true)
+		e.wantErr("HEAD", "/v2/library/tiny/blobs/"+bad.layers[0], 404, "BLOB_UNKNOWN", true)
+		e.wantErr("GET", "/v2/library/other/blobs/"+layer, 404, "NAME_UNKNOWN", true)
+		e.wantErr("GET", "/v2/library/multi/blobs/"+layer, 404, "BLOB_UNKNOWN", true)
+	})
+
+	run(t, "index serves its children", func(t *testing.T) {
+		resp, body := e.do("GET", "/v2/library/multi/manifests/multi")
+		if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != string(types.OCIImageIndex) || resp.Header.Get("Docker-Content-Digest") != index.digest {
+			t.Fatalf("index = %d %v", resp.StatusCode, resp.Header)
+		}
+		if string(body) != string(must(idx.RawManifest())) {
+			t.Fatal("index bytes differ")
+		}
+		resp, _ = e.do("GET", "/v2/library/multi/manifests/"+childA.digest)
+		if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != string(types.DockerManifestSchema2) {
+			t.Fatalf("child = %d %v", resp.StatusCode, resp.Header)
+		}
+		if resp, _ = e.do("GET", "/v2/library/multi/blobs/"+childA.layers[0]); resp.StatusCode != 200 {
+			t.Fatalf("child layer = %d", resp.StatusCode)
+		}
+		e.wantErr("GET", "/v2/library/multi/manifests/"+bad.digest, 404, "MANIFEST_UNKNOWN", true)
+	})
+
+	run(t, "catalog and nested names", func(t *testing.T) {
+		_, body := e.do("GET", "/v2/_catalog")
+		var c struct{ Repositories []string }
+		ok(t, json.Unmarshal(body, &c))
+		if strings.Join(c.Repositories, ",") != "ghcr.io/org/app,library/multi,library/tiny" {
+			t.Fatalf("catalog = %s", body)
+		}
+		_, body = e.do("GET", "/v2/_catalog?n=1&last=ghcr.io/org/app")
+		ok(t, json.Unmarshal(body, &c))
+		if strings.Join(c.Repositories, ",") != "library/multi" {
+			t.Fatalf("catalog page = %s", body)
+		}
+		if resp, _ := e.do("GET", "/v2/ghcr.io/org/app/manifests/1.0"); resp.StatusCode != 200 {
+			t.Fatalf("ghcr manifest = %d", resp.StatusCode)
+		}
+		if resp, _ := e.do("GET", "/v2/docker.io/library/tiny/manifests/v1"); resp.StatusCode != 200 {
+			t.Fatalf("explicit docker.io = %d", resp.StatusCode)
+		}
+		resp, _ := e.do("GET", "/staging/oci/v2/library/tiny/manifests/v1")
+		if resp.StatusCode != 404 {
+			t.Fatalf("staging serves prod-only image: %d", resp.StatusCode)
+		}
+	})
+
+	run(t, "registry client", func(t *testing.T) {
+		host := strings.TrimPrefix(e.srv.URL, "http://")
+		tiny, err := name.NewRepository(host+"/library/tiny", name.Insecure)
+		ok(t, err)
+		tags := must(remote.List(tiny))
+		if strings.Join(tags, ",") != "latest,v1" {
+			t.Fatalf("remote.List = %v", tags)
+		}
+		img := must(remote.Image(tiny.Tag("v1")))
+		if got := must(img.Digest()).String(); got != good.digest {
+			t.Fatalf("digest = %s", got)
+		}
+		for _, l := range must(img.Layers()) {
+			n := must(io.Copy(io.Discard, must(l.Compressed())))
+			if n == 0 {
+				t.Fatal("empty layer")
+			}
+		}
+		if _, err := remote.Image(tiny.Tag("v2")); err == nil {
+			t.Fatal("pulled unapproved tag")
+		}
+		multi, err := name.NewRepository(host+"/library/multi", name.Insecure)
+		ok(t, err)
+		ri := must(remote.Index(multi.Tag("multi")))
+		im := must(ri.IndexManifest())
+		for _, d := range im.Manifests {
+			child := must(ri.Image(d.Digest))
+			for _, l := range must(child.Layers()) {
+				must(io.Copy(io.Discard, must(l.Compressed())))
+			}
+		}
+	})
+
+	run(t, "tag move to unapproved digest", func(t *testing.T) {
+		pkg := must(e.cat.GetPackage(ctx, core.PackageRef{Format: core.FormatOCI, Name: repo}))
+		ok(t, e.cat.SetAlias(ctx, core.VersionAlias{PackageID: pkg.ID, Alias: "latest", VersionID: bad.version.ID}))
+		e.wantErr("GET", "/v2/library/tiny/manifests/latest", 404, "MANIFEST_UNKNOWN", true)
+		_, body := e.do("GET", "/v2/library/tiny/tags/list")
+		if strings.Contains(string(body), "latest") {
+			t.Fatalf("moved tag still listed: %s", body)
+		}
+		if resp, _ := e.do("GET", "/v2/library/tiny/manifests/"+good.digest); resp.StatusCode != 200 {
+			t.Fatalf("approved digest no longer served: %d", resp.StatusCode)
+		}
+	})
+
+	run(t, "expired approval stops serving", func(t *testing.T) {
+		ok(t, e.cat.RevokeInFeed(ctx, e.feeds["prod"].ID, good.version.ID, time.Now()))
+		e.wantErr("GET", "/v2/library/tiny/manifests/v1", 404, "MANIFEST_UNKNOWN", true)
+	})
+}
+
+func itoa(n int) string {
+	b, _ := json.Marshal(n)
+	return string(b)
+}
