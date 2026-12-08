@@ -1,4 +1,4 @@
-import type { Me, Pkg, Request, RequestDetail, VersionRow } from '../api/client'
+import type { Feed, Me, Pkg, Request, RequestDetail, ScanVerdict, VersionRow } from '../api/client'
 
 /** The mock world's "today"; e2e pins the browser clock to this instant. */
 export const MOCK_NOW = '2026-12-08T12:00:00Z'
@@ -10,6 +10,22 @@ export const mockMe: Me = {
   groups: ['platform-approvers'],
   approver_feeds: ['dev', 'prod'],
 }
+
+export const bobMe: Me = { subject: 'oidc:bob@example.com', display: 'Bob Builder', kind: 'user', groups: [], approver_feeds: [] }
+export const carolMe: Me = {
+  subject: 'oidc:carol@example.com',
+  display: 'Carol Ops',
+  kind: 'user',
+  groups: ['dev-approvers'],
+  approver_feeds: ['dev'],
+}
+export const mockUsers: Record<string, Me> = { alice: mockMe, bob: bobMe, carol: carolMe }
+
+export const mockFeeds: Feed[] = [
+  { id: 1, name: 'dev', min_release_age_seconds: 0, default_approval_ttl_seconds: 2592000, promotes_from: null, promotion_mode: 'manual', approver_groups: ['platform-approvers', 'dev-approvers'] },
+  { id: 2, name: 'prod', min_release_age_seconds: 604800, default_approval_ttl_seconds: 31536000, promotes_from: 'dev', promotion_mode: 'manual', approver_groups: ['platform-approvers'] },
+  { id: 3, name: 'infra', min_release_age_seconds: 0, default_approval_ttl_seconds: 31536000, promotes_from: null, promotion_mode: 'manual', approver_groups: ['infra-approvers'] },
+]
 
 export const mockPackages: Pkg[] = [
   { id: 1, format: 'terraform', name: 'hashicorp/aws', upstream: 'registry.terraform.io' },
@@ -153,6 +169,29 @@ const specs: Spec[] = [
   { id: 91, requester: carol, status: 'decided', feeds: ['dev'], created_at: '2026-11-10T10:00:00Z', versions: [12], itemStatus: 'approved' },
 ]
 
+const FINDINGS: Record<number, ScanVerdict['findings']> = {
+  13: [
+    { id: 'CVE-2026-1001', severity: 'critical', title: 'Credential leak in provider', url: 'https://example.com/CVE-2026-1001', fixed_in: '5.82.1' },
+    { id: 'CVE-2026-1002', severity: 'high', title: 'Plan file path traversal', url: 'https://example.com/CVE-2026-1002' },
+    { id: 'CVE-2026-1003', severity: 'high', title: 'Unchecked redirect' },
+  ],
+}
+
+export function scanVerdict(vid: number, sc: NonNullable<VersionRow['scan']>): ScanVerdict {
+  const signed = sc.status !== 'error'
+  return {
+    version_id: vid,
+    scanner: sc.scanner,
+    status: sc.status,
+    summary: sc.summary,
+    findings: FINDINGS[vid] ?? [],
+    started_at: '2026-12-01T07:55:00Z',
+    finished_at: sc.finished_at,
+    signature: signed ? 'c2ln' : null,
+    signature_valid: signed,
+  }
+}
+
 export function buildRequests(all: VersionRow[]): RequestDetail[] {
   return specs.map((s) => ({
     id: s.id,
@@ -165,21 +204,12 @@ export function buildRequests(all: VersionRow[]): RequestDetail[] {
       id: s.id * 10 + i,
       status: s.itemStatus ?? 'pending',
       version: all.find((x) => x.id === vid)!,
-      outcome: null,
+      outcome: s.itemStatus ? null : { kind: 'needs_review' as const, rule_ids: ['scan-warn-needs-review'], reasons: ['scan verdict requires review'] },
     })),
     scans: s.versions.flatMap((vid) => {
       const sc = all.find((x) => x.id === vid)?.scan
       if (!sc || s.status === 'decided') return []
-      return [
-        {
-          version_id: vid,
-          scanner: sc.scanner,
-          status: sc.status,
-          summary: sc.summary,
-          started_at: '2026-12-01T07:55:00Z',
-          finished_at: sc.finished_at,
-        },
-      ]
+      return [scanVerdict(vid, sc)]
     }),
     decisions: [],
     comments: [],

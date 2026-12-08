@@ -31,3 +31,10 @@ th, td { text-align: left; padding: 0.3rem 1rem 0.3rem 0; }
 .modal textarea { display: block; width: 100%; box-sizing: border-box; }
 .actions { display: flex; gap: 0.5rem; justify-content: flex-end; margin-top: 1rem; }
 td, th { vertical-align: top; }
+form label { display: block; margin-top: 0.75rem; }
+form label.check, fieldset label { display: inline-block; margin: 0 1rem 0 0; }
+form input:not([type]), form input[type="text"], form select, form textarea { display: block; min-width: 18rem; box-sizing: border-box; }
+form[role="search"] label { display: inline; margin: 0; }
+fieldset { margin-top: 0.75rem; }
+.evidence { margin-bottom: 1rem; }
+.modal { max-height: 90vh; overflow: auto; width: min(40rem, 90vw); }

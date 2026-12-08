@@ -97,10 +97,54 @@ export async function revokeVersion(id: number, reason: string) {
   )
 }
 
+export type ScanVerdict = Schemas['ScanVerdict']
+export type Finding = Schemas['Finding']
+export type RequestItem = Schemas['RequestItem']
+export type Comment = Schemas['Comment']
+export type VersionRef = Schemas['VersionRef']
+export type DecideRequest = Schemas['DecideRequest']
+
+// Optional fields another spec change may add; read defensively.
+export type RequestExtras = { kind?: string; expires_at?: string | null }
+
+const CSRF = { 'X-Yardlock-CSRF': '1' }
+
 export async function listRequests(status: RequestStatus[], signal?: AbortSignal) {
-  return unwrap(await client.GET('/requests', { params: { query: { status, limit: 200 } }, signal })).items
+  return queryRequests({ status }, signal)
+}
+
+export async function queryRequests(
+  opts: { status?: RequestStatus[]; mine?: boolean } = {},
+  signal?: AbortSignal,
+): Promise<Request[]> {
+  const query: { status?: RequestStatus[]; requester?: string; limit: number } = { limit: 200 }
+  if (opts.status?.length) query.status = opts.status
+  if (opts.mine) query.requester = 'me'
+  return unwrap(await client.GET('/requests', { params: { query }, signal })).items
 }
 
 export async function getRequest(id: number, signal?: AbortSignal) {
   return unwrap(await client.GET('/requests/{id}', { params: { path: { id } }, signal }))
+}
+
+export async function createRequest(items: VersionRef[], feeds: string[], reason: string) {
+  return unwrap(await client.POST('/requests', { body: { items, feeds, reason }, headers: CSRF }))
+}
+
+export async function decideRequest(id: number, body: DecideRequest) {
+  return unwrap(await client.POST('/requests/{id}/decision', { params: { path: { id } }, body, headers: CSRF }))
+}
+
+export async function addComment(id: number, body: string) {
+  return unwrap(await client.POST('/requests/{id}/comments', { params: { path: { id } }, body: { body }, headers: CSRF }))
+}
+
+export async function promoteVersion(id: number, feed: string, reason?: string) {
+  return unwrap(
+    await client.POST('/versions/{id}/promote', { params: { path: { id } }, body: { feed, reason }, headers: CSRF }),
+  )
+}
+
+export async function listFeeds(signal?: AbortSignal) {
+  return unwrap(await client.GET('/feeds', { signal })).items
 }

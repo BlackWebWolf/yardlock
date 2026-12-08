@@ -7,6 +7,10 @@ import { LoginPage } from './pages/LoginPage'
 import { PackagePage } from './pages/PackagePage'
 import { PackagesPage } from './pages/PackagesPage'
 import { DashboardsPage } from './pages/DashboardsPage'
+import { ApprovalsPage } from './pages/ApprovalsPage'
+import { RequestDetailPage } from './pages/RequestDetailPage'
+import { RequestFormPage } from './pages/RequestFormPage'
+import { RequestsPage } from './pages/RequestsPage'
 import { Placeholder } from './pages/Placeholder'
 
 type Auth = { state: 'loading' } | { state: 'anonymous' } | { state: 'error' } | { state: 'user'; user: Me }
@@ -31,9 +35,10 @@ export function App() {
         <Route index element={<PackagesPage />} />
         <Route path="packages" element={<PackagesPage />} />
         <Route path="packages/:format/:name" element={<PackagePage />} />
-        <Route path="requests/new" element={<Placeholder title="Request a version" />} />
-        <Route path="requests" element={<Placeholder title="Requests" />} />
-        <Route path="approvals" element={<Placeholder title="Approvals" />} />
+        <Route path="requests/new" element={<RequestFormPage />} />
+        <Route path="requests" element={<RequestsPage />} />
+        <Route path="requests/:id" element={<RequestDetailPage />} />
+        <Route path="approvals" element={<ApprovalsPage />} />
         <Route path="dashboards" element={<DashboardsPage />} />
         <Route path="*" element={<Placeholder title="Not found" />} />
       </Route>

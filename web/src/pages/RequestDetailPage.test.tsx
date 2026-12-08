@@ -1,0 +1,68 @@
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { afterEach, beforeEach } from 'vitest'
+import { MeContext } from '../api/me'
+import { mockUsers } from '../mocks/data'
+import { SESSION_KEY } from '../mocks/key'
+import { RequestDetailPage } from './RequestDetailPage'
+
+const renderAs = (user: keyof typeof mockUsers, id: number) => {
+  sessionStorage.setItem(SESSION_KEY, user)
+  return render(
+    <MeContext.Provider value={mockUsers[user]}>
+      <MemoryRouter initialEntries={[`/requests/${id}`]}>
+        <Routes>
+          <Route path="/requests/:id" element={<RequestDetailPage />} />
+        </Routes>
+      </MemoryRouter>
+    </MeContext.Provider>,
+  )
+}
+
+beforeEach(() => sessionStorage.clear())
+afterEach(() => sessionStorage.clear())
+
+describe('RequestDetailPage', () => {
+  it('renders items, per-item status and scan evidence with unsigned indicator', async () => {
+    renderAs('bob', 101)
+    const items = await screen.findByRole('table', { name: 'Items of request 101' })
+    expect(within(items).getAllByRole('row')).toHaveLength(3)
+    expect(within(items).getAllByText('pending')).toHaveLength(2)
+    expect(screen.getByRole('table', { name: 'Findings for hashicorp/aws 5.82.0' })).toBeInTheDocument()
+    expect(screen.getByText(/Unsigned/)).toBeInTheDocument()
+    // Requester is not an approver: no decide button.
+    expect(screen.queryByRole('button', { name: /^Decide/ })).not.toBeInTheDocument()
+  })
+
+  it('offers decide to approvers but never on their own request', async () => {
+    const { unmount } = renderAs('alice', 101)
+    expect(await screen.findByRole('button', { name: 'Decide hashicorp/aws 5.82.0' })).toBeInTheDocument()
+    unmount()
+    renderAs('alice', 103)
+    await screen.findByRole('heading', { name: 'Request #103' })
+    expect(screen.queryByRole('button', { name: /^Decide/ })).not.toBeInTheDocument()
+  })
+
+  it('adds a comment to the thread', async () => {
+    renderAs('carol', 102)
+    const user = userEvent.setup()
+    await screen.findByRole('heading', { name: 'Request #102' })
+    await user.click(screen.getByRole('button', { name: 'Post comment' }))
+    expect(await screen.findByText('A comment cannot be empty.')).toBeInTheDocument()
+    await user.type(screen.getByLabelText('Add a comment'), 'Looks fine')
+    await user.click(screen.getByRole('button', { name: 'Post comment' }))
+    const list = await screen.findByRole('list', { name: 'Comments' })
+    expect(within(list).getByText('Looks fine')).toBeInTheDocument()
+    expect(within(list).getByText('Carol Ops')).toBeInTheDocument()
+  })
+
+  it('offers promotion where the feed promotes_from and the user approves the target', async () => {
+    // Request 90: versions approved in dev and prod already, 12 only in dev (request 91).
+    renderAs('alice', 91)
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Promote hashicorp/aws 5.81.0 to prod' }))
+    expect(await screen.findByText('hashicorp/aws 5.81.0 promoted to prod.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Promote/ })).not.toBeInTheDocument()
+  })
+})
