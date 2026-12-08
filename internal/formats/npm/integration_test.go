@@ -90,35 +90,3 @@ func TestProdFeedListsOnlyApproved(t *testing.T) {
 		t.Fatalf("staging should see nothing, got %d", code)
 	}
 }
-
-func approve(t *testing.T, cat *catalog.Catalog, ref core.PackageRef, version, feed string) {
-	t.Helper()
-	ctx := context.Background()
-	must := func(err error) {
-		t.Helper()
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	v, err := cat.GetVersion(ctx, core.VersionKey{Ref: ref, Version: version})
-	must(err)
-	reviewer := core.Principal{Subject: "oidc:reviewer", Kind: core.PrincipalUser}
-	requester := core.Principal{Subject: "oidc:requester", Kind: core.PrincipalUser}
-	step := func(from, to core.VersionState) {
-		t.Helper()
-		_, err := cat.Transition(ctx, core.TransitionInput{VersionID: v.ID, From: from, To: to, Actor: reviewer})
-		must(err)
-	}
-	step(core.StateDiscovered, core.StateRequested)
-	req, err := cat.CreateRequest(ctx, core.Request{Requester: requester, Reason: "test", Feeds: []string{feed},
-		Items: []core.RequestItem{{VersionID: v.ID}}})
-	must(err)
-	step(core.StateRequested, core.StateQuarantined)
-	d, err := cat.RecordDecision(ctx, core.Decision{RequestItemID: req.Items[0].ID, VersionID: v.ID,
-		Kind: core.DecisionApprove, Decider: reviewer, Feeds: []string{feed}})
-	must(err)
-	step(core.StateQuarantined, core.StateApproved)
-	f, err := cat.GetFeed(ctx, feed)
-	must(err)
-	must(cat.ApproveInFeed(ctx, core.FeedApproval{FeedID: f.ID, VersionID: v.ID, DecisionID: d.ID}))
-}

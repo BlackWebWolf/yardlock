@@ -15,14 +15,13 @@ import (
 	"time"
 
 	"github.com/BlackWebWolf/yardlock/internal/core"
+	"github.com/BlackWebWolf/yardlock/internal/pinning"
 )
 
 const (
 	abbreviatedType = "application/vnd.npm.install-v1+json"
 	headerRequest   = "X-Yardlock-Request-URL"
 )
-
-var errNotImplemented = errors.New("not implemented")
 
 type Config struct {
 	// Upstream is the registry base URL; empty means registry.npmjs.org.
@@ -31,14 +30,24 @@ type Config struct {
 	BaseURL string
 	Client  *Client
 	Logger  *slog.Logger
+	// Keys are the pinned registry signing keys (from /-/npm/v1/keys).
+	Keys []RegistryKey
+	// AllowUnsigned accepts versions without dist.signatures; integrity is still enforced.
+	AllowUnsigned bool
+	// Pinning overrides the pinning.Fetcher config; Catalog, Blobs and Audit default to the adapter deps.
+	Pinning pinning.Config
 }
 
-// Adapter serves filtered npm metadata. Tarball routes belong to T24.
+// Adapter serves filtered npm metadata and approved tarballs.
 type Adapter struct {
 	deps core.AdapterDeps
 	cfg  Config
 	cl   *Client
 	log  *slog.Logger
+
+	once  sync.Once
+	rt    *runtime
+	rtErr error
 
 	mu         sync.Mutex
 	discovered map[string]string // package -> upstream ETag already recorded
@@ -67,6 +76,8 @@ func (a *Adapter) Format() core.Format { return core.FormatNPM }
 func (a *Adapter) Mount(r core.Router) {
 	r.Handle("/{feed}/npm/{package}", http.HandlerFunc(a.servePackage))
 	r.Handle("/{feed}/npm/{scope}/{name}", http.HandlerFunc(a.servePackage))
+	r.Handle("/{feed}/npm/{package}/-/{file}", http.HandlerFunc(a.serveTarball))
+	r.Handle("/{feed}/npm/{scope}/{name}/-/{file}", http.HandlerFunc(a.serveTarball))
 }
 
 type feedKey struct{}
@@ -82,11 +93,6 @@ func (a *Adapter) FilterMetadata(ctx context.Context, ref core.PackageRef, upstr
 		return nil, fmt.Errorf("%w: npm FilterMetadata needs npm.WithFeed", core.ErrInvalid)
 	}
 	return Filter(a.cfg.BaseURL, feed, ref.Name, upstream, approved)
-}
-
-// FetchUpstream is T24 (tarball fetch into quarantine).
-func (a *Adapter) FetchUpstream(context.Context, core.VersionKey) (core.UpstreamVersion, error) {
-	return core.UpstreamVersion{}, fmt.Errorf("npm FetchUpstream: %w", errNotImplemented)
 }
 
 func (a *Adapter) NotFound(w http.ResponseWriter, r *http.Request, k core.VersionKey, requestURL string) {
