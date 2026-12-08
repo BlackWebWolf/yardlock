@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"regexp"
 	"testing"
 	"time"
 
@@ -100,17 +99,12 @@ func asPipeline(projectID string) caller {
 	}
 }
 
-// specBytes loads api/openapi.yaml. The VersionRef.version description holds an unquoted comma inside a
-// flow mapping, which splits into a stray key; quote those in memory (contract gap, api/ is not ours to edit).
 func specBytes(t testing.TB) []byte {
 	t.Helper()
 	b, err := os.ReadFile("../../api/openapi.yaml")
 	noErr(t, err)
-	b = bytes.Replace(b, []byte(`pattern: '^/(?![/\\])', `), nil, 1) // lookahead is ECMA-only; kin-openapi uses RE2
-	return flowDescription.ReplaceAll(b, []byte(`${1}"${2}"${3}`))
+	return b
 }
-
-var flowDescription = regexp.MustCompile(`(?m)(\{.*description: )([^"{}\n]*,[^"{}\n]*)( \},?)$`)
 
 func noErr(t testing.TB, err error, msg ...any) {
 	t.Helper()

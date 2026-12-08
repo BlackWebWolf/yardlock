@@ -51,7 +51,7 @@ paths:
           description: >-
             Same-origin relative path to land on after login. Must start with a single "/" and not "//"
             or "/\", and contain no scheme or host; anything else is ignored and "/" is used.
-          schema: { type: string, pattern: '^/(?![/\\])', default: / }
+          schema: { type: string, pattern: '^/([^/\\]|$)', default: / }
       responses:
         '302':
           description: Redirect to the IdP authorization endpoint
@@ -156,7 +156,7 @@ paths:
       tags: [requests]
       operationId: listRequests
       parameters:
-        - { name: requester, in: query, description: Subject; "me" for the caller., schema: { type: string } }
+        - { name: requester, in: query, description: 'Subject; "me" for the caller.', schema: { type: string } }
         - name: status
           in: query
           schema: { type: array, items: { $ref: '#/components/schemas/RequestStatus' } }
@@ -513,7 +513,7 @@ components:
       properties:
         format: { $ref: '#/components/schemas/Format' }
         package: { type: string }
-        version: { type: string, description: Version string, OCI digest or tag (tags resolve to a digest). }
+        version: { type: string, description: "Version string, OCI digest or tag (tags resolve to a digest)." }
 
     CreateRequest:
       type: object
@@ -585,7 +585,7 @@ components:
         finished_at: { type: string, format: date-time }
         key_id: { type: [string, 'null'], description: "Scan worker key, \"ed25519:\" + hex(SHA-256(pub)[:8])." }
         signed_at: { type: [string, 'null'], format: date-time }
-        signature: { type: [string, 'null'], contentEncoding: base64, description: Ed25519 over the JCS signing bytes (ADR 0006); null = unsigned, treated as error. }
+        signature: { type: [string, 'null'], contentEncoding: base64, description: "Ed25519 over the JCS signing bytes (ADR 0006); null = unsigned, treated as error." }
         signature_valid: { type: boolean, description: Verified by the gateway against the configured scan keys when served. }
 
     Decision:
