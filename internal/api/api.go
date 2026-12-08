@@ -48,12 +48,16 @@ func (noHooks) OnDecision(context.Context, DecisionEvent) error      { return ni
 type Options struct {
 	Catalog core.Catalog
 	// Flow performs decisions atomically; nil = Catalog, which must then implement core.ApprovalFlow.
-	Flow  core.ApprovalFlow
-	Hooks Hooks
-	Logger  *slog.Logger
-	Now     func() time.Time
+	Flow   core.ApprovalFlow
+	Hooks  Hooks
+	Logger *slog.Logger
+	Now    func() time.Time
 	// VerifyScan fills ScanVerdict.signature_valid; nil omits the field.
 	VerifyScan func(core.ScanVerdict) bool
+	// Audit backs /audit/export and /audit/verify; nil disables them.
+	Audit core.AuditLog
+	// AuditGroups may read the audit log; empty = "auditor" and "admin".
+	AuditGroups []string
 }
 
 type API struct {
@@ -63,12 +67,18 @@ type API struct {
 	log    *slog.Logger
 	now    func() time.Time
 	verify func(core.ScanVerdict) bool
+
+	audit       core.AuditLog
+	auditGroups []string
 }
 
 func New(o Options) *API {
-	a := &API{cat: o.Catalog, flow: o.Flow, hooks: o.Hooks, log: o.Logger, now: o.Now, verify: o.VerifyScan}
+	a := &API{cat: o.Catalog, flow: o.Flow, hooks: o.Hooks, log: o.Logger, now: o.Now, verify: o.VerifyScan, audit: o.Audit, auditGroups: o.AuditGroups}
 	if a.flow == nil {
 		a.flow, _ = o.Catalog.(core.ApprovalFlow)
+	}
+	if len(a.auditGroups) == 0 {
+		a.auditGroups = defaultAuditGroups
 	}
 	if a.hooks == nil {
 		a.hooks = noHooks{}
@@ -86,6 +96,13 @@ func New(o Options) *API {
 func (a *API) Mount(r chi.Router) {
 	r.Route(prefix, func(r chi.Router) {
 		r.Use(csrf)
+		r.Get("/packages", a.searchPackages)
+		r.Get("/packages/{format}/{name}/versions", a.listPackageVersions)
+		r.Get("/feeds", a.listFeeds)
+		r.Get("/feeds/{feed}", a.getFeed)
+		r.Post("/versions/{id}/revoke", a.revoke)
+		r.Get("/audit/export", a.exportAudit)
+		r.Get("/audit/verify", a.verifyAudit)
 		r.Get("/requests", a.listRequests)
 		r.Post("/requests", a.createRequest)
 		r.Get("/requests/{id}", a.getRequest)

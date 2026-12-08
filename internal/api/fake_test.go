@@ -241,8 +241,20 @@ func (h *recorder) OnDecision(_ context.Context, e DecisionEvent) error {
 	return nil
 }
 
-func (f *fakeCatalog) Revoke(context.Context, core.RevokeInput) (core.RevokeResult, error) {
-	return core.RevokeResult{}, core.ErrNotFound
+func (f *fakeCatalog) Revoke(ctx context.Context, in core.RevokeInput) (core.RevokeResult, error) {
+	var names []string
+	for _, fd := range f.feeds {
+		if f.approvals[[2]core.ID{fd.ID, in.VersionID}] {
+			names = append(names, fd.Name)
+		}
+	}
+	d, err := f.RecordDecision(ctx, core.Decision{VersionID: in.VersionID, Kind: core.DecisionRevoke, Decider: in.Actor,
+		Feeds: names, Reason: in.Reason, DecidedAt: in.At})
+	if err != nil {
+		return core.RevokeResult{}, err
+	}
+	v, err := f.Transition(ctx, core.TransitionInput{VersionID: in.VersionID, From: core.StateApproved, To: core.StateRevoked, Actor: in.Actor, Reason: in.Reason})
+	return core.RevokeResult{Decision: d, Version: v}, err
 }
 
 func (f *fakeCatalog) Decide(ctx context.Context, in core.DecideInput) (core.DecideResult, error) {
