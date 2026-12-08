@@ -1,8 +1,13 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	"log/slog"
 	"os"
+
+	"github.com/BlackWebWolf/yardlock/internal/config"
+	"github.com/BlackWebWolf/yardlock/internal/server"
 )
 
 var version = "dev"
@@ -16,6 +21,42 @@ func run(args []string) int {
 		fmt.Println(version)
 		return 0
 	}
-	fmt.Fprintln(os.Stderr, "usage: yardlock version")
+	if len(args) >= 1 && args[0] == "serve" {
+		if err := serve(); err != nil {
+			fmt.Fprintln(os.Stderr, "serve:", err)
+			return 1
+		}
+		return 0
+	}
+	fmt.Fprintln(os.Stderr, "usage: yardlock version|serve")
 	return 2
+}
+
+func serve() error {
+	cfg, err := config.Load(os.Getenv)
+	if err != nil {
+		return err
+	}
+	log := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: cfg.LogLevel}))
+	slog.SetDefault(log)
+
+	ctx := context.Background()
+	shutdownTracing, err := server.SetupTracing(ctx)
+	if err != nil {
+		return fmt.Errorf("tracing: %w", err)
+	}
+	srv := server.New(server.Options{
+		Addr:            cfg.ListenAddr,
+		MetricsAddr:     cfg.MetricsAddr,
+		RequestTimeout:  cfg.RequestTimeout,
+		ShutdownTimeout: cfg.ShutdownTimeout,
+		Logger:          log,
+	})
+	runErr := srv.Run(ctx)
+	tctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.ShutdownTimeout)
+	defer cancel()
+	if err := shutdownTracing(tctx); err != nil && runErr == nil {
+		runErr = err
+	}
+	return runErr
 }
