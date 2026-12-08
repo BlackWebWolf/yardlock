@@ -148,6 +148,10 @@ func TestCatalog(t *testing.T) {
 		"signed scan roundtrip":       testSignedScanRoundtrip,
 		"feed approver groups":        testFeedApproverGroups,
 		"outcome rule ids and expiry": testOutcomeRuleIDsExpiry,
+		"alias list and history":      testAliasHistory,
+		"feed approvals":              testFeedApprovals,
+		"request by item":             testRequestByItem,
+		"file and pin audit":          testFileAndPinAudit,
 	}
 	for name, fn := range tests {
 		run(t, name, func(t *testing.T) { fn(t, newHarness(t)) })
@@ -588,7 +592,7 @@ func testApprovalFlow(t *testing.T, h *harness) {
 	if vs := must(h.cat.GetVersionByID(ctx, v.ID)); vs.State != core.StateApproved {
 		t.Fatalf("feed revoke changed global state: %s", vs.State)
 	}
-	want := "[version.transition request.create version.transition decision.approve version.transition feed.approve version.pin feed.revoke]"
+	want := "[version.transition request.create version.transition decision.approve version.transition feed.approve version.pin version.files feed.revoke]"
 	if a := fmt.Sprint(h.audit.actions()); a != want {
 		t.Fatalf("audit = %s\nwant %s", a, want)
 	}
@@ -881,5 +885,135 @@ func testOutcomeRuleIDsExpiry(t *testing.T, h *harness) {
 	o = must(h.cat.GetRequest(ctx, req.ID)).Items[0].Outcome
 	if o.ExpiresAt != nil || len(o.RuleIDs) != 0 {
 		t.Fatalf("outcome not overwritten: %+v", o)
+	}
+}
+
+func (f *fakeAudit) last(action string) core.AuditEvent {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := len(f.calls) - 1; i >= 0; i-- {
+		if f.calls[i].Action == action {
+			return f.calls[i]
+		}
+	}
+	return core.AuditEvent{}
+}
+
+func testAliasHistory(t *testing.T, h *harness) {
+	a, b := h.version("1.0.0"), h.version("2.0.0")
+	da := core.Digest("sha256:" + strings.Repeat("a", 64))
+	ok(t, h.cat.PinDigest(ctx, a.ID, da, 1))
+	set := func(alias string, v core.Version) {
+		ok(t, h.cat.SetAlias(ctx, core.VersionAlias{PackageID: v.PackageID, Alias: alias, VersionID: v.ID}))
+	}
+	set("latest", a)
+	h.now = t0.Add(time.Hour)
+	set("stable", a)
+	set("latest", a)
+	h.now = t0.Add(2 * time.Hour)
+	set("latest", b)
+
+	got := must(h.cat.ListAliases(ctx, a.PackageID))
+	want := []core.VersionAlias{{PackageID: a.PackageID, Alias: "latest", VersionID: b.ID}, {PackageID: a.PackageID, Alias: "stable", VersionID: a.ID}}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("aliases = %v, want %v", got, want)
+	}
+	if got := must(h.cat.ListAliases(ctx, a.PackageID+100)); len(got) != 0 {
+		t.Fatalf("other package aliases = %v", got)
+	}
+
+	hist := must(h.cat.AliasHistory(ctx, a.PackageID, "latest"))
+	if len(hist) != 2 {
+		t.Fatalf("history = %+v", hist)
+	}
+	if o := hist[0]; o.VersionID != b.ID || o.VersionName != "2.0.0" || o.Digest != "" || !o.FirstSeen.Equal(t0.Add(2*time.Hour)) {
+		t.Fatalf("newest = %+v", o)
+	}
+	if o := hist[1]; o.VersionID != a.ID || o.Digest != da || !o.FirstSeen.Equal(t0) || !o.LastSeen.Equal(t0.Add(time.Hour)) {
+		t.Fatalf("older = %+v", o)
+	}
+	if all := must(h.cat.AliasHistory(ctx, a.PackageID, "")); len(all) != 3 {
+		t.Fatalf("all history = %+v", all)
+	}
+}
+
+func testFeedApprovals(t *testing.T, h *harness) {
+	v := h.approve("1.0.0", "staging", "prod")
+	if got := must(h.cat.FeedApprovals(ctx, h.version("9.9.9").ID)); len(got) != 0 {
+		t.Fatalf("unapproved version rows = %v", got)
+	}
+	h.now = t0.Add(time.Hour)
+	ok(t, h.cat.RevokeInFeed(ctx, h.feeds["staging"].ID, v.ID, time.Time{}))
+	got := must(h.cat.FeedApprovals(ctx, v.ID))
+	if len(got) != 2 {
+		t.Fatalf("approvals = %+v", got)
+	}
+	byName := map[string]core.FeedApproval{}
+	for _, a := range got {
+		if a.VersionID != v.ID || a.DecisionID == 0 || a.ApprovedAt.IsZero() || a.FeedID != h.feeds[a.FeedName].ID {
+			t.Fatalf("row = %+v", a)
+		}
+		byName[a.FeedName] = a
+	}
+	if !byName["prod"].Active() {
+		t.Fatalf("prod = %+v", byName["prod"])
+	}
+	if s := byName["staging"]; s.Active() || !s.RevokedAt.Equal(t0.Add(time.Hour)) {
+		t.Fatalf("staging = %+v", s)
+	}
+}
+
+func testRequestByItem(t *testing.T, h *harness) {
+	a, b := h.version("1.0.0"), h.version("1.0.1")
+	req := must(h.cat.CreateRequest(ctx, core.Request{Requester: requester, Feeds: []string{"prod"},
+		Items: []core.RequestItem{{VersionID: a.ID}, {VersionID: b.ID}}}))
+	for _, it := range req.Items {
+		got := must(h.cat.GetRequestByItem(ctx, it.ID))
+		if got.ID != req.ID || len(got.Items) != 2 {
+			t.Fatalf("request by item %d = %+v", it.ID, got)
+		}
+	}
+	if _, err := h.cat.GetRequestByItem(ctx, 99999); !errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func testFileAndPinAudit(t *testing.T, h *harness) {
+	v := h.version("1.0.0")
+	dg := core.Digest("sha256:" + strings.Repeat("a", 64))
+	url := "https://registry.npmjs.org/lodash/-/lodash-1.0.0.tgz"
+	if must(h.cat.DigestReferenced(ctx, dg)) {
+		t.Fatal("unpinned digest referenced")
+	}
+	ok(t, h.cat.PinFile(ctx, v.ID, core.VersionFile{Path: "lodash-1.0.0.tgz", URL: url, Digest: dg, Size: 3}))
+	pin := h.audit.last("version.pin")
+	if pin.Data["path"] != "lodash-1.0.0.tgz" || pin.Data["url"] != url || pin.Data["digest"] != string(dg) {
+		t.Fatalf("version.pin data = %v", pin.Data)
+	}
+	if !must(h.cat.DigestReferenced(ctx, dg)) {
+		t.Fatal("pinned digest not referenced")
+	}
+
+	fd := core.Digest("sha256:" + strings.Repeat("b", 64))
+	f := core.VersionFile{Path: "lodash-1.0.0.tgz", URL: url, Digest: fd, Size: 3, MediaType: "application/gzip"}
+	ok(t, h.cat.PutFiles(ctx, v.ID, []core.VersionFile{f}))
+	ev := h.audit.last("version.files")
+	files, _ := ev.Data["files"].([]any)
+	if ev.Subject != "version:npm:lodash@1.0.0" || len(files) != 1 {
+		t.Fatalf("version.files = %+v", ev)
+	}
+	if m := files[0].(map[string]any); m["path"] != f.Path || m["url"] != url || m["digest"] != string(fd) {
+		t.Fatalf("file entry = %v", m)
+	}
+	before := len(h.audit.actions())
+	ok(t, h.cat.PutFiles(ctx, v.ID, []core.VersionFile{f}))
+	if len(h.audit.actions()) != before {
+		t.Fatal("idempotent PutFiles wrote audit")
+	}
+	if got := must(h.cat.ListFiles(ctx, v.ID)); len(got) != 1 || got[0].URL != url || got[0].MediaType != f.MediaType {
+		t.Fatalf("files = %+v", got)
+	}
+	if !must(h.cat.DigestReferenced(ctx, fd)) {
+		t.Fatal("file digest not referenced")
 	}
 }

@@ -16,7 +16,7 @@ import (
 
 const (
 	KindFeedPromote = string(core.JobFeedPromote)
-	KindRecheckAll  = "advisory_recheck"
+	KindRecheckAll  = string(core.JobAdvisoryRecheck)
 
 	defaultBatchSize = 100
 	defaultBatchGap  = time.Minute
@@ -24,7 +24,7 @@ const (
 	defaultRecheckAt = 2
 )
 
-// Store reads what core.Catalog does not expose.
+// Store is the scheduler's read model; a nil Scheduler.Store means CatalogStore.
 type Store interface {
 	RequestForItem(ctx context.Context, itemID core.ID) (core.Request, error)
 	// ActiveApprovals lists unrevoked approvals of approved versions in a feed.
@@ -56,6 +56,13 @@ func (s *Scheduler) now() time.Time {
 	return time.Now().UTC()
 }
 
+func (s *Scheduler) store() Store {
+	if s.Store != nil {
+		return s.Store
+	}
+	return CatalogStore{Catalog: s.Catalog}
+}
+
 func (s *Scheduler) log() *slog.Logger {
 	if s.Logger != nil {
 		return s.Logger
@@ -63,36 +70,26 @@ func (s *Scheduler) log() *slog.Logger {
 	return slog.Default()
 }
 
-type PromoteArgs struct{}
-
-func (PromoteArgs) Kind() string { return KindFeedPromote }
-
-type RecheckArgs struct{}
-
-func (RecheckArgs) Kind() string { return KindRecheckAll }
-
-type fnWorker[T river.JobArgs] struct {
-	river.WorkerDefaults[T]
-	fn func(context.Context) error
-}
-
-func (w *fnWorker[T]) Work(ctx context.Context, _ *river.Job[T]) error { return w.fn(ctx) }
-
 // Register adds the workers for recheck_hold, expire, feed_promote and advisory_recheck.
 func (s *Scheduler) Register(w *river.Workers) error {
-	if err := queue.Register(w, core.JobRecheckHold, s.HandleHold); err != nil {
-		return err
+	handlers := []struct {
+		kind core.JobKind
+		h    queue.Handler
+	}{
+		{core.JobRecheckHold, s.HandleHold},
+		{core.JobExpire, func(ctx context.Context, _ core.Job) error {
+			_, err := s.Expire(ctx)
+			return err
+		}},
+		{core.JobFeedPromote, func(ctx context.Context, _ core.Job) error { return s.PromoteDue(ctx) }},
+		{core.JobAdvisoryRecheck, func(ctx context.Context, _ core.Job) error { return s.RecheckAll(ctx) }},
 	}
-	if err := queue.Register(w, core.JobExpire, func(ctx context.Context, _ core.Job) error {
-		_, err := s.Expire(ctx)
-		return err
-	}); err != nil {
-		return err
+	for _, x := range handlers {
+		if err := queue.Register(w, x.kind, x.h); err != nil {
+			return err
+		}
 	}
-	if err := river.AddWorkerSafely(w, &fnWorker[PromoteArgs]{fn: s.PromoteDue}); err != nil {
-		return err
-	}
-	return river.AddWorkerSafely(w, &fnWorker[RecheckArgs]{fn: s.RecheckAll})
+	return nil
 }
 
 type PeriodicConfig struct {
@@ -112,7 +109,7 @@ func (d dailyAt) Next(t time.Time) time.Time {
 	return n
 }
 
-// PeriodicJobs are meant for river.Config.PeriodicJobs of the worker client.
+// PeriodicJobs are meant for queue.WithPeriodicJobs on the worker queue.
 func PeriodicJobs(c PeriodicConfig) []*river.PeriodicJob {
 	if c.ExpireEvery <= 0 {
 		c.ExpireEvery = 5 * time.Minute
@@ -124,15 +121,9 @@ func PeriodicJobs(c PeriodicConfig) []*river.PeriodicJob {
 		c.RecheckHour = defaultRecheckAt
 	}
 	return []*river.PeriodicJob{
-		river.NewPeriodicJob(river.PeriodicInterval(c.ExpireEvery), func() (river.JobArgs, *river.InsertOpts) {
-			return queue.ExpireArgs{Job: core.Job{Kind: core.JobExpire}}, nil
-		}, nil),
-		river.NewPeriodicJob(river.PeriodicInterval(c.PromoteEvery), func() (river.JobArgs, *river.InsertOpts) {
-			return PromoteArgs{}, nil
-		}, nil),
-		river.NewPeriodicJob(dailyAt{hour: c.RecheckHour}, func() (river.JobArgs, *river.InsertOpts) {
-			return RecheckArgs{}, nil
-		}, nil),
+		queue.Periodic(river.PeriodicInterval(c.ExpireEvery), core.Job{Kind: core.JobExpire}, nil),
+		queue.Periodic(river.PeriodicInterval(c.PromoteEvery), core.Job{Kind: core.JobFeedPromote}, nil),
+		queue.Periodic(dailyAt{hour: c.RecheckHour}, core.Job{Kind: core.JobAdvisoryRecheck}, nil),
 	}
 }
 

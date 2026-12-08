@@ -107,3 +107,47 @@ func TestEnqueueTxRollback(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestPeriodicJobsRun(t *testing.T) {
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, testutil.StartPostgres(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	if err := Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	got := make(chan core.JobKind, 4)
+	w := river.NewWorkers()
+	for _, k := range []core.JobKind{core.JobFeedPromote, core.JobAdvisoryRecheck} {
+		if err := Register(w, k, func(_ context.Context, j core.Job) error { got <- j.Kind; return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	onStart := &river.PeriodicJobOpts{RunOnStart: true}
+	q, err := New(pool, WithWorkers(w), WithPeriodicJobs(
+		Periodic(river.PeriodicInterval(time.Hour), core.Job{Kind: core.JobFeedPromote}, onStart),
+		Periodic(river.PeriodicInterval(time.Hour), core.Job{Kind: core.JobAdvisoryRecheck}, onStart),
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = q.Stop(context.Background()) })
+	seen := map[core.JobKind]bool{}
+	timeout := time.After(30 * time.Second)
+	for len(seen) < 2 {
+		select {
+		case k := <-got:
+			seen[k] = true
+		case <-timeout:
+			t.Fatalf("periodic jobs not run, seen %v", seen)
+		}
+	}
+	if err := q.Enqueue(ctx, core.Job{Kind: core.JobFeedPromote}, core.EnqueueOpts{}); err != nil {
+		t.Fatalf("enqueue feed_promote: %v", err)
+	}
+}

@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -166,8 +167,20 @@ func (c *Catalog) ListVersions(ctx context.Context, f core.VersionFilter) ([]cor
 }
 
 func (c *Catalog) PinDigest(ctx context.Context, versionID core.ID, d core.Digest, size int64) error {
+	return c.PinFile(ctx, versionID, core.VersionFile{Digest: d, Size: size})
+}
+
+func (c *Catalog) PinFile(ctx context.Context, versionID core.ID, f core.VersionFile) error {
+	d, size := f.Digest, f.Size
 	if d == "" || size < 0 {
 		return invalid("digest or size")
+	}
+	src := map[string]any{}
+	if f.Path != "" {
+		src["path"] = f.Path
+	}
+	if f.URL != "" {
+		src["url"] = f.URL
 	}
 	var mismatch *core.AuditEvent
 	err := c.inTx(ctx, func(tx pgx.Tx) error {
@@ -180,16 +193,19 @@ func (c *Catalog) PinDigest(ctx context.Context, versionID core.ID, d core.Diges
 		}
 		now := c.now().UTC()
 		if v.Digest != "" {
+			data := map[string]any{"pinned": string(v.Digest), "seen": string(d)}
+			maps.Copy(data, src)
 			mismatch = &core.AuditEvent{At: now, Actor: "system:gateway", Action: "version.digest_mismatch",
-				Subject: versionSubject(v), Data: map[string]any{"pinned": string(v.Digest), "seen": string(d)}}
+				Subject: versionSubject(v), Data: data}
 			return core.ErrDigestMismatch
 		}
 		if _, err := tx.Exec(ctx, `UPDATE versions SET digest = $2, size = $3, digest_pinned_at = $4 WHERE id = $1`,
 			versionID, string(d), size, now); err != nil {
 			return err
 		}
-		return c.emit(ctx, tx, now, "system:gateway", "version.pin", versionSubject(v),
-			map[string]any{"digest": string(d), "size": size})
+		data := map[string]any{"digest": string(d), "size": size}
+		maps.Copy(data, src)
+		return c.emit(ctx, tx, now, "system:gateway", "version.pin", versionSubject(v), data)
 	})
 	if mismatch != nil && c.audit != nil {
 		// The pin tx rolled back; the alert must still be recorded.
@@ -201,17 +217,19 @@ func (c *Catalog) PinDigest(ctx context.Context, versionID core.ID, d core.Diges
 
 func (c *Catalog) PutFiles(ctx context.Context, versionID core.ID, files []core.VersionFile) error {
 	return c.inTx(ctx, func(tx pgx.Tx) error {
+		var added []any
 		for _, f := range files {
 			if f.Path == "" || f.Digest == "" {
 				return invalid("file path and digest required")
 			}
 			tag, err := tx.Exec(ctx, `
-				INSERT INTO version_files (version_id, path, digest, size, media_type) VALUES ($1, $2, $3, $4, $5)
-				ON CONFLICT (version_id, path) DO NOTHING`, versionID, f.Path, string(f.Digest), f.Size, f.MediaType)
+				INSERT INTO version_files (version_id, path, digest, size, media_type, url) VALUES ($1, $2, $3, $4, $5, $6)
+				ON CONFLICT (version_id, path) DO NOTHING`, versionID, f.Path, string(f.Digest), f.Size, f.MediaType, f.URL)
 			if err != nil {
 				return err
 			}
 			if tag.RowsAffected() == 1 {
+				added = append(added, map[string]any{"path": f.Path, "url": f.URL, "digest": string(f.Digest), "size": f.Size})
 				continue
 			}
 			var have string
@@ -223,12 +241,19 @@ func (c *Catalog) PutFiles(ctx context.Context, versionID core.ID, files []core.
 				return core.ErrDigestMismatch
 			}
 		}
-		return nil
+		if len(added) == 0 {
+			return nil
+		}
+		v, err := loadVersion(ctx, tx, versionID, false)
+		if err != nil {
+			return err
+		}
+		return c.emit(ctx, tx, c.now().UTC(), "system:gateway", "version.files", versionSubject(v), map[string]any{"files": added})
 	})
 }
 
 func (c *Catalog) ListFiles(ctx context.Context, versionID core.ID) ([]core.VersionFile, error) {
-	rows, err := c.pool.Query(ctx, `SELECT version_id, path, digest, size, media_type FROM version_files
+	rows, err := c.pool.Query(ctx, `SELECT version_id, path, digest, size, media_type, url FROM version_files
 		WHERE version_id = $1 ORDER BY path`, versionID)
 	if err != nil {
 		return nil, mapErr(err)
@@ -236,35 +261,82 @@ func (c *Catalog) ListFiles(ctx context.Context, versionID core.ID) ([]core.Vers
 	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (core.VersionFile, error) {
 		var f core.VersionFile
 		var d string
-		err := r.Scan(&f.VersionID, &f.Path, &d, &f.Size, &f.MediaType)
+		err := r.Scan(&f.VersionID, &f.Path, &d, &f.Size, &f.MediaType, &f.URL)
 		f.Digest = core.Digest(d)
 		return f, err
 	})
 	return out, mapErr(err)
 }
 
+func (c *Catalog) DigestReferenced(ctx context.Context, d core.Digest) (bool, error) {
+	var ok bool
+	err := c.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM versions WHERE digest = $1)
+		OR EXISTS (SELECT 1 FROM version_files WHERE digest = $1)`, string(d)).Scan(&ok)
+	return ok, mapErr(err)
+}
+
 func (c *Catalog) SetAlias(ctx context.Context, a core.VersionAlias) error {
 	if a.Alias == "" {
 		return invalid("alias")
 	}
-	tag, err := c.pool.Exec(ctx, `
-		INSERT INTO version_aliases (package_id, alias, version_id, updated_at)
-		SELECT $1, $2, v.id, $4 FROM versions v WHERE v.id = $3 AND v.package_id = $1
-		ON CONFLICT (package_id, alias) DO UPDATE SET version_id = EXCLUDED.version_id, updated_at = EXCLUDED.updated_at`,
-		a.PackageID, a.Alias, a.VersionID, c.now().UTC())
-	if err != nil {
-		return mapErr(err)
-	}
-	if tag.RowsAffected() == 0 {
-		return invalid("version %d is not in package %d", a.VersionID, a.PackageID)
-	}
-	return nil
+	return c.inTx(ctx, func(tx pgx.Tx) error {
+		now := c.now().UTC()
+		tag, err := tx.Exec(ctx, `
+			INSERT INTO version_aliases (package_id, alias, version_id, updated_at)
+			SELECT $1, $2, v.id, $4 FROM versions v WHERE v.id = $3 AND v.package_id = $1
+			ON CONFLICT (package_id, alias) DO UPDATE SET version_id = EXCLUDED.version_id, updated_at = EXCLUDED.updated_at`,
+			a.PackageID, a.Alias, a.VersionID, now)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return invalid("version %d is not in package %d", a.VersionID, a.PackageID)
+		}
+		_, err = tx.Exec(ctx, `
+			INSERT INTO version_alias_history (package_id, alias, version_id, first_seen, last_seen) VALUES ($1, $2, $3, $4, $4)
+			ON CONFLICT (package_id, alias, version_id) DO UPDATE
+				SET last_seen = GREATEST(version_alias_history.last_seen, EXCLUDED.last_seen)`,
+			a.PackageID, a.Alias, a.VersionID, now)
+		return err
+	})
 }
 
 func (c *Catalog) ResolveAlias(ctx context.Context, packageID core.ID, alias string) (core.Version, error) {
 	v, err := scanVersion(c.pool.QueryRow(ctx, `SELECT `+versionCols+versionFrom+
 		`JOIN version_aliases a ON a.version_id = v.id WHERE a.package_id = $1 AND a.alias = $2`, packageID, alias))
 	return v, mapErr(err)
+}
+
+func (c *Catalog) ListAliases(ctx context.Context, packageID core.ID) ([]core.VersionAlias, error) {
+	rows, err := c.pool.Query(ctx, `SELECT package_id, alias, version_id FROM version_aliases
+		WHERE package_id = $1 ORDER BY alias`, packageID)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (a core.VersionAlias, err error) {
+		err = r.Scan(&a.PackageID, &a.Alias, &a.VersionID)
+		return a, err
+	})
+	return out, mapErr(err)
+}
+
+func (c *Catalog) AliasHistory(ctx context.Context, packageID core.ID, alias string) ([]core.AliasObservation, error) {
+	rows, err := c.pool.Query(ctx, `SELECT h.package_id, h.alias, h.version_id, v.version, v.digest, h.first_seen, h.last_seen
+		FROM version_alias_history h JOIN versions v ON v.id = h.version_id
+		WHERE h.package_id = $1 AND ($2 = '' OR h.alias = $2)
+		ORDER BY h.last_seen DESC, h.first_seen DESC, h.alias, h.version_id`, packageID, alias)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (o core.AliasObservation, err error) {
+		var d *string
+		err = r.Scan(&o.PackageID, &o.Alias, &o.VersionID, &o.VersionName, &d, &o.FirstSeen, &o.LastSeen)
+		if d != nil {
+			o.Digest = core.Digest(*d)
+		}
+		return o, err
+	})
+	return out, mapErr(err)
 }
 
 func (c *Catalog) Transition(ctx context.Context, in core.TransitionInput) (core.Version, error) {

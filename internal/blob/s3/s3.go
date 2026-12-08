@@ -126,6 +126,18 @@ func (s *Store) PresignGet(ctx context.Context, d core.Digest, ttl time.Duration
 	return req.URL, nil
 }
 
+func (s *Store) Delete(ctx context.Context, z core.Zone, d core.Digest) error {
+	key, err := blob.Key(z, d)
+	if err != nil {
+		return err
+	}
+	_, err = s.client.DeleteObject(ctx, &awss3.DeleteObjectInput{Bucket: &s.bucket, Key: &key})
+	if errors.Is(notFound(err), core.ErrNotFound) {
+		return nil
+	}
+	return err
+}
+
 func notFound(err error) error {
 	if err == nil {
 		return nil

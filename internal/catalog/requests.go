@@ -88,6 +88,14 @@ func (c *Catalog) GetRequest(ctx context.Context, id core.ID) (core.Request, err
 	return r, mapErr(err)
 }
 
+func (c *Catalog) GetRequestByItem(ctx context.Context, itemID core.ID) (core.Request, error) {
+	var rid core.ID
+	if err := c.pool.QueryRow(ctx, `SELECT request_id FROM request_items WHERE id = $1`, itemID).Scan(&rid); err != nil {
+		return core.Request{}, mapErr(err)
+	}
+	return c.GetRequest(ctx, rid)
+}
+
 func (c *Catalog) ListRequests(ctx context.Context, f core.RequestFilter) ([]core.Request, string, error) {
 	before, hasBefore, err := decodeCursor(f.Page.Cursor)
 	if err != nil {

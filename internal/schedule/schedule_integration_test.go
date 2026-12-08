@@ -62,7 +62,7 @@ func setup(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	e.s = &schedule.Scheduler{Catalog: e.cat, Policy: ageGate{}, Queue: q, Now: func() time.Time { return e.now },
-		Store: schedule.PGStore{Pool: pool, Catalog: e.cat}, RecheckBatchSize: 2, RecheckBatchGap: time.Minute}
+		RecheckBatchSize: 2, RecheckBatchGap: time.Minute}
 	e.feeds = map[string]core.Feed{}
 	e.reloadFeeds()
 	return e

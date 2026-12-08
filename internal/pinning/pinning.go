@@ -83,7 +83,7 @@ type options struct {
 }
 
 // WithVerify runs fn on the quarantined bytes before the pin is written. A
-// failure leaves no pin and no files row; the quarantine blob stays unreferenced.
+// failure leaves no pin and no files row, and deletes the quarantine blob unless another version uses it.
 func WithVerify(fn VerifyFunc) Option { return func(o *options) { o.verify = fn } }
 
 // WithExpected supplies a digest known in advance (e.g. a publisher checksum).
@@ -174,6 +174,9 @@ func (f *Fetcher) Fetch(ctx context.Context, req Request, opts ...Option) (Resul
 	}
 	if o.verify != nil {
 		if err := f.verify(ctx, info, o.verify); err != nil {
+			if pinned == "" {
+				f.discard(ctx, info.Digest)
+			}
 			return Result{}, err
 		}
 	}
@@ -209,6 +212,17 @@ func (f *Fetcher) verify(ctx context.Context, info core.BlobInfo, fn VerifyFunc)
 	return fn(rc, info.Size)
 }
 
+// discard deletes the quarantine copy unless some version pins the same bytes.
+func (f *Fetcher) discard(ctx context.Context, d core.Digest) {
+	used, err := f.cfg.Catalog.DigestReferenced(ctx, d)
+	if err != nil || used {
+		return
+	}
+	if err := f.cfg.Blobs.Delete(ctx, core.ZoneQuarantine, d); err != nil {
+		slog.WarnContext(ctx, "delete unverified quarantine blob failed", "digest", d, "err", err)
+	}
+}
+
 // catalogMismatch marks a mismatch whose audit event the catalog already wrote.
 type catalogMismatch struct{ err error }
 
@@ -236,29 +250,20 @@ func (f *Fetcher) pinned(ctx context.Context, req Request) (core.Digest, error) 
 }
 
 func (f *Fetcher) pin(ctx context.Context, v core.Version, req Request, info core.BlobInfo) (bool, error) {
+	file := core.VersionFile{
+		VersionID: v.ID, Path: req.Path, Digest: info.Digest, Size: info.Size, MediaType: req.MediaType, URL: req.URL,
+	}
 	if req.Primary {
-		if err := f.cfg.Catalog.PinDigest(ctx, v.ID, info.Digest, info.Size); err != nil {
+		if err := f.cfg.Catalog.PinFile(ctx, v.ID, file); err != nil {
 			if errors.Is(err, core.ErrDigestMismatch) {
 				return false, &catalogMismatch{err}
 			}
 			return false, err
 		}
 	}
-	err := f.cfg.Catalog.PutFiles(ctx, v.ID, []core.VersionFile{{
-		VersionID: v.ID, Path: req.Path, Digest: info.Digest, Size: info.Size, MediaType: req.MediaType,
-	}})
-	if err != nil {
+	// version.pin and version.files are recorded by the catalog in the same transactions.
+	if err := f.cfg.Catalog.PutFiles(ctx, v.ID, []core.VersionFile{file}); err != nil {
 		return false, err
-	}
-	if req.Primary {
-		return true, nil // the catalog's version.pin is the record
-	}
-	_, err = f.cfg.Audit.Append(ctx, core.AuditEvent{
-		At: f.cfg.Now(), Actor: actor, Action: "version.pinned", Subject: subject(v),
-		Data: map[string]any{"path": req.Path, "digest": string(info.Digest), "size": info.Size, "url": req.URL},
-	})
-	if err != nil {
-		return false, fmt.Errorf("audit version.pinned: %w", err)
 	}
 	return true, nil
 }

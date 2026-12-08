@@ -318,6 +318,42 @@ func TestBumpWithoutBaselineFailsClosed(t *testing.T) {
 	}
 }
 
+func TestApprovedInInputIsBaseline(t *testing.T) {
+	rs, errs := Compile([]byte("rules:\n  - {id: p, when: {bump: [patch]}, action: auto-approve}\ndefault: {action: review}\n"))
+	if errs != nil {
+		t.Fatal(errs)
+	}
+	fallbackCalled := false
+	eng := NewEngine(rs, Options{Baseline: func(context.Context, core.Feed, core.PackageRef) ([]string, error) {
+		fallbackCalled = true
+		return []string{"2.0.0"}, nil
+	}})
+	in := core.PolicyInput{
+		Version: core.Version{Ref: core.PackageRef{Format: core.FormatNPM, Name: "a"}, Name: "1.0.1"},
+		Feed:    feeds["prod"], Scans: []core.ScanVerdict{pass("t")}, Now: now,
+		Approved: map[string][]core.Version{"prod": {{Name: "1.0.0"}}, "staging": {{Name: "0.1.0"}}},
+	}
+	out, err := eng.Evaluate(t.Context(), in)
+	if err != nil || out.Kind != core.OutcomeAutoApprove || fallbackCalled {
+		t.Fatalf("out=%+v err=%v fallback=%v", out, err, fallbackCalled)
+	}
+
+	in.Approved = map[string][]core.Version{"prod": nil}
+	if out, _ := eng.Evaluate(t.Context(), in); out.Kind != core.OutcomeNeedsReview || fallbackCalled {
+		t.Fatalf("empty approved set: %+v fallback=%v", out, fallbackCalled)
+	}
+
+	in.Approved = map[string][]core.Version{"staging": {{Name: "1.0.0"}}}
+	if _, err := eng.Evaluate(t.Context(), in); err != nil || !fallbackCalled {
+		t.Fatalf("feed missing from Approved must use Options.Baseline: err=%v fallback=%v", err, fallbackCalled)
+	}
+
+	if _, err := NewEngine(rs, Options{}).Evaluate(t.Context(), core.PolicyInput{Feed: feeds["prod"], Now: now,
+		Approved: map[string][]core.Version{"prod": {{Name: "1.0.0"}}}}); err != nil {
+		t.Fatalf("Approved alone must satisfy bump rules: %v", err)
+	}
+}
+
 func TestStrictDecoding(t *testing.T) {
 	cases := map[string]string{
 		"unknown top-level":   "rules: []\ndefault: {action: review}\nextra: 1\n",
