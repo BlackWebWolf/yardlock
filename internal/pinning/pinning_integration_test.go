@@ -100,8 +100,8 @@ func TestIntegrationPinAndTamper(t *testing.T) {
 	if err != nil || v.Digest != pinned || v.Size != res.Info.Size {
 		t.Fatalf("version %+v %v", v, err)
 	}
-	if e.count(t, "version.pinned") != 1 {
-		t.Fatal("want one version.pinned event")
+	if e.count(t, "version.pin") != 1 || e.count(t, "version.pinned") != 0 {
+		t.Fatalf("want exactly one version.pin, got pin=%d pinned=%d", e.count(t, "version.pin"), e.count(t, "version.pinned"))
 	}
 
 	if res, err = f.Fetch(ctx, e.req()); err != nil || res.Pinned {
