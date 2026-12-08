@@ -7,8 +7,10 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
@@ -16,7 +18,10 @@ import (
 	"github.com/BlackWebWolf/yardlock/internal/core"
 )
 
-const flowCookie = "yardlock_oidc"
+const (
+	flowCookie         = "__Host-yardlock_oidc"
+	insecureFlowCookie = "yardlock_oidc"
+)
 
 type OIDCConfig struct {
 	Issuer       string
@@ -25,6 +30,8 @@ type OIDCConfig struct {
 	RedirectURL  string
 	GroupsClaim  string
 	Sessions     *SessionManager
+	Client       *http.Client
+	Logger       *slog.Logger
 }
 
 type OIDCLogin struct {
@@ -33,10 +40,25 @@ type OIDCLogin struct {
 	verifier *oidc.IDTokenVerifier
 }
 
-func NewOIDCLogin(ctx context.Context, cfg OIDCConfig) (*OIDCLogin, error) {
-	if cfg.Sessions == nil {
-		return nil, errors.New("auth: sessions required")
+func (l *OIDCLogin) flowCookieName() string {
+	if l.cfg.Sessions.Secure {
+		return flowCookie
 	}
+	return insecureFlowCookie
+}
+
+func NewOIDCLogin(ctx context.Context, cfg OIDCConfig) (*OIDCLogin, error) {
+	if cfg.Sessions == nil || cfg.ClientID == "" {
+		return nil, errors.New("auth: sessions and client id required")
+	}
+	if cfg.Client == nil {
+		cfg.Client = &http.Client{Timeout: 10 * time.Second}
+	}
+	if cfg.Logger == nil {
+		cfg.Logger = slog.Default()
+	}
+	// The provider keeps this client for JWKS fetches.
+	ctx = oidc.ClientContext(ctx, cfg.Client)
 	prov, err := oidc.NewProvider(ctx, cfg.Issuer)
 	if err != nil {
 		return nil, fmt.Errorf("auth: oidc discovery: %w", err)
@@ -50,7 +72,11 @@ func NewOIDCLogin(ctx context.Context, cfg OIDCConfig) (*OIDCLogin, error) {
 			ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret, RedirectURL: cfg.RedirectURL,
 			Endpoint: prov.Endpoint(), Scopes: []string{oidc.ScopeOpenID, "profile", "email"},
 		},
-		verifier: prov.Verifier(&oidc.Config{ClientID: cfg.ClientID}),
+		verifier: prov.Verifier(&oidc.Config{
+			ClientID:             cfg.ClientID,
+			SupportedSigningAlgs: []string{oidc.RS256, oidc.ES256},
+			Now:                  func() time.Time { return cfg.Sessions.Now() },
+		}),
 	}, nil
 }
 
@@ -72,7 +98,7 @@ func (l *OIDCLogin) Login(w http.ResponseWriter, r *http.Request) {
 	}
 	verifier := oauth2.GenerateVerifier()
 	http.SetCookie(w, &http.Cookie{
-		Name: flowCookie, Value: state + "." + nonce + "." + verifier, Path: "/", MaxAge: 600,
+		Name: l.flowCookieName(), Value: state + "." + nonce + "." + verifier, Path: "/", MaxAge: 600,
 		HttpOnly: true, Secure: l.cfg.Sessions.Secure, SameSite: http.SameSiteLaxMode,
 	})
 	url := l.oauth.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier))
@@ -82,10 +108,11 @@ func (l *OIDCLogin) Login(w http.ResponseWriter, r *http.Request) {
 func (l *OIDCLogin) Callback(w http.ResponseWriter, r *http.Request) {
 	p, err := l.complete(r)
 	http.SetCookie(w, &http.Cookie{
-		Name: flowCookie, Path: "/", MaxAge: -1, HttpOnly: true,
+		Name: l.flowCookieName(), Path: "/", MaxAge: -1, HttpOnly: true,
 		Secure: l.cfg.Sessions.Secure, SameSite: http.SameSiteLaxMode,
 	})
 	if err != nil {
+		l.cfg.Logger.WarnContext(r.Context(), "oidc login failed", "err", err)
 		http.Error(w, "login failed", http.StatusUnauthorized)
 		return
 	}
@@ -97,24 +124,29 @@ func (l *OIDCLogin) Callback(w http.ResponseWriter, r *http.Request) {
 }
 
 func (l *OIDCLogin) complete(r *http.Request) (core.Principal, error) {
-	c, err := r.Cookie(flowCookie)
+	c, err := r.Cookie(l.flowCookieName())
 	if err != nil {
-		return core.Principal{}, ErrInvalidToken
+		return core.Principal{}, errors.New("auth: missing flow cookie")
 	}
 	parts := strings.Split(c.Value, ".")
 	if len(parts) != 3 {
 		return core.Principal{}, ErrInvalidToken
 	}
 	state, nonce, verifier := parts[0], parts[1], parts[2]
-	if subtle.ConstantTimeCompare([]byte(state), []byte(r.URL.Query().Get("state"))) != 1 {
+	q := r.URL.Query()
+	if state == "" || nonce == "" || verifier == "" || subtle.ConstantTimeCompare([]byte(state), []byte(q.Get("state"))) != 1 {
 		return core.Principal{}, errors.New("auth: state mismatch")
 	}
-	tok, err := l.oauth.Exchange(r.Context(), r.URL.Query().Get("code"), oauth2.VerifierOption(verifier))
+	if q.Get("code") == "" {
+		return core.Principal{}, errors.New("auth: missing code")
+	}
+	ctx := oidc.ClientContext(r.Context(), l.cfg.Client)
+	tok, err := l.oauth.Exchange(ctx, q.Get("code"), oauth2.VerifierOption(verifier))
 	if err != nil {
 		return core.Principal{}, fmt.Errorf("auth: code exchange: %w", err)
 	}
 	rawID, _ := tok.Extra("id_token").(string)
-	idt, err := l.verifier.Verify(r.Context(), rawID)
+	idt, err := l.verifier.Verify(ctx, rawID)
 	if err != nil {
 		return core.Principal{}, fmt.Errorf("auth: id token: %w", err)
 	}
@@ -124,6 +156,13 @@ func (l *OIDCLogin) complete(r *http.Request) (core.Principal, error) {
 	claims := map[string]any{}
 	if err := idt.Claims(&claims); err != nil {
 		return core.Principal{}, fmt.Errorf("auth: claims: %w", err)
+	}
+	azp, _ := claims["azp"].(string)
+	if (len(idt.Audience) > 1 || azp != "") && azp != l.cfg.ClientID {
+		return core.Principal{}, errors.New("auth: azp mismatch")
+	}
+	if idt.Subject == "" {
+		return core.Principal{}, errors.New("auth: missing sub")
 	}
 	var groups []string
 	if raw, ok := claims[l.cfg.GroupsClaim].([]any); ok {

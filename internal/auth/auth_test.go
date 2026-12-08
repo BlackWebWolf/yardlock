@@ -42,7 +42,7 @@ func newFixture(t *testing.T) *fixture {
 		_ = json.NewEncoder(w).Encode(set)
 	}))
 	t.Cleanup(srv.Close)
-	v, err := NewJWTVerifier(JWTConfig{Issuer: srv.URL, Audience: testAud, Groups: []string{"pipeline"}})
+	v, err := NewJWTVerifier(JWTConfig{Issuer: srv.URL, Audience: testAud, Namespaces: []string{"g"}, Groups: []string{"pipeline"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,9 +51,13 @@ func newFixture(t *testing.T) *fixture {
 
 type claims struct {
 	jwt.Claims
-	ProjectPath string `json:"project_path"`
-	PipelineID  string `json:"pipeline_id"`
-	Ref         string `json:"ref"`
+	ProjectID      string `json:"project_id,omitempty"`
+	ProjectPath    string `json:"project_path"`
+	PipelineID     string `json:"pipeline_id"`
+	PipelineSource string `json:"pipeline_source,omitempty"`
+	Ref            string `json:"ref"`
+	RefType        string `json:"ref_type,omitempty"`
+	RefProtected   string `json:"ref_protected,omitempty"`
 }
 
 func (f *fixture) claims() claims {
@@ -63,11 +67,12 @@ func (f *fixture) claims() claims {
 			Issuer: f.issuer, Subject: "project_path:g/p:ref_type:branch:ref:main", Audience: jwt.Audience{testAud},
 			Expiry: jwt.NewNumericDate(now.Add(time.Hour)), NotBefore: jwt.NewNumericDate(now.Add(-time.Minute)),
 		},
-		ProjectPath: "g/p", PipelineID: "42", Ref: "main",
+		ProjectID: "7", ProjectPath: "g/p", PipelineID: "42", PipelineSource: "push",
+		Ref: "main", RefType: "branch", RefProtected: "true",
 	}
 }
 
-func sign(t *testing.T, alg jose.SignatureAlgorithm, key any, kid string, c claims) string {
+func signJWT(t *testing.T, alg jose.SignatureAlgorithm, key any, kid string, c claims) string {
 	t.Helper()
 	opts := (&jose.SignerOptions{}).WithType("JWT").WithHeader("kid", kid)
 	s, err := jose.NewSigner(jose.SigningKey{Algorithm: alg, Key: key}, opts)
@@ -87,11 +92,12 @@ func TestJWTVerify(t *testing.T) {
 	f := newFixture(t)
 	ctx := t.Context()
 
-	p, info, err := f.v.Verify(ctx, sign(t, jose.RS256, f.key, "k1", f.claims()))
+	p, info, err := f.v.Verify(ctx, signJWT(t, jose.RS256, f.key, "k1", f.claims()))
 	if err != nil {
 		t.Fatalf("valid token rejected: %v", err)
 	}
-	if p.Kind != core.PrincipalPipeline || p.Subject != "gitlab:g/p" || info.PipelineID != "42" || info.Ref != "main" || info.ProjectPath != "g/p" {
+	if p.Kind != core.PrincipalPipeline || p.Subject != "gitlab:project/7" || p.Display != "g/p" || info.PipelineID != "42" || info.Ref != "main" ||
+		info.ProjectPath != "g/p" || info.ProjectID != "7" || !info.RefProtected || info.PipelineSource != "push" || info.RefType != "branch" {
 		t.Fatalf("unexpected principal %+v %+v", p, info)
 	}
 
@@ -123,16 +129,16 @@ func TestJWTVerify(t *testing.T) {
 	noExp.Expiry = nil
 
 	cases := map[string]string{
-		"forged signature": sign(t, jose.RS256, other, "k1", f.claims()),
-		"unknown kid":      sign(t, jose.RS256, f.key, "nope", f.claims()),
+		"forged signature": signJWT(t, jose.RS256, other, "k1", f.claims()),
+		"unknown kid":      signJWT(t, jose.RS256, f.key, "nope", f.claims()),
 		"alg none":         noneTok,
-		"hs256 confusion":  sign(t, jose.HS256, pubPEM, "k1", f.claims()),
-		"expired":          sign(t, jose.RS256, f.key, "k1", expired),
-		"wrong audience":   sign(t, jose.RS256, f.key, "k1", wrongAud),
-		"missing audience": sign(t, jose.RS256, f.key, "k1", noAud),
-		"wrong issuer":     sign(t, jose.RS256, f.key, "k1", wrongIss),
-		"not yet valid":    sign(t, jose.RS256, f.key, "k1", notYet),
-		"missing exp":      sign(t, jose.RS256, f.key, "k1", noExp),
+		"hs256 confusion":  signJWT(t, jose.HS256, pubPEM, "k1", f.claims()),
+		"expired":          signJWT(t, jose.RS256, f.key, "k1", expired),
+		"wrong audience":   signJWT(t, jose.RS256, f.key, "k1", wrongAud),
+		"missing audience": signJWT(t, jose.RS256, f.key, "k1", noAud),
+		"wrong issuer":     signJWT(t, jose.RS256, f.key, "k1", wrongIss),
+		"not yet valid":    signJWT(t, jose.RS256, f.key, "k1", notYet),
+		"missing exp":      signJWT(t, jose.RS256, f.key, "k1", noExp),
 		"garbage":          "not.a.jwt",
 	}
 	for name, tok := range cases {
@@ -220,11 +226,11 @@ func TestMiddleware(t *testing.T) {
 	if c := do(func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+tok) }); c != http.StatusForbidden {
 		t.Fatalf("wrong role: %d", c)
 	}
-	jwtTok := sign(t, jose.RS256, f.key, "k1", f.claims())
+	jwtTok := signJWT(t, jose.RS256, f.key, "k1", f.claims())
 	if c := do(func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+jwtTok) }); c != http.StatusOK {
 		t.Fatalf("valid jwt: %d", c)
 	}
-	if gotSubject != "gitlab:g/p" || !gotPipeline {
+	if gotSubject != "gitlab:project/7" || !gotPipeline {
 		t.Fatalf("principal not in context: %q %v", gotSubject, gotPipeline)
 	}
 
