@@ -1,0 +1,25 @@
+# Wait for scan results instead of sending an unscanned version to review;
+# the safety invariants still block auto-approval without scans.
+rules:
+  - id: wait-for-scan
+    when:
+      scan: {missing: true}
+    action: hold
+    hold_for: 15m
+    reason: scan results not in yet
+
+  - id: reject-npm-heuristics-fail
+    when:
+      format: [npm]
+      scan: {scanner: npm-heuristics, status: [fail]}
+    action: reject
+    reason: npm heuristics failed
+
+  - id: sandbox-all
+    when:
+      feed: [sandbox]
+    action: auto-approve
+    expires_in: 30d
+
+default:
+  action: review

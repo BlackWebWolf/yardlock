@@ -1,0 +1,54 @@
+# Production: only first-party Terraform providers, trusted npm scopes and official image
+# patches auto-approve; high/critical findings are rejected outright.
+rules:
+  - id: reject-high-severity
+    when:
+      scan: {max_severity: {min: high}}
+    action: reject
+    reason: high or critical finding
+
+  - id: hold-young-release
+    when:
+      age: {max: 14d}
+    action: hold
+    reason: younger than 14 days
+
+  - id: hashicorp-providers
+    when:
+      format: [terraform]
+      package: ["hashicorp/*"]
+      bump: [patch, minor]
+      prerelease: false
+      scan: {scanner: osv, status: [pass]}
+    action: auto-approve
+    expires_in: 180d
+    reason: first-party provider, non-major
+
+  - id: npm-scoped-patch
+    when:
+      format: [npm]
+      package: ["@types/*", "@yardlock/*"]
+      bump: [patch]
+      prerelease: false
+      scan: {status: [pass]}
+    action: auto-approve
+    reason: trusted scope patch release
+
+  - id: oci-library-patch
+    when:
+      format: [oci]
+      package: ["docker.io/library/*"]
+      bump: [patch]
+      scan: {status: [pass, warn]}
+    action: auto-approve
+    expires_in: 90d
+    reason: official image patch
+
+  - id: raw-needs-human
+    when:
+      format: [raw]
+    action: review
+    reason: raw binaries always get a human
+
+default:
+  action: review
