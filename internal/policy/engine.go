@@ -17,7 +17,8 @@ import (
 )
 
 // BaselineFunc lists the version names of ref currently approved in feed. It is
-// only called when a rule uses a bump matcher.
+// only called when a rule uses a bump matcher and PolicyInput.Approved has no
+// entry for the feed.
 type BaselineFunc func(ctx context.Context, feed core.Feed, ref core.PackageRef) ([]string, error)
 
 type Options struct {
@@ -136,8 +137,8 @@ func (e *Engine) Evaluate(ctx context.Context, in core.PolicyInput) (core.Outcom
 		}, nil
 	}
 	rs := e.rules.Load()
-	m := matcher{in: in, baseline: e.opts.Baseline, ctx: ctx}
-	if rs.usesBump() && e.opts.Baseline == nil {
+	m := matcher{in: in, baseline: baselineFor(in, e.opts.Baseline), ctx: ctx}
+	if rs.usesBump() && m.baseline == nil {
 		return core.Outcome{}, errors.New("policy: rules use bump matchers but no baseline source is configured")
 	}
 	for i := range rs.rules {
@@ -216,6 +217,19 @@ func applyInvariants(o core.Outcome, in core.PolicyInput) core.Outcome {
 		return downgrade(InvariantScanError, "auto-approve blocked: a scanner did not produce a pass or warn verdict")
 	}
 	return o
+}
+
+// baselineFor prefers the approved set the caller supplied over Options.Baseline.
+func baselineFor(in core.PolicyInput, fallback BaselineFunc) BaselineFunc {
+	vs, ok := in.Approved[in.Feed.Name]
+	if !ok {
+		return fallback
+	}
+	names := make([]string, len(vs))
+	for i, v := range vs {
+		names[i] = v.Name
+	}
+	return func(context.Context, core.Feed, core.PackageRef) ([]string, error) { return names, nil }
 }
 
 type matcher struct {

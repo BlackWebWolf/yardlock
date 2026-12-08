@@ -128,6 +128,17 @@ func (s *Store) Promote(_ context.Context, d core.Digest) error {
 	return os.Rename(tmp.Name(), dst)
 }
 
+func (s *Store) Delete(_ context.Context, z core.Zone, d core.Digest) error {
+	p, err := s.path(z, d)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(p); err != nil && !errors.Is(err, iofs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
 // PresignGet is unsupported: the filesystem store has no URL scheme.
 func (s *Store) PresignGet(context.Context, core.Digest, time.Duration) (string, error) {
 	return "", errors.ErrUnsupported

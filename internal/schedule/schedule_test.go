@@ -6,7 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/riverqueue/river"
+
 	"github.com/BlackWebWolf/yardlock/internal/core"
+	"github.com/BlackWebWolf/yardlock/internal/queue"
 )
 
 var t0 = time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
@@ -20,6 +23,12 @@ type fakeCatalog struct {
 	promoted []core.Decision
 	approved []core.FeedApproval
 	expireAt []time.Time
+	// inFeed lists versions approved per feed, for ApprovedVersions.
+	inFeed map[string][]core.Version
+}
+
+func (c *fakeCatalog) ApprovedVersions(_ context.Context, feed string, _ core.ID, _ time.Time) ([]core.Version, error) {
+	return c.inFeed[feed], nil
 }
 
 func (c *fakeCatalog) ListFeeds(context.Context) ([]core.Feed, error) {
@@ -119,6 +128,30 @@ func holdSetup() (*Scheduler, *fakeCatalog, *fakeQueue, *time.Time) {
 	s := &Scheduler{Catalog: cat, Policy: ageGate{}, Queue: q, Now: func() time.Time { return now },
 		Store: fakeStore{req: core.Request{ID: 1, Feeds: []string{"prod"}, Items: []core.RequestItem{{ID: 5, RequestID: 1, VersionID: 1, Status: core.ItemPending}}}}}
 	return s, cat, q, &now
+}
+
+type recordPolicy struct{ got []core.PolicyInput }
+
+func (p *recordPolicy) Evaluate(_ context.Context, in core.PolicyInput) (core.Outcome, error) {
+	p.got = append(p.got, in)
+	return core.Outcome{Kind: core.OutcomeNeedsReview}, nil
+}
+
+func TestHoldPassesApprovedBaseline(t *testing.T) {
+	s, cat, _, now := holdSetup()
+	*now = t0.Add(30 * 24 * time.Hour)
+	cat.inFeed = map[string][]core.Version{"prod": {{ID: 7, Name: "1.0.0"}}}
+	p := &recordPolicy{}
+	s.Policy = p
+	if err := s.HandleHold(context.Background(), core.Job{Kind: core.JobRecheckHold, RequestItemID: 5}); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.got) != 1 {
+		t.Fatalf("evaluations = %d", len(p.got))
+	}
+	if vs, ok := p.got[0].Approved["prod"]; !ok || len(vs) != 1 || vs[0].Name != "1.0.0" {
+		t.Fatalf("approved = %v", p.got[0].Approved)
+	}
 }
 
 func TestHoldReschedulesWhileYoung(t *testing.T) {
@@ -280,6 +313,15 @@ func TestExpireUsesClock(t *testing.T) {
 func TestPeriodicJobsAndSchedule(t *testing.T) {
 	if n := len(PeriodicJobs(PeriodicConfig{})); n != 3 {
 		t.Fatalf("periodic jobs = %d", n)
+	}
+	w := river.NewWorkers()
+	if err := (&Scheduler{}).Register(w); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []core.JobKind{core.JobFeedPromote, core.JobAdvisoryRecheck} {
+		if err := queue.Register(w, k, func(context.Context, core.Job) error { return nil }); err == nil {
+			t.Fatalf("%s not registered by the scheduler", k)
+		}
 	}
 	d := dailyAt{hour: 2}
 	if got, want := d.Next(t0), time.Date(2026, 12, 9, 2, 0, 0, 0, time.UTC); !got.Equal(want) {

@@ -146,6 +146,20 @@ func (c *Catalog) RevokeInFeed(ctx context.Context, feedID, versionID core.ID, a
 	})
 }
 
+func (c *Catalog) FeedApprovals(ctx context.Context, versionID core.ID) ([]core.FeedApproval, error) {
+	rows, err := c.pool.Query(ctx, `SELECT fv.feed_id, f.name, fv.version_id, fv.decision_id, fv.approved_at,
+			fv.promoted_from, fv.revoked_at
+		FROM feed_versions fv JOIN feeds f ON f.id = fv.feed_id WHERE fv.version_id = $1 ORDER BY fv.feed_id`, versionID)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (a core.FeedApproval, err error) {
+		err = r.Scan(&a.FeedID, &a.FeedName, &a.VersionID, &a.DecisionID, &a.ApprovedAt, &a.PromotedFrom, &a.RevokedAt)
+		return a, err
+	})
+	return out, mapErr(err)
+}
+
 func (c *Catalog) ApprovedVersions(ctx context.Context, feed string, packageID core.ID, now time.Time) ([]core.Version, error) {
 	rows, err := c.pool.Query(ctx, `SELECT `+versionCols+versionFrom+`
 		JOIN feed_versions fv ON fv.version_id = v.id JOIN feeds f ON f.id = fv.feed_id

@@ -24,30 +24,36 @@ type payload struct {
 }
 
 type (
-	FetchArgs       payload
-	ScanArgs        payload
-	EvaluateArgs    payload
-	PromoteArgs     payload
-	ExpireArgs      payload
-	NotifyArgs      payload
-	RecheckHoldArgs payload
+	FetchArgs           payload
+	ScanArgs            payload
+	EvaluateArgs        payload
+	PromoteArgs         payload
+	ExpireArgs          payload
+	NotifyArgs          payload
+	RecheckHoldArgs     payload
+	FeedPromoteArgs     payload
+	AdvisoryRecheckArgs payload
 )
 
-func (FetchArgs) Kind() string       { return string(core.JobFetch) }
-func (ScanArgs) Kind() string        { return string(core.JobScan) }
-func (EvaluateArgs) Kind() string    { return string(core.JobEvaluate) }
-func (PromoteArgs) Kind() string     { return string(core.JobPromote) }
-func (ExpireArgs) Kind() string      { return string(core.JobExpire) }
-func (NotifyArgs) Kind() string      { return string(core.JobNotify) }
-func (RecheckHoldArgs) Kind() string { return string(core.JobRecheckHold) }
+func (FetchArgs) Kind() string           { return string(core.JobFetch) }
+func (ScanArgs) Kind() string            { return string(core.JobScan) }
+func (EvaluateArgs) Kind() string        { return string(core.JobEvaluate) }
+func (PromoteArgs) Kind() string         { return string(core.JobPromote) }
+func (ExpireArgs) Kind() string          { return string(core.JobExpire) }
+func (NotifyArgs) Kind() string          { return string(core.JobNotify) }
+func (RecheckHoldArgs) Kind() string     { return string(core.JobRecheckHold) }
+func (FeedPromoteArgs) Kind() string     { return string(core.JobFeedPromote) }
+func (AdvisoryRecheckArgs) Kind() string { return string(core.JobAdvisoryRecheck) }
 
-func (a FetchArgs) body() payload       { return payload(a) }
-func (a ScanArgs) body() payload        { return payload(a) }
-func (a EvaluateArgs) body() payload    { return payload(a) }
-func (a PromoteArgs) body() payload     { return payload(a) }
-func (a ExpireArgs) body() payload      { return payload(a) }
-func (a NotifyArgs) body() payload      { return payload(a) }
-func (a RecheckHoldArgs) body() payload { return payload(a) }
+func (a FetchArgs) body() payload           { return payload(a) }
+func (a ScanArgs) body() payload            { return payload(a) }
+func (a EvaluateArgs) body() payload        { return payload(a) }
+func (a PromoteArgs) body() payload         { return payload(a) }
+func (a ExpireArgs) body() payload          { return payload(a) }
+func (a NotifyArgs) body() payload          { return payload(a) }
+func (a RecheckHoldArgs) body() payload     { return payload(a) }
+func (a FeedPromoteArgs) body() payload     { return payload(a) }
+func (a AdvisoryRecheckArgs) body() payload { return payload(a) }
 
 type bodyArgs interface {
 	river.JobArgs
@@ -82,6 +88,10 @@ func Register(w *river.Workers, kind core.JobKind, h Handler) error {
 		return river.AddWorkerSafely(w, &worker[NotifyArgs]{h: h})
 	case core.JobRecheckHold:
 		return river.AddWorkerSafely(w, &worker[RecheckHoldArgs]{h: h})
+	case core.JobFeedPromote:
+		return river.AddWorkerSafely(w, &worker[FeedPromoteArgs]{h: h})
+	case core.JobAdvisoryRecheck:
+		return river.AddWorkerSafely(w, &worker[AdvisoryRecheckArgs]{h: h})
 	}
 	return fmt.Errorf("%w: unknown job kind %q", core.ErrInvalid, kind)
 }
@@ -102,6 +112,10 @@ func argsFor(kind core.JobKind, p payload) (river.JobArgs, error) {
 		return NotifyArgs(p), nil
 	case core.JobRecheckHold:
 		return RecheckHoldArgs(p), nil
+	case core.JobFeedPromote:
+		return FeedPromoteArgs(p), nil
+	case core.JobAdvisoryRecheck:
+		return AdvisoryRecheckArgs(p), nil
 	}
 	return nil, fmt.Errorf("%w: unknown job kind %q", core.ErrInvalid, kind)
 }
@@ -116,6 +130,7 @@ type config struct {
 	maxAttempts int
 	workers     *river.Workers
 	queues      map[string]river.QueueConfig
+	periodic    []*river.PeriodicJob
 }
 
 type Option func(*config)
@@ -130,15 +145,31 @@ func WithWorkers(w *river.Workers) Option {
 	}
 }
 
+// WithPeriodicJobs schedules jobs on the elected leader; it needs WithWorkers to take effect.
+func WithPeriodicJobs(jobs ...*river.PeriodicJob) Option {
+	return func(c *config) { c.periodic = append(c.periodic, jobs...) }
+}
+
+// Periodic builds a periodic job of j.Kind; it panics on a kind Register does not know,
+// which is a programming error caught at startup.
+func Periodic(s river.PeriodicSchedule, j core.Job, opts *river.PeriodicJobOpts) *river.PeriodicJob {
+	args, err := argsFor(j.Kind, payload{Job: j})
+	if err != nil {
+		panic(err)
+	}
+	return river.NewPeriodicJob(s, func() (river.JobArgs, *river.InsertOpts) { return args, nil }, opts)
+}
+
 func New(pool *pgxpool.Pool, opts ...Option) (*Queue, error) {
 	cfg := config{maxAttempts: DefaultMaxAttempts}
 	for _, o := range opts {
 		o(&cfg)
 	}
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
-		MaxAttempts: cfg.maxAttempts,
-		Workers:     cfg.workers,
-		Queues:      cfg.queues,
+		MaxAttempts:  cfg.maxAttempts,
+		Workers:      cfg.workers,
+		Queues:       cfg.queues,
+		PeriodicJobs: cfg.periodic,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("river client: %w", err)

@@ -35,6 +35,8 @@ type BlobStore interface {
 	Promote(ctx context.Context, d Digest) error
 	// PresignGet returns a time-limited URL for an approved blob only.
 	PresignGet(ctx context.Context, d Digest, ttl time.Duration) (string, error)
+	// Delete removes one zone's copy; deleting a missing blob is not an error.
+	Delete(ctx context.Context, zone Zone, d Digest) error
 }
 
 type Page struct {
@@ -93,16 +95,30 @@ type Catalog interface {
 	ListVersions(ctx context.Context, f VersionFilter) ([]Version, string, error)
 	// PinDigest sets the version digest if unset; returns ErrDigestMismatch if a different one is pinned.
 	PinDigest(ctx context.Context, versionID ID, d Digest, size int64) error
+	// PinFile is PinDigest from the version's primary file; the version.pin audit
+	// event also records f.Path and f.URL.
+	PinFile(ctx context.Context, versionID ID, f VersionFile) error
+	// PutFiles records newly added files in one version.files audit event (path, url, digest).
 	PutFiles(ctx context.Context, versionID ID, files []VersionFile) error
 	ListFiles(ctx context.Context, versionID ID) ([]VersionFile, error)
+	// DigestReferenced reports whether any version pins d or lists it as a file.
+	DigestReferenced(ctx context.Context, d Digest) (bool, error)
+	// SetAlias also records the observation in the alias history.
 	SetAlias(ctx context.Context, a VersionAlias) error
 	ResolveAlias(ctx context.Context, packageID ID, alias string) (Version, error)
+	// ListAliases returns the current aliases (OCI tags, npm dist-tags) of a package, ordered by alias.
+	ListAliases(ctx context.Context, packageID ID) ([]VersionAlias, error)
+	// AliasHistory lists every alias -> version observation of a package, newest first;
+	// alias "" = all aliases.
+	AliasHistory(ctx context.Context, packageID ID, alias string) ([]AliasObservation, error)
 	Transition(ctx context.Context, in TransitionInput) (Version, error)
 
 	ListFeeds(ctx context.Context) ([]Feed, error)
 	GetFeed(ctx context.Context, name string) (Feed, error)
 	ApproveInFeed(ctx context.Context, a FeedApproval) error
 	RevokeInFeed(ctx context.Context, feedID, versionID ID, at time.Time) error
+	// FeedApprovals lists every feed approval row of a version, revoked ones included, by feed id.
+	FeedApprovals(ctx context.Context, versionID ID) ([]FeedApproval, error)
 	// ApprovedVersions returns the versions of a package servable in a feed at now;
 	// format adapters filter upstream metadata with this set.
 	ApprovedVersions(ctx context.Context, feed string, packageID ID, now time.Time) ([]Version, error)
@@ -121,6 +137,7 @@ type Catalog interface {
 
 	CreateRequest(ctx context.Context, r Request) (Request, error)
 	GetRequest(ctx context.Context, id ID) (Request, error)
+	GetRequestByItem(ctx context.Context, itemID ID) (Request, error)
 	ListRequests(ctx context.Context, f RequestFilter) ([]Request, string, error)
 	SetRequestStatus(ctx context.Context, id ID, s RequestStatus) error
 	SetItemOutcome(ctx context.Context, itemID ID, o Outcome) error
@@ -161,6 +178,10 @@ type PolicyInput struct {
 	Requester Principal
 	Scans     []ScanVerdict
 	Now       time.Time
+	// Approved maps feed name -> versions of Version's package currently approved
+	// there (Catalog.ApprovedVersions); bump rules compare against Approved[Feed.Name].
+	// A missing key means the caller did not look and the engine uses its own source.
+	Approved map[string][]Version
 }
 
 // PolicyEngine is pure: no I/O beyond its loaded rules, so it is trivially testable.
@@ -203,8 +224,8 @@ type FeedView struct {
 // approval themselves: they ask FeedView/Catalog and render.
 type FormatAdapter interface {
 	Format() Format
-	// Mount registers protocol routes on r, which is already scoped to one feed
-	// (e.g. "/feeds/{feed}/npm"); the feed name is read from the path.
+	// Mount registers protocol routes under the per-feed prefix "/{feed}/{format}/",
+	// or "/v2/{feed}/..." for OCI (ADR 0009); the feed name is read from the path.
 	// Adapters are constructed with AdapterDeps.
 	Mount(r Router)
 	// FetchUpstream resolves a version and streams its files into the BlobStore
@@ -245,6 +266,8 @@ const (
 	JobRecheckHold JobKind = "recheck_hold" // re-evaluate after Outcome.Until
 	// JobFeedPromote runs auto feed promotion (ADR 0007); unrelated to JobPromote's blob zones.
 	JobFeedPromote JobKind = "feed_promote"
+	// JobAdvisoryRecheck enqueues the nightly re-scan of approved versions.
+	JobAdvisoryRecheck JobKind = "advisory_recheck"
 )
 
 type Job struct {

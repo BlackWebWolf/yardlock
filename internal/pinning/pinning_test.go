@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -30,6 +31,9 @@ type fakeCatalog struct {
 	racing core.Digest
 	// hideFiles makes ListFiles empty, as if another process inserted the row after the check.
 	hideFiles bool
+	// otherDigests are pinned by other versions.
+	otherDigests []core.Digest
+	pinnedFrom   core.VersionFile
 }
 
 func (c *fakeCatalog) GetVersionByID(context.Context, core.ID) (core.Version, error) {
@@ -51,17 +55,32 @@ func (c *fakeCatalog) ListFiles(context.Context, core.ID) ([]core.VersionFile, e
 	return out, nil
 }
 
-func (c *fakeCatalog) PinDigest(_ context.Context, _ core.ID, d core.Digest, size int64) error {
+func (c *fakeCatalog) PinFile(_ context.Context, _ core.ID, f core.VersionFile) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.racing != "" {
 		c.v.Digest = c.racing
 	}
-	if c.v.Digest != "" && c.v.Digest != d {
+	if c.v.Digest != "" && c.v.Digest != f.Digest {
 		return core.ErrDigestMismatch
 	}
-	c.v.Digest, c.v.Size = d, size
+	c.v.Digest, c.v.Size = f.Digest, f.Size
+	c.pinnedFrom = f
 	return nil
+}
+
+func (c *fakeCatalog) DigestReferenced(_ context.Context, d core.Digest) (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.v.Digest == d || slices.Contains(c.otherDigests, d) {
+		return true, nil
+	}
+	for _, f := range c.files {
+		if f.Digest == d {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (c *fakeCatalog) PutFiles(_ context.Context, _ core.ID, fs []core.VersionFile) error {
@@ -250,15 +269,20 @@ func TestVerifyServeUnpinned(t *testing.T) {
 	}
 }
 
-func TestNonPrimaryPinWritesAuditEvent(t *testing.T) {
+func TestPinPassesPathAndURLToCatalog(t *testing.T) {
 	e := setup(t, 0)
 	r := e.req()
-	r.Primary = false
 	if _, err := e.f.Fetch(context.Background(), r); err != nil {
 		t.Fatal(err)
 	}
-	if len(e.audit.actions) != 1 || e.audit.actions[0] != "version.pinned" {
-		t.Fatalf("audit %v", e.audit.actions)
+	if e.cat.pinnedFrom.Path != r.Path || e.cat.pinnedFrom.URL != r.URL {
+		t.Fatalf("pin source %+v", e.cat.pinnedFrom)
+	}
+	if f := e.cat.files[r.Path]; f.URL != r.URL {
+		t.Fatalf("file %+v", f)
+	}
+	if len(e.audit.actions) != 0 {
+		t.Fatalf("fetcher duplicated catalog audit events: %v", e.audit.actions)
 	}
 }
 
@@ -303,6 +327,22 @@ func TestVerifyFailureLeavesNoPin(t *testing.T) {
 	}
 	if err := e.f.VerifyServe(context.Background(), 1, sum("original bytes")); !errors.Is(err, core.ErrNotFound) {
 		t.Fatalf("servable after failed verify: %v", err)
+	}
+	if _, err := e.blobs.Stat(context.Background(), sum("original bytes")); !errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("unverified blob kept: %v", err)
+	}
+}
+
+func TestVerifyFailureKeepsBlobUsedElsewhere(t *testing.T) {
+	e := setup(t, 0)
+	d := sum("original bytes")
+	e.cat.otherDigests = []core.Digest{d}
+	boom := errors.New("bad signature")
+	if _, err := e.f.Fetch(context.Background(), e.req(), pinning.WithVerify(func(io.Reader, int64) error { return boom })); !errors.Is(err, boom) {
+		t.Fatalf("err=%v", err)
+	}
+	if _, err := e.blobs.Stat(context.Background(), d); err != nil {
+		t.Fatalf("blob of another version deleted: %v", err)
 	}
 }
 

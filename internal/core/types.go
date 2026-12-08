@@ -79,12 +79,25 @@ type VersionFile struct {
 	Digest    Digest
 	Size      int64
 	MediaType string
+	URL       string // upstream source, when known
 }
 
 type VersionAlias struct {
 	PackageID ID
 	Alias     string // e.g. OCI tag "3.20", npm dist-tag "latest"
 	VersionID ID
+}
+
+// AliasObservation is one alias -> version mapping seen over [FirstSeen, LastSeen].
+// For OCI, VersionName is the manifest digest the tag pointed at.
+type AliasObservation struct {
+	PackageID   ID
+	Alias       string
+	VersionID   ID
+	VersionName string
+	Digest      Digest
+	FirstSeen   time.Time
+	LastSeen    time.Time
 }
 
 type VersionKey struct {
@@ -141,6 +154,7 @@ func DefaultExpiry(approvedAt time.Time, feeds []Feed) *time.Time {
 // per-feed expiry: expiry is global (Version.ExpiresAt).
 type FeedApproval struct {
 	FeedID     ID
+	FeedName   string // filled on read
 	VersionID  ID
 	DecisionID ID
 	ApprovedAt time.Time

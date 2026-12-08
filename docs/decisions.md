@@ -28,6 +28,11 @@
 | Approver groups | `feeds.approver_groups`; empty = nobody may approve/promote into the feed (fail closed) |
 | UI session routes | `GET /api/v1/me`, `GET /auth/login?return_to=` (same-origin relative path only), `GET /auth/callback`, `POST /auth/logout` |
 | CSRF | SameSite=Lax session cookie + required `X-Yardlock-CSRF` header on cookie-authenticated unsafe methods; bearer requests exempt (ADR 0008) |
+| Adapter routing | `/{feed}/{format}/...` for terraform, npm, raw; OCI is `/v2/{feed}/{repository...}` with the Docker token handshake at `/v2/token`; `FilterMetadata` gets the feed explicitly after T25b merges (ADR 0009) |
+| Policy baseline | Callers put the versions currently approved per feed in `PolicyInput.Approved` (feed name -> versions); bump rules use `Approved[Feed.Name]`, falling back to `policy.Options.Baseline` when the key is absent |
+| Blob deletion | `BlobStore.Delete(zone, digest)` is idempotent; pinning deletes a quarantine blob after a failed verify unless `Catalog.DigestReferenced` says another version uses it |
+| Alias history | `version_alias_history` keeps every alias -> version mapping with first/last seen; `SetAlias` writes it |
+| Periodic jobs | `queue.WithPeriodicJobs` + `queue.Periodic`; `feed_promote` and `advisory_recheck` are ordinary queue kinds registered by `schedule.Scheduler.Register` |
 
 ## Agent rules
 - One task = one branch `t<ID>-<slug>`, commits on that branch only. Never push, never touch `main`.

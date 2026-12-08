@@ -126,6 +126,43 @@ func Run(t *testing.T, newStore Factory) {
 		}
 	})
 
+	t.Run("delete", func(t *testing.T) {
+		s := newStore(t)
+		if _, err := s.Put(ctx, d, bytes.NewReader(data)); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Promote(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Delete(ctx, core.ZoneQuarantine, d); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := s.Get(ctx, core.ZoneQuarantine, d); !errors.Is(err, core.ErrNotFound) {
+			t.Fatalf("quarantine after delete: %v", err)
+		}
+		if si, err := s.Stat(ctx, d); err != nil || si.Zone != core.ZoneApproved {
+			t.Fatalf("approved copy must stay: %+v, %v", si, err)
+		}
+		if err := s.Delete(ctx, core.ZoneApproved, d); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Stat(ctx, d); !errors.Is(err, core.ErrNotFound) {
+			t.Fatalf("stat after delete: %v", err)
+		}
+		if err := s.Delete(ctx, core.ZoneQuarantine, d); err != nil {
+			t.Fatalf("delete of missing blob: %v", err)
+		}
+		if err := s.Delete(ctx, core.ZoneQuarantine, core.Digest("../x")); !errors.Is(err, core.ErrInvalid) {
+			t.Fatalf("invalid digest: %v", err)
+		}
+		if _, err := s.Put(ctx, d, bytes.NewReader(data)); err != nil {
+			t.Fatalf("put after delete: %v", err)
+		}
+		if si, err := s.Stat(ctx, d); err != nil || si.Zone != core.ZoneQuarantine {
+			t.Fatalf("re-put: %+v, %v", si, err)
+		}
+	})
+
 	t.Run("presign", func(t *testing.T) {
 		s := newStore(t)
 		if _, err := s.Put(ctx, d, bytes.NewReader(data)); err != nil {

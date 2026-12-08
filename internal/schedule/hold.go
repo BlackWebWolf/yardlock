@@ -17,7 +17,7 @@ func (s *Scheduler) HandleHold(ctx context.Context, j core.Job) error {
 	if j.Kind != core.JobRecheckHold {
 		return fmt.Errorf("%w: job kind %q", core.ErrInvalid, j.Kind)
 	}
-	req, err := s.Store.RequestForItem(ctx, j.RequestItemID)
+	req, err := s.store().RequestForItem(ctx, j.RequestItemID)
 	if errors.Is(err, core.ErrNotFound) {
 		return nil
 	}
@@ -52,17 +52,23 @@ func (s *Scheduler) HandleHold(ctx context.Context, j core.Job) error {
 		return err
 	}
 	feeds := make([]core.Feed, 0, len(req.Feeds))
-	outcomes := make([]core.Outcome, 0, len(req.Feeds))
+	approved := make(map[string][]core.Version, len(req.Feeds))
 	for _, name := range req.Feeds {
 		f, err := s.Catalog.GetFeed(ctx, name)
 		if err != nil {
 			return err
 		}
-		o, err := s.Policy.Evaluate(ctx, core.PolicyInput{Version: v, Feed: f, Requester: req.Requester, Scans: scans, Now: now})
-		if err != nil {
+		if approved[name], err = s.Catalog.ApprovedVersions(ctx, name, v.PackageID, now); err != nil {
 			return err
 		}
 		feeds = append(feeds, f)
+	}
+	outcomes := make([]core.Outcome, 0, len(feeds))
+	for _, f := range feeds {
+		o, err := s.Policy.Evaluate(ctx, core.PolicyInput{Version: v, Feed: f, Requester: req.Requester, Scans: scans, Now: now, Approved: approved})
+		if err != nil {
+			return err
+		}
 		outcomes = append(outcomes, o)
 	}
 

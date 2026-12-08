@@ -4,6 +4,8 @@ package pinning_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"sync"
@@ -100,8 +102,17 @@ func TestIntegrationPinAndTamper(t *testing.T) {
 	if err != nil || v.Digest != pinned || v.Size != res.Info.Size {
 		t.Fatalf("version %+v %v", v, err)
 	}
-	if e.count(t, "version.pin") != 1 || e.count(t, "version.pinned") != 0 {
-		t.Fatalf("want exactly one version.pin, got pin=%d pinned=%d", e.count(t, "version.pin"), e.count(t, "version.pinned"))
+	if e.count(t, "version.pin") != 1 || e.count(t, "version.pinned") != 0 || e.count(t, "version.files") != 1 {
+		t.Fatalf("want one version.pin and one version.files, got pin=%d pinned=%d files=%d",
+			e.count(t, "version.pin"), e.count(t, "version.pinned"), e.count(t, "version.files"))
+	}
+	var path, url string
+	if err := e.pool.QueryRow(ctx, `SELECT data->>'path', data->>'url' FROM audit_events WHERE action = 'version.pin'`).
+		Scan(&path, &url); err != nil || path != fakeupstream.FileName || url != e.url {
+		t.Fatalf("version.pin data path=%q url=%q err=%v", path, url, err)
+	}
+	if files, err := e.cat.ListFiles(ctx, e.vid); err != nil || len(files) != 1 || files[0].URL != e.url {
+		t.Fatalf("files %+v %v", files, err)
 	}
 
 	if res, err = f.Fetch(ctx, e.req()); err != nil || res.Pinned {
@@ -175,5 +186,33 @@ func TestIntegrationConcurrentFirstFetch(t *testing.T) {
 	}
 	if err := e.log.Verify(ctx, 1, 0); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestIntegrationVerifyFailureDeletesBlob(t *testing.T) {
+	ctx := context.Background()
+	e := newITEnv(t)
+	boom := errors.New("bad signature")
+	h := sha256.New()
+	_, err := e.fetcher(t).Fetch(ctx, e.req(), pinning.WithVerify(func(r io.Reader, _ int64) error {
+		_, _ = io.Copy(h, r)
+		return boom
+	}))
+	if !errors.Is(err, boom) {
+		t.Fatalf("err=%v", err)
+	}
+	d := core.Digest("sha256:" + hex.EncodeToString(h.Sum(nil)))
+	if _, err := e.blobs.Stat(ctx, d); !errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("unverified blob kept: %v", err)
+	}
+	if _, err := e.fetcher(t).Fetch(ctx, e.req()); err != nil {
+		t.Fatal(err)
+	}
+	// Pinned now: a later failed verify must not delete the referenced blob.
+	if _, err := e.fetcher(t).Fetch(ctx, e.req(), pinning.WithVerify(func(io.Reader, int64) error { return boom })); !errors.Is(err, boom) {
+		t.Fatalf("err=%v", err)
+	}
+	if _, err := e.blobs.Stat(ctx, d); err != nil {
+		t.Fatalf("pinned blob deleted: %v", err)
 	}
 }

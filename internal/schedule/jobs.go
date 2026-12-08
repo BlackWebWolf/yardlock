@@ -50,11 +50,11 @@ func (s *Scheduler) PromoteDue(ctx context.Context) error {
 }
 
 func (s *Scheduler) promoteFeed(ctx context.Context, source, target core.Feed, now time.Time) error {
-	src, err := s.Store.ActiveApprovals(ctx, source.ID)
+	src, err := s.store().ActiveApprovals(ctx, source.ID)
 	if err != nil {
 		return err
 	}
-	have, err := s.Store.ActiveApprovals(ctx, target.ID)
+	have, err := s.store().ActiveApprovals(ctx, target.ID)
 	if err != nil {
 		return err
 	}
