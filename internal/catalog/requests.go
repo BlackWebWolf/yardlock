@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -16,6 +17,15 @@ func (c *Catalog) CreateRequest(ctx context.Context, r core.Request) (core.Reque
 	if r.Requester.Subject == "" || len(r.Feeds) == 0 || len(r.Items) == 0 {
 		return core.Request{}, invalid("request needs requester, feeds and items")
 	}
+	if r.Kind == "" {
+		r.Kind = core.RequestNormal
+	}
+	if !r.Kind.Valid() {
+		return core.Request{}, invalid("request kind %q", r.Kind)
+	}
+	if r.Kind == core.RequestBreakGlass && strings.TrimSpace(r.Reason) == "" {
+		return core.Request{}, invalid("break_glass request needs a reason")
+	}
 	var id core.ID
 	err := c.inTx(ctx, func(tx pgx.Tx) error {
 		if _, err := feedsByName(ctx, tx, r.Feeds); err != nil {
@@ -23,9 +33,9 @@ func (c *Catalog) CreateRequest(ctx context.Context, r core.Request) (core.Reque
 		}
 		now := c.now().UTC()
 		if err := tx.QueryRow(ctx, `
-			INSERT INTO requests (requester, requester_display, reason, feeds, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, $5, $5) RETURNING id`,
-			r.Requester.Subject, r.Requester.Display, r.Reason, r.Feeds, now).Scan(&id); err != nil {
+			INSERT INTO requests (requester, requester_display, reason, feeds, kind, expires_at, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $7) RETURNING id`,
+			r.Requester.Subject, r.Requester.Display, r.Reason, r.Feeds, string(r.Kind), r.ExpiresAt, now).Scan(&id); err != nil {
 			return err
 		}
 		for _, it := range r.Items {
@@ -42,7 +52,18 @@ func (c *Catalog) CreateRequest(ctx context.Context, r core.Request) (core.Reque
 				return err
 			}
 		}
-		return c.emit(ctx, tx, now, r.Requester.Subject, "request.create", fmt.Sprintf("request:%d", id),
+		subject := fmt.Sprintf("request:%d", id)
+		data := map[string]any{"feeds": r.Feeds, "items": len(r.Items), "reason": r.Reason, "kind": string(r.Kind)}
+		if r.ExpiresAt != nil {
+			data["expires_at"] = r.ExpiresAt.UTC().Format(time.RFC3339Nano)
+		}
+		if err := c.emit(ctx, tx, now, r.Requester.Subject, "request.create", subject, data); err != nil {
+			return err
+		}
+		if r.Kind != core.RequestBreakGlass {
+			return nil
+		}
+		return c.emit(ctx, tx, now, r.Requester.Subject, "request.break_glass", subject,
 			map[string]any{"feeds": r.Feeds, "items": len(r.Items), "reason": r.Reason})
 	})
 	if err != nil {
@@ -53,13 +74,15 @@ func (c *Catalog) CreateRequest(ctx context.Context, r core.Request) (core.Reque
 
 func (c *Catalog) GetRequest(ctx context.Context, id core.ID) (core.Request, error) {
 	var r core.Request
-	var status, subj string
-	err := c.pool.QueryRow(ctx, `SELECT id, requester, requester_display, reason, feeds, status, created_at, updated_at
-		FROM requests WHERE id = $1`, id).Scan(&r.ID, &subj, &r.Requester.Display, &r.Reason, &r.Feeds, &status, &r.CreatedAt, &r.UpdatedAt)
+	var status, subj, kind string
+	err := c.pool.QueryRow(ctx, `SELECT id, requester, requester_display, reason, feeds, status, kind, expires_at, created_at, updated_at
+		FROM requests WHERE id = $1`, id).Scan(&r.ID, &subj, &r.Requester.Display, &r.Reason, &r.Feeds, &status, &kind, &r.ExpiresAt,
+		&r.CreatedAt, &r.UpdatedAt)
 	if err != nil {
 		return core.Request{}, mapErr(err)
 	}
 	r.Requester.Subject = subj
+	r.Kind = core.RequestKind(kind)
 	r.Status = core.RequestStatus(status)
 	rows, err := c.pool.Query(ctx, `
 		SELECT i.id, i.request_id, i.version_id, p.format, p.name, v.version, i.status,
@@ -260,8 +283,9 @@ func (c *Catalog) checkItemDecision(ctx context.Context, tx pgx.Tx, d *core.Deci
 	var requester string
 	var reqFeeds []string
 	var itemVersion core.ID
-	err := tx.QueryRow(ctx, `SELECT r.requester, r.feeds, i.version_id FROM request_items i
-		JOIN requests r ON r.id = i.request_id WHERE i.id = $1 FOR UPDATE OF i`, d.RequestItemID).Scan(&requester, &reqFeeds, &itemVersion)
+	var reqExpires *time.Time
+	err := tx.QueryRow(ctx, `SELECT r.requester, r.feeds, i.version_id, r.expires_at FROM request_items i
+		JOIN requests r ON r.id = i.request_id WHERE i.id = $1 FOR UPDATE OF i`, d.RequestItemID).Scan(&requester, &reqFeeds, &itemVersion, &reqExpires)
 	if err != nil {
 		return err
 	}
@@ -293,6 +317,10 @@ func (c *Catalog) checkItemDecision(ctx context.Context, tx pgx.Tx, d *core.Deci
 	expires := d.ExpiresAt
 	if expires == nil {
 		expires = core.DefaultExpiry(now, targets)
+	}
+	if reqExpires != nil && (expires == nil || reqExpires.Before(*expires)) {
+		expires = reqExpires
+		d.ExpiresAt = expires
 	}
 	_, err = tx.Exec(ctx, `UPDATE versions SET expires_at = $2 WHERE id = $1 AND state <> 'approved'`, d.VersionID, expires)
 	return err

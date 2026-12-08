@@ -172,8 +172,8 @@ func TestBatchesSplitAt500(t *testing.T) {
 		if len(b.Request.Items) > lockfile.MaxItems {
 			t.Errorf("batch of %d", len(b.Request.Items))
 		}
-		if !strings.HasPrefix(b.Request.Reason, "[yardlock-seed expires=2026-12-08] day-one seed") {
-			t.Errorf("reason = %q", b.Request.Reason)
+		if b.Request.Reason != "day-one seed" || b.Request.Kind != "seed" || b.Request.ExpiresAt == nil || !b.Request.ExpiresAt.Equal(now) {
+			t.Errorf("request = %+v", b.Request)
 		}
 	}
 	if !slices.Equal(sizes, []int{500, 500, 203, 1}) {

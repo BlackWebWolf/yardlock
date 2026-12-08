@@ -67,15 +67,41 @@ func (a *API) searchPackages(w http.ResponseWriter, r *http.Request) {
 	pageResponse(w, items, next)
 }
 
+func packageRef(r *http.Request) (core.PackageRef, error) {
+	format := core.Format(chi.URLParam(r, "format"))
+	name, err := url.PathUnescape(chi.URLParam(r, "name"))
+	if err != nil || name == "" || !format.Valid() {
+		return core.PackageRef{}, badRequest("invalid format or package name")
+	}
+	return core.PackageRef{Format: format, Name: name}, nil
+}
+
+func (a *API) getPackage(w http.ResponseWriter, r *http.Request) {
+	if _, err := principal(r); err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	ref, err := packageRef(r)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	p, err := a.cat.GetPackage(r.Context(), ref)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, packageView(p))
+}
+
 func (a *API) listPackageVersions(w http.ResponseWriter, r *http.Request) {
 	if _, err := principal(r); err != nil {
 		a.fail(w, r, err)
 		return
 	}
-	format := core.Format(chi.URLParam(r, "format"))
-	name, err := url.PathUnescape(chi.URLParam(r, "name"))
-	if err != nil || name == "" || !format.Valid() {
-		a.fail(w, r, badRequest("invalid format or package name"))
+	ref, err := packageRef(r)
+	if err != nil {
+		a.fail(w, r, err)
 		return
 	}
 	page, err := parsePage(r)
@@ -94,7 +120,7 @@ func (a *API) listPackageVersions(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	ctx := r.Context()
-	pkg, err := a.cat.GetPackage(ctx, core.PackageRef{Format: format, Name: name})
+	pkg, err := a.cat.GetPackage(ctx, ref)
 	if err != nil {
 		a.fail(w, r, err)
 		return
@@ -112,6 +138,14 @@ func (a *API) listPackageVersions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	en := a.enricher(ctx)
+	ids := make([]core.ID, len(vs))
+	for i, v := range vs {
+		ids[i] = v.ID
+	}
+	if err := en.preloadPulls(ids); err != nil {
+		a.fail(w, r, err)
+		return
+	}
 	items := make([]map[string]any, 0, len(vs))
 	for _, v := range vs {
 		m, err := en.version(v)

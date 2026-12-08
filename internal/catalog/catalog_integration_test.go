@@ -152,6 +152,11 @@ func TestCatalog(t *testing.T) {
 		"feed approvals":              testFeedApprovals,
 		"request by item":             testRequestByItem,
 		"file and pin audit":          testFileAndPinAudit,
+		"request kinds":               testRequestKinds,
+		"last pulled":                 testLastPulled,
+		"blocked fetches":             testBlockedFetches,
+		"list audit events":           testListAuditEvents,
+		"expiring and recent scans":   testExpiringAndRecentScans,
 	}
 	for name, fn := range tests {
 		run(t, name, func(t *testing.T) { fn(t, newHarness(t)) })

@@ -8,6 +8,7 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/BlackWebWolf/yardlock/internal/core"
 )
@@ -110,9 +111,11 @@ type VersionRef struct {
 
 // CreateRequest matches the OpenAPI CreateRequest schema.
 type CreateRequest struct {
-	Items  []VersionRef `json:"items"`
-	Feeds  []string     `json:"feeds"`
-	Reason string       `json:"reason,omitempty"`
+	Items     []VersionRef `json:"items"`
+	Feeds     []string     `json:"feeds"`
+	Reason    string       `json:"reason,omitempty"`
+	Kind      string       `json:"kind,omitempty"` // normal, seed or break_glass
+	ExpiresAt *time.Time   `json:"expires_at,omitempty"`
 }
 
 // ToCreateRequest builds the create-request body; every distinct item appears once.

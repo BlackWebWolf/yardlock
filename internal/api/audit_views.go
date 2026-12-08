@@ -15,13 +15,20 @@ import (
 
 var defaultAuditGroups = []string{"auditor", "admin"}
 
-func (a *API) requireAuditor(r *http.Request) error {
+func (a *API) requireAuditGroup(r *http.Request) error {
 	p, err := principal(r)
 	if err != nil {
 		return err
 	}
 	if !slices.ContainsFunc(p.Groups, func(g string) bool { return slices.Contains(a.auditGroups, g) }) {
 		return forbidden("audit access requires one of the groups: " + strings.Join(a.auditGroups, ", "))
+	}
+	return nil
+}
+
+func (a *API) requireAuditor(r *http.Request) error {
+	if err := a.requireAuditGroup(r); err != nil {
+		return err
 	}
 	if a.audit == nil {
 		return &apiError{http.StatusNotFound, "not_found", "audit log not configured"}

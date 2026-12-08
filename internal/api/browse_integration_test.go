@@ -137,4 +137,29 @@ func TestBrowseAndRevokeWithCatalog(t *testing.T) {
 	if res := e.do(asUser(auditor), "GET", "/audit/export?from_seq=1&to_seq=3", nil); res.status != 200 {
 		t.Fatalf("export %d", res.status)
 	}
+
+	noErr(t, cat.LogPull(ctx, core.PullRecord{Feed: "prod", VersionID: ids[0], Client: "gitlab:project/1", Served: true}))
+	noErr(t, cat.LogBlocked(ctx, core.BlockedRecord{Feed: "prod", Ref: ref, Version: "4.17.20", Client: "oidc:bob"}))
+	noErr(t, cat.SaveScan(ctx, ids[0], core.ScanVerdict{Scanner: "osv", Status: core.VerdictFail,
+		Findings: []core.Finding{{ID: "CVE-1", Severity: core.SeverityHigh}}}))
+	if res := e.do(asUser(bob), "GET", "/packages/npm/lodash", nil); res.status != 200 {
+		t.Fatalf("get package %d %s", res.status, res.body)
+	}
+	var pv pageOut
+	e.do(asUser(bob), "GET", "/packages/npm/lodash/versions", nil).json(t, &pv)
+	if lp, _ := pv.Items[0]["last_pulled"].(map[string]any); lp == nil || lp["principal"] != "gitlab:project/1" {
+		t.Fatalf("last_pulled %+v", pv.Items[0])
+	}
+	for _, path := range []string{"/stats/blocked?feed=prod", "/stats/scans?status=fail,error", "/stats/expiring?within=3650d"} {
+		var st struct{ Items []map[string]any }
+		res := e.do(asUser(bob), "GET", path, nil)
+		res.json(t, &st)
+		if res.status != 200 || (path != "/stats/expiring?within=3650d" && len(st.Items) != 1) {
+			t.Fatalf("%s: %d %s", path, res.status, res.body)
+		}
+	}
+	e.do(asUser(auditor), "GET", "/audit/events?type=decision.revoke", nil).json(t, &pv)
+	if len(pv.Items) != 1 {
+		t.Fatalf("audit events %+v", pv)
+	}
 }

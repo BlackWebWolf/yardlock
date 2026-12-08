@@ -265,14 +265,12 @@ type Batch struct {
 	Request   lockfile.CreateRequest `json:"request"`
 }
 
-// Batches turns the plan into create-request bodies of at most lockfile.MaxItems
-// items, grouped by target feeds. The reason carries the seed marker and expiry
-// because the request schema has no dedicated fields. Nothing is approved here.
+// Batches turns the plan into seed create-request bodies of at most lockfile.MaxItems
+// items, grouped by target feeds, carrying the plan expiry. Nothing is approved here.
 func (p *Plan) Batches(justification string) ([]Batch, error) {
 	if strings.TrimSpace(justification) == "" {
 		return nil, fmt.Errorf("%w: justification is required", core.ErrInvalid)
 	}
-	reason := fmt.Sprintf("[yardlock-seed expires=%s] %s", p.ExpiresAt.Format(time.DateOnly), justification)
 	groups := map[string][]lockfile.Item{}
 	for _, e := range p.Entries {
 		k := strings.Join(e.Feeds, ",")
@@ -283,10 +281,12 @@ func (p *Plan) Batches(justification string) ([]Batch, error) {
 		items, feeds := groups[k], strings.Split(k, ",")
 		for len(items) > 0 {
 			n := min(len(items), lockfile.MaxItems)
-			req, err := lockfile.ToCreateRequest(items[:n], feeds, reason)
+			req, err := lockfile.ToCreateRequest(items[:n], feeds, justification)
 			if err != nil {
 				return nil, err
 			}
+			exp := p.ExpiresAt.UTC()
+			req.Kind, req.ExpiresAt = string(core.RequestSeed), &exp
 			out = append(out, Batch{ExpiresAt: p.ExpiresAt, Request: req})
 			items = items[n:]
 		}

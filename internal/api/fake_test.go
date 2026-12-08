@@ -23,6 +23,7 @@ type fakeCatalog struct {
 	decisions []core.Decision
 	approvals map[[2]core.ID]bool
 	nextID    core.ID
+	stats     statsData
 }
 
 func newFakeCatalog() *fakeCatalog {
