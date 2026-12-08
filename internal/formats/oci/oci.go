@@ -56,6 +56,8 @@ type Adapter struct {
 	tags       TagSource
 	presignTTL time.Duration
 	log        *slog.Logger
+	up         *Upstream
+	fetcher    Fetcher
 }
 
 var _ core.FormatAdapter = (*Adapter)(nil)
@@ -81,10 +83,6 @@ func (*Adapter) Format() core.Format { return core.FormatOCI }
 func (a *Adapter) Mount(r core.Router) {
 	r.Handle("/v2/", http.HandlerFunc(a.serve))
 	r.Handle("/v2/*", http.HandlerFunc(a.serve))
-}
-
-func (*Adapter) FetchUpstream(context.Context, core.VersionKey) (core.UpstreamVersion, error) {
-	return core.UpstreamVersion{}, fmt.Errorf("%w: oci upstream pulling is not implemented here", core.ErrUpstream)
 }
 
 // FilterMetadata is not used: tag lists are rendered from the catalog per request.
