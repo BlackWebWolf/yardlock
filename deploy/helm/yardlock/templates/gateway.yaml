@@ -1,0 +1,191 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "yardlock.fullname" . }}-gateway
+  labels: {{- include "yardlock.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+spec:
+  {{- if not .Values.gateway.autoscaling.enabled }}
+  replicas: {{ .Values.gateway.replicas }}
+  {{- end }}
+  selector:
+    matchLabels: {{- include "yardlock.selector" (dict "ctx" . "component" "gateway") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "yardlock.selector" (dict "ctx" . "component" "gateway") | nindent 8 }}
+      {{- with .Values.gateway.podAnnotations }}
+      annotations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "yardlock.gatewaySA" . }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: {{- include "yardlock.podSecurityContext" . | nindent 8 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: gateway
+          image: {{ include "yardlock.image" (dict "img" .Values.image.gateway "ctx" .) | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["serve"]
+          ports:
+            - {name: http, containerPort: {{ .Values.config.listenPort }}}
+            - {name: metrics, containerPort: {{ .Values.config.metricsPort }}}
+          env:
+            {{- include "yardlock.commonEnv" . | nindent 12 }}
+            - {name: YARDLOCK_S3_BUCKET, value: {{ .Values.config.s3.bucket | quote }}}
+            {{- if .Values.config.oidc.issuer }}
+            - {name: YARDLOCK_OIDC_ISSUER, value: {{ .Values.config.oidc.issuer | quote }}}
+            - {name: YARDLOCK_OIDC_CLIENT_ID, value: {{ .Values.config.oidc.clientId | quote }}}
+            {{- end }}
+            {{- if .Values.config.ciJwt.issuer }}
+            - {name: YARDLOCK_CI_JWT_ISSUER, value: {{ .Values.config.ciJwt.issuer | quote }}}
+            - {name: YARDLOCK_CI_JWT_AUDIENCE, value: {{ .Values.config.ciJwt.audience | quote }}}
+            {{- end }}
+            - name: YARDLOCK_DATABASE_DSN
+              valueFrom: {secretKeyRef: {name: {{ .Values.secrets.databaseDsn.name }}, key: {{ .Values.secrets.databaseDsn.key }}}}
+            # Not read by internal/config yet; wired for the auth tasks.
+            - name: YARDLOCK_OIDC_CLIENT_SECRET
+              valueFrom: {secretKeyRef: {name: {{ .Values.secrets.oidcClientSecret.name }}, key: {{ .Values.secrets.oidcClientSecret.key }}, optional: true}}
+            - name: YARDLOCK_SESSION_KEYS
+              valueFrom: {secretKeyRef: {name: {{ .Values.secrets.sessionKeys.name }}, key: {{ .Values.secrets.sessionKeys.key }}, optional: true}}
+            {{- with .Values.config.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 5
+            failureThreshold: 3
+          startupProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 2
+            failureThreshold: 30
+          securityContext: {{- include "yardlock.containerSecurityContext" . | nindent 12 }}
+          resources: {{- toYaml .Values.gateway.resources | nindent 12 }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      terminationGracePeriodSeconds: 45
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 256Mi}
+      {{- with .Values.gateway.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.gateway.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.gateway.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.gateway.topologySpreadConstraints }}
+      topologySpreadConstraints: {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "yardlock.fullname" . }}-gateway
+  labels: {{- include "yardlock.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+spec:
+  type: {{ .Values.gateway.service.type }}
+  selector: {{- include "yardlock.selector" (dict "ctx" . "component" "gateway") | nindent 4 }}
+  ports:
+    - {name: http, port: {{ .Values.gateway.service.port }}, targetPort: http}
+---
+# Metrics are served on a separate port and kept off the public Service/Ingress.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "yardlock.fullname" . }}-gateway-metrics
+  labels: {{- include "yardlock.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway-metrics
+spec:
+  clusterIP: None
+  selector: {{- include "yardlock.selector" (dict "ctx" . "component" "gateway") | nindent 4 }}
+  ports:
+    - {name: metrics, port: {{ .Values.config.metricsPort }}, targetPort: metrics}
+{{- if .Values.gateway.autoscaling.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "yardlock.fullname" . }}-gateway
+  labels: {{- include "yardlock.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: {{ include "yardlock.fullname" . }}-gateway}
+  minReplicas: {{ .Values.gateway.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.gateway.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: {type: Utilization, averageUtilization: {{ .Values.gateway.autoscaling.targetCPUUtilizationPercentage }}}
+{{- end }}
+{{- if .Values.gateway.pdb.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "yardlock.fullname" . }}-gateway
+  labels: {{- include "yardlock.labels" . | nindent 4 }}
+spec:
+  minAvailable: {{ .Values.gateway.pdb.minAvailable }}
+  selector:
+    matchLabels: {{- include "yardlock.selector" (dict "ctx" . "component" "gateway") | nindent 6 }}
+{{- end }}
+{{- if .Values.gateway.ingress.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "yardlock.fullname" . }}
+  labels: {{- include "yardlock.labels" . | nindent 4 }}
+  {{- with .Values.gateway.ingress.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.gateway.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with .Values.gateway.ingress.tls }}
+  tls: {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    {{- range .Values.gateway.ingress.hosts }}
+    - host: {{ .host | quote }}
+      http:
+        paths:
+          {{- range .paths }}
+          - path: {{ . }}
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "yardlock.fullname" $ }}-gateway
+                port: {name: http}
+          {{- end }}
+    {{- end }}
+{{- end }}
+{{- if .Values.metrics.serviceMonitor.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "yardlock.fullname" . }}-gateway
+  labels: {{- include "yardlock.labels" . | nindent 4 }}
+    {{- with .Values.metrics.serviceMonitor.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: gateway-metrics
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  endpoints:
+    - {port: metrics, path: /metrics, interval: {{ .Values.metrics.serviceMonitor.interval }}}
+{{- end }}

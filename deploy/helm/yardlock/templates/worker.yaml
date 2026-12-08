@@ -1,0 +1,120 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "yardlock.fullname" . }}-worker
+  labels: {{- include "yardlock.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+spec:
+  {{- if not .Values.worker.keda.enabled }}
+  replicas: {{ .Values.worker.replicas }}
+  {{- end }}
+  selector:
+    matchLabels: {{- include "yardlock.selector" (dict "ctx" . "component" "worker") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "yardlock.selector" (dict "ctx" . "component" "worker") | nindent 8 }}
+      {{- with .Values.worker.podAnnotations }}
+      annotations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "yardlock.workerSA" . }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: {{- include "yardlock.podSecurityContext" . | nindent 8 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      initContainers:
+        # Seeds offline vulnerability DBs from the internal mirror; scanners run offline (ADR 0006).
+        - name: vuln-db
+          image: {{ include "yardlock.image" (dict "img" .Values.image.vulnDb "ctx" .) | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: {{- toYaml .Values.worker.vulnDbArgs | nindent 12 }}
+          securityContext: {{- include "yardlock.containerSecurityContext" . | nindent 12 }}
+          volumeMounts:
+            - {name: vuln-db, mountPath: /var/cache/yardlock/vuln}
+      containers:
+        - name: worker
+          image: {{ include "yardlock.image" (dict "img" .Values.image.scanner "ctx" .) | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: {{- toYaml .Values.worker.args | nindent 12 }}
+          ports:
+            - {name: metrics, containerPort: {{ .Values.config.metricsPort }}}
+          env:
+            {{- include "yardlock.commonEnv" . | nindent 12 }}
+            # Scan role only: no upstream, OIDC or session credentials (ADR 0006).
+            - name: YARDLOCK_DATABASE_DSN
+              valueFrom: {secretKeyRef: {name: {{ .Values.secrets.scanDatabaseDsn.name }}, key: {{ .Values.secrets.scanDatabaseDsn.key }}}}
+            - {name: YARDLOCK_S3_BUCKET, value: {{ .Values.config.s3.quarantineBucket | quote }}}
+            - {name: YARDLOCK_SCAN_KEY_FILE, value: /var/run/yardlock/scan-key/key}
+            - {name: TMPDIR, value: /tmp}
+          livenessProbe:
+            httpGet: {path: /healthz, port: metrics}
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: {path: /readyz, port: metrics}
+            periodSeconds: 10
+          securityContext: {{- include "yardlock.containerSecurityContext" . | nindent 12 }}
+          resources: {{- toYaml .Values.worker.resources | nindent 12 }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: scan-key, mountPath: /var/run/yardlock/scan-key, readOnly: true}
+            - {name: vuln-db, mountPath: /var/cache/yardlock/vuln, readOnly: true}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: {{ .Values.worker.tmpSizeLimit }}}
+        - name: vuln-db
+          emptyDir: {sizeLimit: {{ .Values.worker.vulnDbSizeLimit }}}
+        - name: scan-key
+          secret:
+            secretName: {{ .Values.secrets.scanSigningKey.name }}
+            defaultMode: 0400
+            items:
+              - {key: {{ .Values.secrets.scanSigningKey.key }}, path: key}
+      {{- with .Values.worker.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.worker.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.worker.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- if .Values.worker.pdb.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "yardlock.fullname" . }}-worker
+  labels: {{- include "yardlock.labels" . | nindent 4 }}
+spec:
+  minAvailable: {{ .Values.worker.pdb.minAvailable }}
+  selector:
+    matchLabels: {{- include "yardlock.selector" (dict "ctx" . "component" "worker") | nindent 6 }}
+{{- end }}
+{{- if .Values.worker.keda.enabled }}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ include "yardlock.fullname" . }}-worker
+  labels: {{- include "yardlock.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    name: {{ include "yardlock.fullname" . }}-worker
+  minReplicaCount: {{ .Values.worker.keda.minReplicaCount }}
+  maxReplicaCount: {{ .Values.worker.keda.maxReplicaCount }}
+  pollingInterval: {{ .Values.worker.keda.pollingInterval }}
+  triggers:
+    - type: postgresql
+      metadata:
+        query: {{ .Values.worker.keda.postgres.query | quote }}
+        targetQueryValue: {{ .Values.worker.keda.postgres.targetQueryValue | quote }}
+        {{- if not .Values.worker.keda.authenticationRef }}
+        connectionFromEnv: {{ .Values.worker.keda.postgres.connectionFromEnv | quote }}
+        {{- end }}
+      {{- with .Values.worker.keda.authenticationRef }}
+      authenticationRef:
+        name: {{ . }}
+      {{- end }}
+{{- end }}

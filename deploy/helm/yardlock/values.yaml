@@ -1,0 +1,145 @@
+nameOverride: ""
+fullnameOverride: ""
+
+# Prefer digests in production: set `digest: sha256:...` (it wins over `tag`).
+image:
+  gateway:
+    repository: ghcr.io/example/yardlock # placeholder registry
+    tag: ""                              # defaults to .Chart.AppVersion
+    digest: ""
+  scanner:
+    repository: ghcr.io/example/yardlock-scanner
+    tag: ""
+    digest: ""
+  vulnDb:                                # init container seeding offline Trivy/OSV DBs from the internal mirror
+    repository: ghcr.io/example/yardlock-vuln-db
+    tag: ""
+    digest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Non-secret configuration -> YARDLOCK_* env (internal/config).
+config:
+  logLevel: info
+  listenPort: 8080
+  metricsPort: 9090
+  requestTimeout: 60s
+  shutdownTimeout: 30s
+  s3:
+    bucket: ""            # approved/ + quarantine/ bucket used by the gateway
+    quarantineBucket: ""  # bucket the scan worker reads (read-only IAM)
+    endpoint: ""          # empty = AWS S3
+    region: us-east-1
+  oidc:
+    issuer: ""
+    clientId: ""
+  ciJwt:
+    issuer: ""
+    audience: ""
+  extraEnv: []            # plain name/value pairs for the gateway
+
+# References to pre-existing Secrets. Secret values never live in this chart.
+secrets:
+  databaseDsn:       {name: yardlock-db, key: dsn}               # gateway DB role
+  scanDatabaseDsn:   {name: yardlock-scan-db, key: dsn}          # scan DB role only (ADR 0006)
+  oidcClientSecret:  {name: yardlock-oidc, key: client-secret}
+  sessionKeys:       {name: yardlock-session, key: keys}
+  scanSigningKey:    {name: yardlock-scan-signing-key, key: key} # Ed25519 seed, mounted as a file on the worker
+
+gateway:
+  replicas: 2
+  serviceAccount:
+    create: true
+    name: ""
+    annotations: {}       # e.g. eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/yardlock-gateway
+  resources:
+    requests: {cpu: 250m, memory: 256Mi, ephemeral-storage: 256Mi}
+    limits: {memory: 1Gi, ephemeral-storage: 1Gi}
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  topologySpreadConstraints: []
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 70
+  pdb:
+    enabled: true
+    minAvailable: 1
+  service:
+    type: ClusterIP
+    port: 80
+  ingress:
+    enabled: false
+    className: ""
+    annotations: {}
+    hosts:
+      - host: yardlock.example.com
+        paths: [/]
+    tls: []
+
+worker:
+  replicas: 2
+  serviceAccount:
+    create: true
+    name: ""
+    annotations: {}       # IRSA role with read-only access to quarantine/ only
+  # Placeholder: `yardlock worker --role=scan` does not exist in the binary yet.
+  args: ["worker", "--role=scan"]
+  resources:
+    requests: {cpu: 500m, memory: 512Mi, ephemeral-storage: 1Gi}
+    limits: {cpu: "2", memory: 2Gi, ephemeral-storage: 4Gi}
+  tmpSizeLimit: 4Gi
+  vulnDbSizeLimit: 2Gi
+  vulnDbArgs: ["--dest=/var/cache/yardlock/vuln"]
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  pdb:
+    enabled: true
+    minAvailable: 1
+  keda:
+    enabled: false
+    minReplicaCount: 1
+    maxReplicaCount: 10
+    pollingInterval: 30
+    # Placeholder trigger: River queue depth via Postgres. Adjust the query to the real job table.
+    postgres:
+      query: "SELECT count(*) FROM river_job WHERE state = 'available' AND queue = 'scan'"
+      targetQueryValue: "5"
+      connectionFromEnv: YARDLOCK_DATABASE_DSN
+    authenticationRef: ""   # name of an existing KEDA TriggerAuthentication (optional)
+
+migrations:
+  enabled: true
+  # Placeholder: `yardlock migrate` does not exist in the binary yet (migrations/ is applied by tests only).
+  command: ["yardlock", "migrate"]
+  backoffLimit: 1
+  activeDeadlineSeconds: 600
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {memory: 256Mi}
+
+metrics:
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    labels: {}
+
+# Egress targets. Empty list = that egress is not allowed.
+networkPolicy:
+  enabled: true
+  dnsNamespaceLabels: {kubernetes.io/metadata.name: kube-system}
+  dnsPodLabels: {k8s-app: kube-dns}
+  ingressController:
+    namespaceLabels: {kubernetes.io/metadata.name: ingress-nginx}
+  prometheus:
+    namespaceLabels: {kubernetes.io/metadata.name: monitoring}
+  postgresCIDRs: []
+  s3CIDRs: []            # VPC endpoint prefix-list ranges or MinIO
+  upstreamRegistryCIDRs: [] # gateway only: npm/PyPI/... upstreams (use 0.0.0.0/0 only knowingly)
+  vulnDbMirrorCIDRs: []  # worker only: internal vulnerability DB mirror
+  postgresPort: 5432

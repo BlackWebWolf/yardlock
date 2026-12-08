@@ -1,0 +1,7 @@
+apiVersion: v2
+name: yardlock
+description: Yardlock approved-version package gateway (gateway + isolated scan worker)
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+# No chart dependencies by design: nothing floats.
