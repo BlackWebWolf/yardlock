@@ -1,0 +1,59 @@
+{
+  "blocks": [
+    {
+      "text": {
+        "emoji": true,
+        "text": ":information_source: Version promoted",
+        "type": "plain_text"
+      },
+      "type": "header"
+    },
+    {
+      "fields": [
+        {
+          "text": "*Package*\nnpm:lodash@4.17.21",
+          "type": "mrkdwn"
+        },
+        {
+          "text": "*Feeds*\nprod",
+          "type": "mrkdwn"
+        },
+        {
+          "text": "*Decider*\noidc:bob@example.com",
+          "type": "mrkdwn"
+        }
+      ],
+      "type": "section"
+    },
+    {
+      "text": {
+        "text": "*source_feed*: `staging`",
+        "type": "mrkdwn"
+      },
+      "type": "section"
+    },
+    {
+      "elements": [
+        {
+          "text": {
+            "text": "Open in Yardlock",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "url": "https://yardlock.example.com/versions/7"
+        }
+      ],
+      "type": "actions"
+    },
+    {
+      "elements": [
+        {
+          "text": "info | request.decided | 2026-12-08T10:00:00Z",
+          "type": "mrkdwn"
+        }
+      ],
+      "type": "context"
+    }
+  ],
+  "text": ":information_source: Version promoted"
+}

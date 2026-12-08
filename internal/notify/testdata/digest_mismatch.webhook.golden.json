@@ -1,0 +1,17 @@
+{
+  "schema": "yardlock.event.v1",
+  "id": "255269bf0632eda3",
+  "kind": "blob.digest_mismatch",
+  "severity": "critical",
+  "occurred_at": "2026-12-08T10:00:00Z",
+  "title": "Digest mismatch: upstream bytes changed",
+  "package": "npm:lodash@4.17.21",
+  "version_id": 7,
+  "details": {
+    "actual_digest": "sha256:bbbb",
+    "expected_digest": "sha256:aaaa",
+    "format": "npm",
+    "path": "lodash-4.17.21.tgz"
+  },
+  "url": "https://yardlock.example.com/versions/7"
+}

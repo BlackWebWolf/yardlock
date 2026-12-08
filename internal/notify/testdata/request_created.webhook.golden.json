@@ -1,0 +1,19 @@
+{
+  "schema": "yardlock.event.v1",
+  "id": "5b6789619d4d08a7",
+  "kind": "request.created",
+  "severity": "info",
+  "occurred_at": "2026-12-08T10:00:00Z",
+  "title": "Approval requested",
+  "package": "npm:lodash",
+  "version": "4.17.21",
+  "feeds": [
+    "staging",
+    "prod"
+  ],
+  "requester": "oidc:alice@example.com",
+  "reason": "need \u003cfix\u003e \u0026 more",
+  "request_id": 42,
+  "version_id": 7,
+  "url": "https://yardlock.example.com/requests/42"
+}

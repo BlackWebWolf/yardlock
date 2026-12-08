@@ -1,0 +1,20 @@
+{
+  "schema": "yardlock.event.v1",
+  "id": "f31da9553b9b8ed6",
+  "kind": "request.decided",
+  "severity": "info",
+  "occurred_at": "2026-12-08T10:00:00Z",
+  "title": "Version rejected",
+  "package": "npm:lodash",
+  "version": "4.17.21",
+  "feeds": [
+    "staging"
+  ],
+  "requester": "oidc:alice@example.com",
+  "decider": "oidc:bob@example.com",
+  "decision": "reject",
+  "reason": "install script",
+  "request_id": 42,
+  "version_id": 7,
+  "url": "https://yardlock.example.com/requests/42"
+}
