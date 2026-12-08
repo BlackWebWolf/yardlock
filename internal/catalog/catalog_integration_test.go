@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io/fs"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +19,7 @@ import (
 	"github.com/BlackWebWolf/yardlock/internal/catalog"
 	"github.com/BlackWebWolf/yardlock/internal/core"
 	"github.com/BlackWebWolf/yardlock/internal/testutil"
+	"github.com/BlackWebWolf/yardlock/migrations"
 )
 
 var t0 = time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
@@ -250,8 +252,10 @@ func (h *harness) approve(name string, feeds ...string) core.Version {
 func testMigrateIdempotent(t *testing.T, h *harness) {
 	ok(t, catalog.Migrate(ctx, h.pool))
 	ok(t, catalog.Migrate(ctx, h.pool))
-	if n := h.count(`SELECT count(*) FROM schema_migrations`); n != 1 {
-		t.Fatalf("schema_migrations rows = %d", n)
+	files, err := fs.Glob(migrations.FS, "*.sql")
+	ok(t, err)
+	if n := h.count(`SELECT count(*) FROM schema_migrations`); n != len(files) {
+		t.Fatalf("schema_migrations rows = %d, want %d", n, len(files))
 	}
 	if len(h.feeds) != 3 || h.feeds["prod"].PromotesFrom == nil || h.feeds["sandbox"].DefaultApprovalTTL != 30*24*time.Hour {
 		t.Fatalf("seed feeds = %+v", h.feeds)
