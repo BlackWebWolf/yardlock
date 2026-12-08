@@ -71,20 +71,19 @@ func (a *Adapter) fetchFile(ctx context.Context, art *Artifact, v core.Version, 
 	}
 
 	req := pinning.Request{VersionID: v.ID, Path: name, URL: fileURL, MediaType: "application/octet-stream"}
-	if len(want) == 64 {
-		err := a.deps.Catalog.PutFiles(ctx, v.ID, []core.VersionFile{{
-			VersionID: v.ID, Path: name, Digest: core.Digest("sha256:" + want),
-			Size: a.contentLength(ctx, fileURL), MediaType: req.MediaType,
-		}})
+	var opts []pinning.Option
+	switch {
+	case len(want) == 64:
+		opts = append(opts, pinning.WithExpected(core.Digest("sha256:"+want)))
+	case want != "" || art.Signature != "":
+		verify, err := a.verifier(ctx, art, v, p, want)
 		if err != nil {
 			return core.VersionFile{}, err
 		}
+		opts = append(opts, pinning.WithVerify(verify))
 	}
-	res, err := a.cfg.Fetcher.Fetch(ctx, req)
+	res, err := a.cfg.Fetcher.Fetch(ctx, req, opts...)
 	if err != nil {
-		return core.VersionFile{}, err
-	}
-	if err := a.verifyStored(ctx, art, v, p, res.Info, want); err != nil {
 		return core.VersionFile{}, err
 	}
 	return core.VersionFile{
@@ -92,42 +91,31 @@ func (a *Adapter) fetchFile(ctx context.Context, art *Artifact, v core.Version, 
 	}, nil
 }
 
-// verifyStored covers what cannot be checked before download: sha512 checksums and signatures of the artifact itself.
-func (a *Adapter) verifyStored(ctx context.Context, art *Artifact, v core.Version, p Platform, info core.BlobInfo, want string) error {
-	if len(want) == 64 {
-		if info.Digest != core.Digest("sha256:"+want) {
-			return fmt.Errorf("%w: publisher checksum %s, stored %s", core.ErrDigestMismatch, want, info.Digest)
-		}
-		return nil
-	}
-	if want == "" && art.Signature == "" {
-		return nil
-	}
-	rc, _, err := a.deps.Blobs.Get(ctx, core.ZoneQuarantine, info.Digest)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = rc.Close() }()
-
+// verifier covers what cannot be known before download: sha512 checksums and signatures of the artifact itself.
+func (a *Adapter) verifier(ctx context.Context, art *Artifact, v core.Version, p Platform, want string) (pinning.VerifyFunc, error) {
 	if want != "" {
-		h := hasher(len(want))
-		if _, err := io.Copy(h, rc); err != nil {
-			return err
-		}
-		if got := hex.EncodeToString(h.Sum(nil)); got != want {
-			return fmt.Errorf("%w: publisher checksum %s, bytes hash to %s", core.ErrDigestMismatch, want, got)
-		}
-		return nil
+		return func(r io.Reader, _ int64) error {
+			h := hasher(len(want))
+			if _, err := io.Copy(h, r); err != nil {
+				return err
+			}
+			if got := hex.EncodeToString(h.Sum(nil)); got != want {
+				return fmt.Errorf("%w: publisher checksum %s, bytes hash to %s", core.ErrDigestMismatch, want, got)
+			}
+			return nil
+		}, nil
 	}
 	sig, err := a.small(ctx, expand(art.Signature, v.Name, p))
 	if err != nil {
-		return err
+		return nil, err
 	}
-	body, err := io.ReadAll(rc)
-	if err != nil {
-		return err
-	}
-	return art.verifySig(body, sig)
+	return func(r io.Reader, _ int64) error {
+		body, err := io.ReadAll(r)
+		if err != nil {
+			return err
+		}
+		return art.verifySig(body, sig)
+	}, nil
 }
 
 func (a *Adapter) small(ctx context.Context, u string) ([]byte, error) {
@@ -151,23 +139,6 @@ func (a *Adapter) small(ctx context.Context, u string) ([]byte, error) {
 		return nil, fmt.Errorf("%w: %s exceeds %d bytes", core.ErrUpstream, u, maxSmall)
 	}
 	return b, nil
-}
-
-// contentLength is a best-effort size for the expected-digest row; 0 when unknown.
-func (a *Adapter) contentLength(ctx context.Context, u string) int64 {
-	req, err := http.NewRequestWithContext(ctx, http.MethodHead, u, nil)
-	if err != nil {
-		return 0
-	}
-	resp, err := a.cfg.HTTP.Do(req)
-	if err != nil {
-		return 0
-	}
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || resp.ContentLength < 0 {
-		return 0
-	}
-	return resp.ContentLength
 }
 
 // FilterMetadata is a no-op: raw packages have no upstream metadata document.

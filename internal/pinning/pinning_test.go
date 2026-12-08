@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -25,6 +26,10 @@ type fakeCatalog struct {
 	mu    sync.Mutex
 	v     core.Version
 	files map[string]core.VersionFile
+	// racing is pinned by "another process" just before PinDigest compares.
+	racing core.Digest
+	// hideFiles makes ListFiles empty, as if another process inserted the row after the check.
+	hideFiles bool
 }
 
 func (c *fakeCatalog) GetVersionByID(context.Context, core.ID) (core.Version, error) {
@@ -37,6 +42,9 @@ func (c *fakeCatalog) ListFiles(context.Context, core.ID) ([]core.VersionFile, e
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var out []core.VersionFile
+	if c.hideFiles {
+		return out, nil
+	}
 	for _, f := range c.files {
 		out = append(out, f)
 	}
@@ -46,6 +54,9 @@ func (c *fakeCatalog) ListFiles(context.Context, core.ID) ([]core.VersionFile, e
 func (c *fakeCatalog) PinDigest(_ context.Context, _ core.ID, d core.Digest, size int64) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.racing != "" {
+		c.v.Digest = c.racing
+	}
 	if c.v.Digest != "" && c.v.Digest != d {
 		return core.ErrDigestMismatch
 	}
@@ -151,8 +162,8 @@ func TestFirstFetchPins(t *testing.T) {
 	if e.cat.v.Digest != res.Info.Digest || e.cat.files["lodash-1.0.0.tgz"].Size != int64(len("original bytes")) {
 		t.Fatalf("not pinned: %+v %+v", e.cat.v, e.cat.files)
 	}
-	if len(e.audit.actions) != 1 || e.audit.actions[0] != "version.pinned" {
-		t.Fatalf("audit %v", e.audit.actions)
+	if len(e.audit.actions) != 0 {
+		t.Fatalf("fetcher duplicated the catalog's pin event: %v", e.audit.actions)
 	}
 	res, err = e.f.Fetch(context.Background(), e.req())
 	if err != nil || res.Pinned {
@@ -236,5 +247,102 @@ func TestVerifyServeUnpinned(t *testing.T) {
 	e := setup(t, 0)
 	if err := e.f.VerifyServe(context.Background(), 1, sum("x")); !errors.Is(err, core.ErrNotFound) {
 		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestNonPrimaryPinWritesAuditEvent(t *testing.T) {
+	e := setup(t, 0)
+	r := e.req()
+	r.Primary = false
+	if _, err := e.f.Fetch(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.audit.actions) != 1 || e.audit.actions[0] != "version.pinned" {
+		t.Fatalf("audit %v", e.audit.actions)
+	}
+}
+
+func TestRaceMismatchNotAuditedTwice(t *testing.T) {
+	e := setup(t, 0)
+	e.cat.racing = sum("other process bytes")
+	_, err := e.f.Fetch(context.Background(), e.req())
+	if !errors.Is(err, core.ErrDigestMismatch) {
+		t.Fatalf("err=%v", err)
+	}
+	if len(e.audit.actions) != 0 {
+		t.Fatalf("fetcher audited a mismatch the catalog records: %v", e.audit.actions)
+	}
+	if len(e.alert.ms) != 1 {
+		t.Fatalf("alerts %d", len(e.alert.ms))
+	}
+}
+
+func TestFilesMismatchAuditedByFetcher(t *testing.T) {
+	e := setup(t, 0)
+	r := e.req()
+	r.Primary = false
+	e.cat.files[r.Path] = core.VersionFile{Path: r.Path, Digest: sum("something else")}
+	e.cat.hideFiles = true
+	if _, err := e.f.Fetch(context.Background(), r); !errors.Is(err, core.ErrDigestMismatch) {
+		t.Fatalf("err=%v", err)
+	}
+	if len(e.audit.actions) != 1 || e.audit.actions[0] != "version.digest_mismatch" {
+		t.Fatalf("audit %v", e.audit.actions)
+	}
+}
+
+func TestVerifyFailureLeavesNoPin(t *testing.T) {
+	e := setup(t, 0)
+	boom := errors.New("bad signature")
+	_, err := e.f.Fetch(context.Background(), e.req(), pinning.WithVerify(func(io.Reader, int64) error { return boom }))
+	if !errors.Is(err, boom) {
+		t.Fatalf("err=%v", err)
+	}
+	if e.cat.v.Digest != "" || len(e.cat.files) != 0 || len(e.audit.actions) != 0 {
+		t.Fatalf("state left behind: %+v %+v %v", e.cat.v, e.cat.files, e.audit.actions)
+	}
+	if err := e.f.VerifyServe(context.Background(), 1, sum("original bytes")); !errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("servable after failed verify: %v", err)
+	}
+}
+
+func TestVerifyReceivesBytesAndSize(t *testing.T) {
+	e := setup(t, 0)
+	var got string
+	var size int64
+	res, err := e.f.Fetch(context.Background(), e.req(), pinning.WithVerify(func(r io.Reader, n int64) error {
+		b, err := io.ReadAll(r)
+		got, size = string(b), n
+		return err
+	}))
+	if err != nil || !res.Pinned || got != "original bytes" || size != int64(len(got)) {
+		t.Fatalf("res=%+v err=%v got=%q size=%d", res, err, got, size)
+	}
+}
+
+func TestExpectedDigestRecordsRealSize(t *testing.T) {
+	e := setup(t, 0)
+	r := e.req()
+	r.Primary = false
+	res, err := e.f.Fetch(context.Background(), r, pinning.WithExpected(sum("original bytes")))
+	if err != nil || !res.Pinned {
+		t.Fatalf("res=%+v err=%v", res, err)
+	}
+	if got := e.cat.files[r.Path].Size; got != int64(len("original bytes")) {
+		t.Fatalf("size %d", got)
+	}
+}
+
+func TestExpectedDigestMismatch(t *testing.T) {
+	e := setup(t, 0)
+	_, err := e.f.Fetch(context.Background(), e.req(), pinning.WithExpected(sum("other")))
+	if !errors.Is(err, core.ErrDigestMismatch) {
+		t.Fatalf("err=%v", err)
+	}
+	if e.cat.v.Digest != "" || len(e.cat.files) != 0 {
+		t.Fatal("pinned despite expected mismatch")
+	}
+	if _, err := e.blobs.Stat(context.Background(), sum("original bytes")); !errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("blob stored: %v", err)
 	}
 }

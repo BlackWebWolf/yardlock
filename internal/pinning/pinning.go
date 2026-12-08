@@ -71,6 +71,25 @@ type Result struct {
 	Pinned bool
 }
 
+// VerifyFunc checks the downloaded bytes, re-read from quarantine, before anything is pinned.
+type VerifyFunc func(r io.Reader, size int64) error
+
+// Option tunes one Fetch call.
+type Option func(*options)
+
+type options struct {
+	verify   VerifyFunc
+	expected core.Digest
+}
+
+// WithVerify runs fn on the quarantined bytes before the pin is written. A
+// failure leaves no pin and no files row; the quarantine blob stays unreferenced.
+func WithVerify(fn VerifyFunc) Option { return func(o *options) { o.verify = fn } }
+
+// WithExpected supplies a digest known in advance (e.g. a publisher checksum).
+// An existing pin takes precedence in the store; bytes differing from d are a mismatch.
+func WithExpected(d core.Digest) Option { return func(o *options) { o.expected = d } }
+
 type Fetcher struct {
 	cfg      Config
 	mismatch *prometheus.CounterVec
@@ -106,7 +125,11 @@ func subject(v core.Version) string { return "version:" + v.Ref.String() + "@" +
 
 // Fetch streams the upstream file into quarantine, pinning its digest on first
 // sight and returning ErrDigestMismatch on any later difference.
-func (f *Fetcher) Fetch(ctx context.Context, req Request) (Result, error) {
+func (f *Fetcher) Fetch(ctx context.Context, req Request, opts ...Option) (Result, error) {
+	var o options
+	for _, opt := range opts {
+		opt(&o)
+	}
 	if req.Path == "" || req.URL == "" {
 		return Result{}, fmt.Errorf("%w: path and url required", core.ErrInvalid)
 	}
@@ -129,12 +152,16 @@ func (f *Fetcher) Fetch(ctx context.Context, req Request) (Result, error) {
 	defer func() { _ = body.Close() }()
 	tee := &teeHash{r: io.LimitReader(body, f.cfg.MaxSize+1), h: sha256.New(), max: f.cfg.MaxSize}
 
-	info, err := f.cfg.Blobs.Put(ctx, pinned, tee)
+	want := pinned
+	if want == "" {
+		want = o.expected
+	}
+	info, err := f.cfg.Blobs.Put(ctx, want, tee)
 	if tee.over {
 		return Result{}, ErrTooLarge
 	}
-	if errors.Is(err, core.ErrDigestMismatch) && pinned != "" {
-		return Result{}, f.reject(ctx, v, req, pinned, tee.digest(), tee.n)
+	if errors.Is(err, core.ErrDigestMismatch) && want != "" {
+		return Result{}, f.reject(ctx, v, req, want, tee.digest(), tee.n, true)
 	}
 	if err != nil {
 		return Result{}, err
@@ -142,12 +169,21 @@ func (f *Fetcher) Fetch(ctx context.Context, req Request) (Result, error) {
 	if info.Digest != tee.digest() {
 		return Result{}, fmt.Errorf("blob store digest %s != streamed %s", info.Digest, tee.digest())
 	}
+	if o.expected != "" && info.Digest != o.expected {
+		return Result{}, f.reject(ctx, v, req, o.expected, info.Digest, info.Size, true)
+	}
+	if o.verify != nil {
+		if err := f.verify(ctx, info, o.verify); err != nil {
+			return Result{}, err
+		}
+	}
 	if pinned != "" {
 		return Result{Info: info}, nil
 	}
 
 	won, err := f.pin(ctx, v, req, info)
-	if errors.Is(err, core.ErrDigestMismatch) {
+	var cm *catalogMismatch
+	if errors.As(err, &cm) || errors.Is(err, core.ErrDigestMismatch) {
 		// Another process pinned first; re-check against its pin.
 		other, perr := f.pinned(ctx, req)
 		if perr != nil {
@@ -156,13 +192,28 @@ func (f *Fetcher) Fetch(ctx context.Context, req Request) (Result, error) {
 		if other == info.Digest {
 			return Result{Info: info}, nil
 		}
-		return Result{}, f.reject(ctx, v, req, other, info.Digest, info.Size)
+		return Result{}, f.reject(ctx, v, req, other, info.Digest, info.Size, cm == nil)
 	}
 	if err != nil {
 		return Result{}, err
 	}
 	return Result{Info: info, Pinned: won}, nil
 }
+
+func (f *Fetcher) verify(ctx context.Context, info core.BlobInfo, fn VerifyFunc) error {
+	rc, _, err := f.cfg.Blobs.Get(ctx, core.ZoneQuarantine, info.Digest)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rc.Close() }()
+	return fn(rc, info.Size)
+}
+
+// catalogMismatch marks a mismatch whose audit event the catalog already wrote.
+type catalogMismatch struct{ err error }
+
+func (e *catalogMismatch) Error() string { return e.err.Error() }
+func (e *catalogMismatch) Unwrap() error { return e.err }
 
 func (f *Fetcher) pinned(ctx context.Context, req Request) (core.Digest, error) {
 	files, err := f.cfg.Catalog.ListFiles(ctx, req.VersionID)
@@ -187,6 +238,9 @@ func (f *Fetcher) pinned(ctx context.Context, req Request) (core.Digest, error) 
 func (f *Fetcher) pin(ctx context.Context, v core.Version, req Request, info core.BlobInfo) (bool, error) {
 	if req.Primary {
 		if err := f.cfg.Catalog.PinDigest(ctx, v.ID, info.Digest, info.Size); err != nil {
+			if errors.Is(err, core.ErrDigestMismatch) {
+				return false, &catalogMismatch{err}
+			}
 			return false, err
 		}
 	}
@@ -195,6 +249,9 @@ func (f *Fetcher) pin(ctx context.Context, v core.Version, req Request, info cor
 	}})
 	if err != nil {
 		return false, err
+	}
+	if req.Primary {
+		return true, nil // the catalog's version.pin is the record
 	}
 	_, err = f.cfg.Audit.Append(ctx, core.AuditEvent{
 		At: f.cfg.Now(), Actor: actor, Action: "version.pinned", Subject: subject(v),
@@ -225,20 +282,22 @@ func (f *Fetcher) open(ctx context.Context, req Request) (io.ReadCloser, error) 
 	return resp.Body, nil
 }
 
-func (f *Fetcher) reject(ctx context.Context, v core.Version, req Request, expected, actual core.Digest, size int64) error {
+func (f *Fetcher) reject(ctx context.Context, v core.Version, req Request, expected, actual core.Digest, size int64, record bool) error {
 	m := Mismatch{
 		Format: v.Ref.Format, Subject: subject(v), VersionID: v.ID, Path: req.Path, URL: req.URL,
 		Expected: expected, Actual: actual, Size: size,
 	}
 	f.mismatch.WithLabelValues(string(m.Format)).Inc()
-	_, aerr := f.cfg.Audit.Append(ctx, core.AuditEvent{
-		At: f.cfg.Now(), Actor: actor, Action: "version.digest_mismatch", Subject: m.Subject,
-		Data: map[string]any{
-			"path": m.Path, "url": m.URL, "expected": string(expected), "actual": string(actual), "size": size,
-		},
-	})
-	if aerr != nil {
-		slog.ErrorContext(ctx, "audit digest mismatch failed", "subject", m.Subject, "err", aerr)
+	if record {
+		_, aerr := f.cfg.Audit.Append(ctx, core.AuditEvent{
+			At: f.cfg.Now(), Actor: actor, Action: "version.digest_mismatch", Subject: m.Subject,
+			Data: map[string]any{
+				"path": m.Path, "url": m.URL, "expected": string(expected), "actual": string(actual), "size": size,
+			},
+		})
+		if aerr != nil {
+			slog.ErrorContext(ctx, "audit digest mismatch failed", "subject", m.Subject, "err", aerr)
+		}
 	}
 	if f.cfg.Alerter != nil {
 		if err := f.cfg.Alerter.Alert(ctx, m); err != nil {

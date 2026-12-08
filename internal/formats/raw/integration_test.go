@@ -330,3 +330,34 @@ func TestSHA512Checksum(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestSHA512FailedVerifyLeavesNoPin(t *testing.T) {
+	e := newEnv(t)
+	pub := newEntity(t)
+	u := newSignedUpstream(t, pub, pub, "tool.bin", "sha512")
+	a := e.adapter(u.artifact("tool.bin"))
+	k := key("example/signed")
+	genuine := u.body
+
+	u.body = []byte("tampered")
+	if _, err := a.FetchUpstream(ctx, k); !errors.Is(err, core.ErrDigestMismatch) {
+		t.Fatalf("err = %v", err)
+	}
+	v, err := e.cat.GetVersion(ctx, k)
+	check(t, err)
+	if files, _ := e.cat.ListFiles(ctx, v.ID); len(files) != 0 || v.Digest != "" {
+		t.Fatalf("pinned after failed verify: %+v %q", files, v.Digest)
+	}
+
+	u.body = genuine
+	uv, err := a.FetchUpstream(ctx, k)
+	check(t, err)
+	if len(uv.Files) != 1 || uv.Files[0].Size != int64(len(genuine)) {
+		t.Fatalf("files = %+v", uv.Files)
+	}
+	files, err := e.cat.ListFiles(ctx, v.ID)
+	check(t, err)
+	if len(files) != 1 || files[0].Size != int64(len(genuine)) {
+		t.Fatalf("pinned files = %+v", files)
+	}
+}
