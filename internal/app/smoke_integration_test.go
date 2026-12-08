@@ -105,7 +105,7 @@ func TestSmoke(t *testing.T) {
 		"YARDLOCK_OCI_ENDPOINTS":      ociLogical + "=" + ociUp.Host,
 		"YARDLOCK_TERRAFORM_UPSTREAM": tf.URL, "YARDLOCK_NPM_UPSTREAM": npmUp.URL, "YARDLOCK_NPM_ALLOW_UNSIGNED": "true",
 		"YARDLOCK_RAW_ARTIFACTS_FILE": rawFile, "YARDLOCK_WEB_DIR": webDir,
-		"YARDLOCK_SCAN_KEY_FILE": keyFile, "YARDLOCK_SCANNERS": "noop,integrity",
+		"YARDLOCK_SCAN_KEY_FILE": keyFile, "YARDLOCK_SCANNERS": "noop,integrity", "YARDLOCK_EVALUATE_POLL_INTERVAL": "250ms",
 		"YARDLOCK_SCAN_TRUSTED_KEYS": hex.EncodeToString(priv.Public().(ed25519.PublicKey)),
 		"YARDLOCK_LISTEN_ADDR":       "127.0.0.1:0", "YARDLOCK_METRICS_ADDR": "127.0.0.1:1",
 	}

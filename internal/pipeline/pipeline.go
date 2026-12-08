@@ -33,7 +33,6 @@ type Store interface {
 	ApprovedVersions(ctx context.Context, feed string, packageID core.ID, now time.Time) ([]core.Version, error)
 	Decide(ctx context.Context, in core.DecideInput) (core.DecideResult, error)
 	RejectItem(ctx context.Context, itemID core.ID, decider core.Principal, reason string) error
-	PendingItemsForVersion(ctx context.Context, versionID core.ID) ([]core.RequestItem, error)
 }
 
 // DecisionHook is told about decisions the pipeline takes itself (api.Hooks satisfies it).

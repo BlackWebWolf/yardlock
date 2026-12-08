@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/BlackWebWolf/yardlock/internal/audit"
@@ -131,6 +132,9 @@ func TestDatabaseRoles(t *testing.T) {
 		denied(t, p, "flip state", `UPDATE versions SET state = 'approved' WHERE id = $1`, v.ID)
 		denied(t, p, "suppress notification", `INSERT INTO scan_runs (version_id, scanner, status, started_at, finished_at, notified_at)
 			VALUES ($1, 'x', 'fail', now(), now(), now())`, v.ID)
+		denied(t, p, "skip evaluation", `INSERT INTO scan_runs (version_id, scanner, status, started_at, finished_at, evaluation_enqueued_at)
+			VALUES ($1, 'x', 'pass', now(), now(), now())`, v.ID)
+		denied(t, p, "evaluate job", `INSERT INTO river_job (args, kind, max_attempts, queue, state) VALUES ('{}', 'evaluate', 1, 'default', 'available')`)
 		denied(t, p, "append audit", `INSERT INTO audit_events (seq, at, actor, action, prev_hash, hash) VALUES (999, now(), 'a', 'b', '\x00', '\x00')`)
 		denied(t, p, "default-queue job", `INSERT INTO river_job (args, kind, max_attempts, queue, state) VALUES ('{}', 'promote', 1, 'default', 'available')`)
 		denied(t, p, "pause default queue", `INSERT INTO river_queue (name, created_at, updated_at, paused_at) VALUES ('default', now(), now(), now())
@@ -174,6 +178,39 @@ func TestDatabaseRoles(t *testing.T) {
 		}
 		if n := must(jc.NotifyScanFailures(ctx, 10, fn)); n != 0 {
 			t.Fatalf("notified twice: %d", n)
+		}
+	})
+
+	t.Run("evaluations enqueued by jobs", func(t *testing.T) {
+		req := must(cat.CreateRequest(ctx, core.Request{Requester: core.Principal{Subject: "dev"}, Feeds: []string{"prod"},
+			Items: []core.RequestItem{{VersionID: v.ID}}}))
+		for _, to := range []core.VersionState{core.StateRequested, core.StateQuarantined} {
+			cur := must(cat.GetVersionByID(ctx, v.ID))
+			must(cat.Transition(ctx, core.TransitionInput{VersionID: v.ID, From: cur.State, To: to, Actor: core.Principal{Subject: "t"}}))
+		}
+		jp := rolePool(t, dsn, testRoles.Jobs)
+		q := must(queue.New(jp))
+		jc := catalog.New(jp)
+		enqueue := func(ctx context.Context, tx pgx.Tx, it core.RequestItem) error {
+			if it.ID != req.Items[0].ID {
+				t.Errorf("item %d", it.ID)
+			}
+			return q.EnqueueTx(ctx, tx, core.Job{Kind: core.JobEvaluate, VersionID: it.VersionID, RequestItemID: it.ID}, core.EnqueueOpts{})
+		}
+		failing := func(context.Context, pgx.Tx, core.RequestItem) error { return errors.New("boom") }
+		if _, err := jc.EnqueueEvaluations(ctx, 10, failing); err == nil {
+			t.Fatal("enqueue error swallowed")
+		}
+		if n := must(jc.EnqueueEvaluations(ctx, 10, enqueue)); n != 1 {
+			t.Fatalf("claimed %d runs", n)
+		}
+		if n := must(jc.EnqueueEvaluations(ctx, 10, enqueue)); n != 0 {
+			t.Fatalf("claimed twice: %d", n)
+		}
+		var jobs int
+		ok(t, owner.QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind = 'evaluate' AND queue = 'default'`).Scan(&jobs))
+		if jobs != 1 {
+			t.Fatalf("%d evaluate jobs", jobs)
 		}
 	})
 

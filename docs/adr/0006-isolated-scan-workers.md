@@ -74,3 +74,5 @@ scan-failure notifications by polling `scan_runs` for unnotified `error`/`fail` 
 `notified_at` (migration 0007). The Helm chart refuses to render when the scan DSN Secret is shared
 with another role. A compromised scanner can at most insert verdicts (which policy distrusts unless
 signed by a trusted key) and work or stall scan jobs.
+
+Evaluation is triggered the same way: the jobs worker polls `scan_runs` for runs without `evaluation_enqueued_at` (migration 0008) and enqueues `evaluate` for their pending items in the claiming transaction; the scan worker only stores verdicts.

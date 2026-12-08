@@ -85,17 +85,19 @@ type Config struct {
 	// ScanAllowPrivilegedDB lets the scan worker start with a role that can write approvals (dev only).
 	ScanAllowPrivilegedDB bool
 	// ScanTrustedKeys are hex Ed25519 public keys whose verdicts the gateway trusts.
-	ScanTrustedKeys   []string
-	Scanners          []string
-	ScanTimeout       time.Duration
-	ScanConcurrency   int
-	TrivyBinary       string
-	OSVBinary         string
-	VulnCacheDir      string
-	ExpireEvery       time.Duration
-	PromoteEvery      time.Duration
-	RecheckHour       int
-	FeedWatchInterval time.Duration
+	ScanTrustedKeys []string
+	Scanners        []string
+	ScanTimeout     time.Duration
+	ScanConcurrency int
+	TrivyBinary     string
+	OSVBinary       string
+	VulnCacheDir    string
+	ExpireEvery     time.Duration
+	PromoteEvery    time.Duration
+	RecheckHour     int
+	// EvaluatePollInterval is how often the jobs worker looks for stored verdicts to evaluate.
+	EvaluatePollInterval time.Duration
+	FeedWatchInterval    time.Duration
 
 	// Audit anchoring (ADR 0005 addendum): `yardlock audit anchor` signs the chain head with
 	// AuditAnchorKeyFile and writes it under audit-anchors/ in AuditAnchorBucket (default S3Bucket).
@@ -297,6 +299,7 @@ func load(l *loader) (Config, error) {
 		ExpireEvery:            l.dur("EXPIRE_EVERY", 5*time.Minute),
 		PromoteEvery:           l.dur("PROMOTE_EVERY", 15*time.Minute),
 		RecheckHour:            l.integer("RECHECK_HOUR", 2, 0, 23),
+		EvaluatePollInterval:   l.dur("EVALUATE_POLL_INTERVAL", 2*time.Second),
 		FeedWatchInterval:      l.dur("FEED_WATCH_INTERVAL", 5*time.Second),
 		AuditAnchorKeyFile:     l.str("AUDIT_ANCHOR_KEY_FILE", ""),
 		AuditAnchorTrustedKeys: list(l.str("AUDIT_ANCHOR_TRUSTED_KEYS", "")),

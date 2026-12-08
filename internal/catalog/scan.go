@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -84,4 +85,54 @@ func (c *Catalog) NotifyScanFailures(ctx context.Context, limit int,
 		return 0, mapErr(err)
 	}
 	return n, fnErr
+}
+
+// EnqueueEvaluations claims up to limit scan runs whose evaluation is not yet enqueued, oldest first,
+// calls enqueue for every pending request item of each run's version inside the claiming
+// transaction, and stamps the runs. SKIP LOCKED keeps replicas apart; any error rolls back the batch.
+func (c *Catalog) EnqueueEvaluations(ctx context.Context, limit int,
+	enqueue func(ctx context.Context, tx pgx.Tx, it core.RequestItem) error,
+) (int, error) {
+	n := 0
+	err := c.inTx(ctx, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT id, version_id FROM scan_runs WHERE evaluation_enqueued_at IS NULL
+			ORDER BY id LIMIT $1 FOR UPDATE SKIP LOCKED`, limit)
+		if err != nil {
+			return err
+		}
+		var ids []int64
+		var vids []core.ID
+		var id int64
+		var vid core.ID
+		if _, err := pgx.ForEachRow(rows, []any{&id, &vid}, func() error {
+			ids = append(ids, id)
+			if !slices.Contains(vids, vid) {
+				vids = append(vids, vid)
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		for _, v := range vids {
+			items, err := pendingItemsForVersion(ctx, tx, v)
+			if err != nil {
+				return err
+			}
+			for _, it := range items {
+				if err := enqueue(ctx, tx, it); err != nil {
+					return err
+				}
+			}
+		}
+		tag, err := tx.Exec(ctx, `UPDATE scan_runs SET evaluation_enqueued_at = $2 WHERE id = ANY($1)`, ids, c.now().UTC())
+		n = int(tag.RowsAffected())
+		return err
+	})
+	if err != nil {
+		return 0, mapErr(err)
+	}
+	return n, nil
 }

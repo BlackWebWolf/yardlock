@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
@@ -131,22 +132,40 @@ func (scanProvenance) PutProvenance(context.Context, core.ID, []core.Provenance)
 }
 
 const (
-	scanFailurePoll  = 30 * time.Second
-	scanFailureBatch = 100
+	scanFailurePoll = 30 * time.Second
+	scanPollBatch   = 100
 )
 
 // notifyScanFailures announces error/fail verdicts stored by the scan workers, which cannot enqueue
 // notifications themselves (F04).
 func (w *Worker) notifyScanFailures(ctx context.Context) {
-	t := time.NewTicker(scanFailurePoll)
+	w.pollScanRuns(ctx, "scan failure notifications", scanFailurePoll, func(ctx context.Context) (int, error) {
+		return w.Catalog.NotifyScanFailures(ctx, scanPollBatch, w.Notifier.ScanFailed)
+	})
+}
+
+// enqueueEvaluations queues evaluate for request items whose version got a new verdict; the scan
+// role cannot write the default queue (B1).
+func (w *Worker) enqueueEvaluations(ctx context.Context) {
+	w.pollScanRuns(ctx, "evaluation enqueue", w.Config.EvaluatePollInterval, func(ctx context.Context) (int, error) {
+		return w.Catalog.EnqueueEvaluations(ctx, scanPollBatch, func(ctx context.Context, tx pgx.Tx, it core.RequestItem) error {
+			return w.Queue.EnqueueTx(ctx, tx, core.Job{Kind: core.JobEvaluate, VersionID: it.VersionID, RequestItemID: it.ID},
+				core.EnqueueOpts{UniqueKey: fmt.Sprintf("evaluate:%d", it.ID)})
+		})
+	})
+}
+
+// pollScanRuns runs fn every interval, and again at once while it returns full batches.
+func (w *Worker) pollScanRuns(ctx context.Context, what string, every time.Duration, fn func(context.Context) (int, error)) {
+	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
 		for {
-			n, err := w.Catalog.NotifyScanFailures(ctx, scanFailureBatch, w.Notifier.ScanFailed)
+			n, err := fn(ctx)
 			if err != nil && ctx.Err() == nil {
-				w.Log.ErrorContext(ctx, "scan failure notifications", "err", err)
+				w.Log.ErrorContext(ctx, what, "err", err)
 			}
-			if err != nil || n < scanFailureBatch {
+			if err != nil || n < scanPollBatch {
 				break
 			}
 		}
