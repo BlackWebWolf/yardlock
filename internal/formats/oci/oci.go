@@ -1,6 +1,9 @@
-// Package oci serves the read side of the OCI Distribution Spec v1.1 per feed.
+// Package oci serves the read side of the OCI Distribution Spec v1.1 at the host root.
 //
-// Naming: a client repository "ghcr.io/org/app" maps to package "ghcr.io/org/app"; a name whose
+// The feed is the first element of the repository name: "/v2/prod/ghcr.io/org/app/manifests/1.0".
+// Authentication follows the Docker token spec (see WithAuth).
+//
+// Naming below the feed: a client repository "ghcr.io/org/app" maps to package "ghcr.io/org/app"; a name whose
 // first element has no dot or colon is a Docker Hub repository ("alpine" -> "docker.io/library/alpine").
 //
 // Tags are mutable aliases. A tag whose CURRENT digest is not approved in the feed is hidden from
@@ -26,7 +29,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-chi/chi/v5"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/types"
 
@@ -58,6 +60,7 @@ type Adapter struct {
 	log        *slog.Logger
 	up         *Upstream
 	fetcher    Fetcher
+	auth       *AuthConfig
 }
 
 var _ core.FormatAdapter = (*Adapter)(nil)
@@ -79,8 +82,9 @@ func New(deps core.AdapterDeps, tags TagSource, opts ...Option) *Adapter {
 
 func (*Adapter) Format() core.Format { return core.FormatOCI }
 
-// Mount expects r scoped to one feed, e.g. chi "/{feed}/oci".
+// Mount registers the registry at the host root: clients always request "/v2/...".
 func (a *Adapter) Mount(r core.Router) {
+	r.Handle("/v2", http.HandlerFunc(a.serve))
 	r.Handle("/v2/", http.HandlerFunc(a.serve))
 	r.Handle("/v2/*", http.HandlerFunc(a.serve))
 }
@@ -116,23 +120,19 @@ func writeJSON(w http.ResponseWriter, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-func feedName(r *http.Request) string {
-	if f := chi.URLParam(r, "feed"); f != "" {
-		return f
-	}
-	return r.PathValue("feed")
-}
-
 // route returns the registry path below "/v2/".
 func route(r *http.Request) (string, bool) {
 	p := r.URL.Path
-	if rc := chi.RouteContext(r.Context()); rc != nil && rc.RoutePath != "" {
-		p = rc.RoutePath
-	}
 	if p == "/v2" {
 		return "", true
 	}
 	return strings.CutPrefix(p, "/v2/")
+}
+
+// splitName separates the feed (first element) from the repository name.
+func splitName(name string) (feed, repo string, ok bool) {
+	feed, repo, ok = strings.Cut(name, "/")
+	return feed, repo, ok && feed != "" && repo != ""
 }
 
 func (a *Adapter) serve(w http.ResponseWriter, r *http.Request) {
@@ -142,12 +142,47 @@ func (a *Adapter) serve(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "NAME_UNKNOWN", "not found", "")
 		return
 	}
+	if rest == "token" {
+		a.token(w, r)
+		return
+	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		writeError(w, http.StatusForbidden, "DENIED", "registry is read-only", "")
 		return
 	}
-	feed, err := a.deps.Catalog.GetFeed(r.Context(), feedName(r))
+	if rest == "" {
+		if a.authorize(w, r, "", false) {
+			writeJSON(w, map[string]any{})
+		}
+		return
+	}
+	if rest == "_catalog" {
+		if a.authorize(w, r, "", true) {
+			a.catalog(w, r)
+		}
+		return
+	}
+	segs := strings.Split(rest, "/")
+	n := len(segs)
+	if n < 3 {
+		writeError(w, http.StatusNotFound, "NAME_UNKNOWN", "unsupported path", "")
+		return
+	}
+	kind, ref, full := segs[n-2], segs[n-1], strings.Join(segs[:n-2], "/")
+	if kind != "tags" && kind != "manifests" && kind != "blobs" || kind == "tags" && ref != "list" {
+		writeError(w, http.StatusNotFound, "NAME_UNKNOWN", "unsupported path", "")
+		return
+	}
+	if !a.authorize(w, r, full, false) {
+		return
+	}
+	feedName, name, ok := splitName(full)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "NAME_INVALID", "repository name must be {feed}/{repo}", "")
+		return
+	}
+	feed, err := a.deps.Catalog.GetFeed(r.Context(), feedName)
 	if err != nil {
 		if errors.Is(err, core.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "NAME_UNKNOWN", "unknown feed", "")
@@ -156,25 +191,13 @@ func (a *Adapter) serve(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, err)
 		return
 	}
-	if rest == "" {
-		writeJSON(w, map[string]any{})
-		return
-	}
-	if rest == "_catalog" {
-		a.catalog(w, r, feed)
-		return
-	}
-	segs := strings.Split(rest, "/")
-	n := len(segs)
-	switch {
-	case n >= 3 && segs[n-2] == "tags" && segs[n-1] == "list":
-		a.tagList(w, r, feed, strings.Join(segs[:n-2], "/"))
-	case n >= 3 && segs[n-2] == "manifests":
-		a.manifest(w, r, feed, strings.Join(segs[:n-2], "/"), segs[n-1])
-	case n >= 3 && segs[n-2] == "blobs":
-		a.blob(w, r, feed, strings.Join(segs[:n-2], "/"), segs[n-1])
+	switch kind {
+	case "tags":
+		a.tagList(w, r, feed, name)
+	case "manifests":
+		a.manifest(w, r, feed, name, ref)
 	default:
-		writeError(w, http.StatusNotFound, "NAME_UNKNOWN", "unsupported path", "")
+		a.blob(w, r, feed, name, ref)
 	}
 }
 
@@ -286,10 +309,15 @@ func (a *Adapter) tagList(w http.ResponseWriter, r *http.Request, feed core.Feed
 		return
 	}
 	linkNext(w, r, next)
-	writeJSON(w, map[string]any{"name": name, "tags": out})
+	writeJSON(w, map[string]any{"name": feed.Name + "/" + name, "tags": out})
 }
 
-func (a *Adapter) catalog(w http.ResponseWriter, r *http.Request, feed core.Feed) {
+func (a *Adapter) catalog(w http.ResponseWriter, r *http.Request) {
+	feeds, err := a.deps.Catalog.ListFeeds(r.Context())
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
 	names := []string{}
 	cursor := ""
 	for {
@@ -299,13 +327,15 @@ func (a *Adapter) catalog(w http.ResponseWriter, r *http.Request, feed core.Feed
 			return
 		}
 		for _, p := range pkgs {
-			vs, err := a.approved(r.Context(), feed.Name, p.ID)
-			if err != nil {
-				a.fail(w, r, err)
-				return
-			}
-			if len(vs) > 0 {
-				names = append(names, clientName(p.Ref.Name))
+			for _, f := range feeds {
+				vs, err := a.approved(r.Context(), f.Name, p.ID)
+				if err != nil {
+					a.fail(w, r, err)
+					return
+				}
+				if len(vs) > 0 {
+					names = append(names, f.Name+"/"+clientName(p.Ref.Name))
+				}
 			}
 		}
 		if next == "" {
