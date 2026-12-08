@@ -2,8 +2,10 @@ package catalog
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
+	"strconv"
 	"strings"
 	"time"
 
@@ -281,6 +283,12 @@ func (c *Catalog) SetAlias(ctx context.Context, a core.VersionAlias) error {
 	}
 	return c.inTx(ctx, func(tx pgx.Tx) error {
 		now := c.now().UTC()
+		var prev *int64
+		err := tx.QueryRow(ctx, `SELECT version_id FROM version_aliases WHERE package_id = $1 AND alias = $2 FOR UPDATE`,
+			a.PackageID, a.Alias).Scan(&prev)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
 		tag, err := tx.Exec(ctx, `
 			INSERT INTO version_aliases (package_id, alias, version_id, updated_at)
 			SELECT $1, $2, v.id, $4 FROM versions v WHERE v.id = $3 AND v.package_id = $1
@@ -297,7 +305,19 @@ func (c *Catalog) SetAlias(ctx context.Context, a core.VersionAlias) error {
 			ON CONFLICT (package_id, alias, version_id) DO UPDATE
 				SET last_seen = GREATEST(version_alias_history.last_seen, EXCLUDED.last_seen)`,
 			a.PackageID, a.Alias, a.VersionID, now)
-		return err
+		if err != nil || (prev != nil && core.ID(*prev) == a.VersionID) {
+			return err
+		}
+		// Only moves are audited (F14): re-observing the same target is not an event.
+		v, err := loadVersion(ctx, tx, a.VersionID, false)
+		if err != nil {
+			return err
+		}
+		data := map[string]any{"alias": a.Alias, "version_id": strconv.FormatInt(int64(a.VersionID), 10)}
+		if prev != nil {
+			data["previous_version_id"] = strconv.FormatInt(*prev, 10)
+		}
+		return c.emit(ctx, tx, now, "system:gateway", "version.alias", versionSubject(v), data)
 	})
 }
 

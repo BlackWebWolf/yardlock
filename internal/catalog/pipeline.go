@@ -9,9 +9,9 @@ import (
 	"github.com/BlackWebWolf/yardlock/internal/core"
 )
 
-// PendingItemsForVersion lists the undecided request items of open requests whose version is quarantined.
-func (c *Catalog) PendingItemsForVersion(ctx context.Context, versionID core.ID) ([]core.RequestItem, error) {
-	rows, err := c.pool.Query(ctx, `SELECT i.id, i.request_id, i.version_id FROM request_items i
+// pendingItemsForVersion lists the undecided request items of open requests whose version is quarantined.
+func pendingItemsForVersion(ctx context.Context, tx pgx.Tx, versionID core.ID) ([]core.RequestItem, error) {
+	rows, err := tx.Query(ctx, `SELECT i.id, i.request_id, i.version_id FROM request_items i
 		JOIN requests r ON r.id = i.request_id JOIN versions v ON v.id = i.version_id
 		WHERE i.version_id = $1 AND i.status = 'pending' AND v.state = 'quarantined'
 		  AND r.status IN ('open', 'scanning', 'needs_review') ORDER BY i.id`, versionID)

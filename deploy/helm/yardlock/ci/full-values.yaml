@@ -12,6 +12,8 @@ config:
   ciJwt: {issuer: "https://ci.example.com", audience: yardlock, namespaces: [platform]}
   auditGroups: [auditor]
   extraEnv: [{name: FOO, value: bar}]
+  database: {roles: {gateway: ylk_gw, jobs: ylk_jobs, scan: ylk_scan, audit: ylk_audit}}
+  auditAnchor: {trustedKeys: [1111111111111111111111111111111111111111111111111111111111111111], bucket: yardlock-anchors, retention: 9000h}
 files:
   rawArtifacts: {name: yardlock-raw, key: artifacts.json}
   npmKeys: {name: yardlock-npm-keys, key: keys.json}
@@ -25,6 +27,8 @@ gateway:
     enabled: true
     className: nginx
     tls: [{secretName: yardlock-tls, hosts: [yardlock.example.com]}]
+auditAnchor:
+  serviceAccount: {annotations: {eks.amazonaws.com/role-arn: "arn:aws:iam::123456789012:role/yardlock-audit-anchor"}}
 worker:
   serviceAccount: {annotations: {eks.amazonaws.com/role-arn: "arn:aws:iam::123456789012:role/yardlock-scan"}}
   keda: {enabled: true}
