@@ -19,8 +19,9 @@ Expiry is global. `versions.expires_at` is the single expiry of a version's appr
   `approved_at` + the shortest `default_approval_ttl` among the decision's target feeds
   (`core.DefaultExpiry`, earliest wins; NULL if no target feed has a TTL).
 - Per-feed approval rows (`feed_versions`) carry no expiry of their own; they only record which
-  feeds the version was approved/promoted into and per-feed revocation. Later feed approvals and
-  promotions never extend `expires_at`; a longer approval needs a re-request after expiry.
+  feeds the version was approved/promoted into and per-feed revocation. Later direct feed approvals
+  never extend `expires_at`. A promotion is the exception: it resets `expires_at` to the promotion
+  time plus the target feed's default expiry (ADR 0007).
 - When `now >= expires_at` the expire job transitions approved -> expired, and the version stops
   being served from every feed at once.
 
@@ -30,6 +31,6 @@ unrevoked `feed_versions` row for F (`Version.Servable` + `FeedApproval.Active`)
 ## Consequences
 - The DB CHECK only validates state names; transition legality lives in Go (one table, tested).
 - One expiry per version: no per-feed lapses to reason about, and `expired` means the same thing
-  everywhere. The cost: a version approved into sandbox (30 days) and promoted to prod keeps the
-  30-day clock; a request targeting sandbox+prod together gets 30 days in both.
+  everywhere. A request targeting sandbox+prod together gets the shortest default (30 days); promoting
+  a sandbox approval to staging/prod resets the clock to that feed's default (365 days).
 - Revoked is terminal so a compromised release cannot be quietly re-approved.

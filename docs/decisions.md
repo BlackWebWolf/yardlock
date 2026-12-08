@@ -20,6 +20,8 @@
 | Batch requests | Target feeds live on the request and are shared by all items; decisions and item status are per item, so rejecting one item does not block others |
 | Audit hash | `hash = SHA-256(prev_hash \|\| JCS(event without hash fields))`, JCS = RFC 8785 (ADR 0005; implemented in T12) |
 | Default expiry | prod/staging 365 days, sandbox 30 days; sandbox has no release-age gate |
+| Expiry on promotion | Promotion resets the global expiry to now + target feed default (ADR 0007) |
+| Who may promote | Members of the target feed's approver group (prod needs prod approvers); auto promotion = `system:policy` |
 
 ## Agent rules
 - One task = one branch `t<ID>-<slug>`, commits on that branch only. Never push, never touch `main`.

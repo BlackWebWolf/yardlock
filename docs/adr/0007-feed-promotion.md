@@ -17,16 +17,17 @@ soak. Per-feed approval rows exist already (ADR 0003, ADR 0004).
 - Policy per target feed: `promotion_mode` `manual` (a person or pipeline promotes) or `auto`
   (job `feed_promote` promotes once the version has been in the source feed for
   `promotion_min_age` with no new findings since it entered; decider is `system:policy`).
-- Promotion does not extend the global expiry (ADR 0004); it cannot bring back an expired or
+- Promotion resets the global expiry to now + the target feed's default expiry (ADR 0004); it cannot bring back an expired or
   revoked version; it only follows one hop (prod is reached from sandbox via staging).
 - Direct approval into any feed through a normal request and review remains possible.
-- Self-approval rules do not apply to promotion (there is no request), but who may promote into a
-  feed is an authorisation decision (T-auth): promoting into prod should need prod-approver rights.
+- Self-approval rules do not apply to promotion (there is no request), but promoting into a feed
+  requires membership of that feed's approver group: promoting into prod needs prod-approver rights,
+  the same as a direct prod approval. Auto promotion runs as `system:policy`.
 
 ## Consequences
 - Prod sees only digests that already soaked in staging, unless someone deliberately requests
   prod directly; both paths are visible in the audit log.
 - "No new findings" depends on rescans of approved versions; without them auto promotion only
   checks age.
-- Because expiry is global, a sandbox-only approval (30 days) promoted to prod still expires after
-  30 days.
+- A version that keeps getting promoted keeps getting a fresh expiry; one left in sandbox lapses
+  after 30 days.
