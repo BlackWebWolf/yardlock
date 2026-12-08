@@ -1,0 +1,242 @@
+package api
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/BlackWebWolf/yardlock/internal/core"
+)
+
+var t0 = time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+
+// fakeCatalog implements only what the handlers call; any other method panics via the nil embedded interface.
+type fakeCatalog struct {
+	core.Catalog
+	mu        sync.Mutex
+	feeds     []core.Feed
+	versions  map[core.ID]*core.Version
+	requests  map[core.ID]*core.Request
+	comments  []core.Comment
+	decisions []core.Decision
+	approvals map[[2]core.ID]bool
+	nextID    core.ID
+}
+
+func newFakeCatalog() *fakeCatalog {
+	one, two := core.ID(1), core.ID(2)
+	return &fakeCatalog{
+		feeds: []core.Feed{
+			{ID: 1, Name: "sandbox", DefaultApprovalTTL: 30 * 24 * time.Hour, ApproverGroups: []string{"sandbox-approvers"}},
+			{ID: 2, Name: "staging", PromotesFrom: &one, DefaultApprovalTTL: 365 * 24 * time.Hour, ApproverGroups: []string{"staging-approvers"}},
+			{ID: 3, Name: "prod", PromotesFrom: &two, DefaultApprovalTTL: 365 * 24 * time.Hour, ApproverGroups: []string{"prod-approvers"}},
+			{ID: 4, Name: "locked"},
+		},
+		versions: map[core.ID]*core.Version{}, requests: map[core.ID]*core.Request{}, approvals: map[[2]core.ID]bool{}, nextID: 100,
+	}
+}
+
+func (f *fakeCatalog) addVersion(name string, state core.VersionState) core.ID {
+	id := core.ID(len(f.versions) + 1)
+	f.versions[id] = &core.Version{ID: id, Ref: core.PackageRef{Format: core.FormatNPM, Name: "pkg"}, Name: name, State: state,
+		Digest: core.Digest("sha256:" + fmt.Sprintf("%064x", id)), Size: 10, DiscoveredAt: t0, StateChangedAt: t0}
+	return id
+}
+
+func (f *fakeCatalog) ListFeeds(context.Context) ([]core.Feed, error) { return f.feeds, nil }
+
+func (f *fakeCatalog) GetFeed(_ context.Context, name string) (core.Feed, error) {
+	for _, x := range f.feeds {
+		if x.Name == name {
+			return x, nil
+		}
+	}
+	return core.Feed{}, core.ErrNotFound
+}
+
+func (f *fakeCatalog) GetVersion(_ context.Context, k core.VersionKey) (core.Version, error) {
+	for _, v := range f.versions {
+		if v.Ref == k.Ref && v.Name == k.Version {
+			return *v, nil
+		}
+	}
+	return core.Version{}, core.ErrNotFound
+}
+
+func (f *fakeCatalog) GetVersionByID(_ context.Context, id core.ID) (core.Version, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if v, ok := f.versions[id]; ok {
+		return *v, nil
+	}
+	return core.Version{}, core.ErrNotFound
+}
+
+func (f *fakeCatalog) CreateRequest(_ context.Context, r core.Request) (core.Request, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.nextID++
+	r.ID, r.Status, r.CreatedAt, r.UpdatedAt = f.nextID, core.RequestOpen, t0, t0
+	for i := range r.Items {
+		f.nextID++
+		r.Items[i].ID, r.Items[i].RequestID, r.Items[i].Status = f.nextID, r.ID, core.ItemPending
+	}
+	cp := r
+	f.requests[r.ID] = &cp
+	return r, nil
+}
+
+func (f *fakeCatalog) GetRequest(_ context.Context, id core.ID) (core.Request, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	r, ok := f.requests[id]
+	if !ok {
+		return core.Request{}, core.ErrNotFound
+	}
+	cp := *r
+	cp.Items = slices.Clone(r.Items)
+	return cp, nil
+}
+
+func (f *fakeCatalog) ListRequests(_ context.Context, flt core.RequestFilter) ([]core.Request, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []core.Request
+	for _, r := range f.requests {
+		if flt.Requester != "" && r.Requester.Subject != flt.Requester {
+			continue
+		}
+		if len(flt.Statuses) > 0 && !slices.Contains(flt.Statuses, r.Status) {
+			continue
+		}
+		out = append(out, *r)
+	}
+	slices.SortFunc(out, func(a, b core.Request) int { return int(b.ID - a.ID) })
+	next := ""
+	if len(out) > flt.Page.Limit {
+		out, next = out[:flt.Page.Limit], fmt.Sprint(out[flt.Page.Limit-1].ID)
+	}
+	return out, next, nil
+}
+
+func (f *fakeCatalog) SetRequestStatus(_ context.Context, id core.ID, s core.RequestStatus) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.requests[id].Status = s
+	return nil
+}
+
+func (f *fakeCatalog) AddComment(_ context.Context, c core.Comment) (core.Comment, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.nextID++
+	c.ID, c.CreatedAt = f.nextID, t0
+	f.comments = append(f.comments, c)
+	return c, nil
+}
+
+func (f *fakeCatalog) ListComments(_ context.Context, id core.ID) ([]core.Comment, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []core.Comment
+	for _, c := range f.comments {
+		if c.RequestID == id {
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeCatalog) RecordDecision(_ context.Context, d core.Decision) (core.Decision, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, r := range f.requests {
+		for i, it := range r.Items {
+			if it.ID != d.RequestItemID {
+				continue
+			}
+			if r.Requester.Subject == d.Decider.Subject {
+				return core.Decision{}, core.ErrSelfApproval
+			}
+			r.Items[i].Status = core.ItemRejected
+			if d.Kind == core.DecisionApprove {
+				r.Items[i].Status = core.ItemApproved
+			}
+		}
+	}
+	f.nextID++
+	d.ID = f.nextID
+	f.decisions = append(f.decisions, d)
+	return d, nil
+}
+
+func (f *fakeCatalog) ListDecisions(_ context.Context, vid core.ID) ([]core.Decision, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []core.Decision
+	for _, d := range f.decisions {
+		if d.VersionID == vid {
+			out = append(out, d)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeCatalog) ListScans(context.Context, core.ID) ([]core.ScanVerdict, error) {
+	return []core.ScanVerdict{{VersionID: 1, Scanner: "osv", Status: core.VerdictPass, StartedAt: t0, FinishedAt: t0,
+		Findings: []core.Finding{{ID: "CVE-1", Severity: core.SeverityLow, Title: "t"}}}}, nil
+}
+
+func (f *fakeCatalog) Transition(_ context.Context, in core.TransitionInput) (core.Version, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	v := f.versions[in.VersionID]
+	if v.State != in.From {
+		return core.Version{}, core.ErrConflict
+	}
+	v.State = in.To
+	return *v, nil
+}
+
+func (f *fakeCatalog) ApproveInFeed(_ context.Context, a core.FeedApproval) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.approvals[[2]core.ID{a.FeedID, a.VersionID}] = true
+	return nil
+}
+
+func (f *fakeCatalog) Promote(_ context.Context, d core.Decision) (core.Decision, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	src, _ := f.GetFeed(context.Background(), d.SourceFeed)
+	dst, _ := f.GetFeed(context.Background(), d.Feeds[0])
+	if !f.approvals[[2]core.ID{src.ID, d.VersionID}] {
+		return core.Decision{}, core.ErrNotApproved
+	}
+	f.approvals[[2]core.ID{dst.ID, d.VersionID}] = true
+	f.nextID++
+	d.ID = f.nextID
+	return d, nil
+}
+
+type recorder struct {
+	mu        sync.Mutex
+	decisions []DecisionEvent
+	created   []core.Request
+}
+
+func (h *recorder) OnRequestCreated(_ context.Context, r core.Request) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.created = append(h.created, r)
+	return nil
+}
+
+func (h *recorder) OnDecision(_ context.Context, e DecisionEvent) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.decisions = append(h.decisions, e)
+	return nil
+}
