@@ -21,7 +21,7 @@ import (
 
 // Fetcher is satisfied by *pinning.Fetcher.
 type Fetcher interface {
-	Fetch(ctx context.Context, req pinning.Request) (pinning.Result, error)
+	Fetch(ctx context.Context, req pinning.Request, opts ...pinning.Option) (pinning.Result, error)
 }
 
 // WithUpstream enables FetchUpstream. f must be built with HTTP: u.Client() so blob requests
