@@ -1,0 +1,172 @@
+package api
+
+import (
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/BlackWebWolf/yardlock/internal/core"
+)
+
+func isNotFound(err error) bool { return errors.Is(err, core.ErrNotFound) }
+
+func orEmpty[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
+}
+
+func nullTime(t *time.Time) any {
+	if t == nil {
+		return nil
+	}
+	return t.UTC()
+}
+
+// principalView: the catalog stores only the subject for requesters and comment authors, so the kind is inferred from its prefix.
+func principalView(p core.Principal) map[string]any {
+	kind := p.Kind
+	if kind == "" {
+		switch {
+		case strings.HasPrefix(p.Subject, "gitlab:"):
+			kind = core.PrincipalPipeline
+		case strings.HasPrefix(p.Subject, "system:"):
+			kind = core.PrincipalSystem
+		case strings.HasPrefix(p.Subject, "token:"):
+			kind = core.PrincipalToken
+		default:
+			kind = core.PrincipalUser
+		}
+	}
+	out := map[string]any{"subject": p.Subject, "kind": string(kind)}
+	if p.Display != "" {
+		out["display"] = p.Display
+	}
+	return out
+}
+
+func versionView(v core.Version) map[string]any {
+	out := map[string]any{
+		"id": v.ID, "format": string(v.Ref.Format), "package": v.Ref.Name, "version": v.Name,
+		"digest": nil, "size": nil, "upstream_published_at": nullTime(v.UpstreamPublishedAt),
+		"state": string(v.State), "state_changed_at": v.StateChangedAt.UTC(), "expires_at": nullTime(v.ExpiresAt),
+	}
+	if v.Digest != "" {
+		out["digest"], out["size"] = string(v.Digest), v.Size
+	}
+	return out
+}
+
+func outcomeView(o *core.Outcome) any {
+	if o == nil {
+		return nil
+	}
+	return map[string]any{"kind": string(o.Kind), "until": nullTime(o.Until), "expires_at": nullTime(o.ExpiresAt),
+		"reasons": orEmpty(o.Reasons), "rule_ids": orEmpty(o.RuleIDs)}
+}
+
+func decisionView(d core.Decision) map[string]any {
+	out := map[string]any{
+		"id": d.ID, "request_item_id": nil, "version_id": d.VersionID, "kind": string(d.Kind),
+		"decider": principalView(d.Decider), "feeds": orEmpty(d.Feeds), "source_feed": nil,
+		"reason": d.Reason, "expires_at": nullTime(d.ExpiresAt), "decided_at": d.DecidedAt.UTC(),
+	}
+	if d.RequestItemID != 0 {
+		out["request_item_id"] = d.RequestItemID
+	}
+	if d.SourceFeed != "" {
+		out["source_feed"] = d.SourceFeed
+	}
+	return out
+}
+
+func commentView(c core.Comment) map[string]any {
+	return map[string]any{"id": c.ID, "author": principalView(c.Author), "body": c.Body, "created_at": c.CreatedAt.UTC()}
+}
+
+func (a *API) scanView(s core.ScanVerdict) map[string]any {
+	findings := make([]map[string]any, 0, len(s.Findings))
+	for _, f := range s.Findings {
+		m := map[string]any{"id": f.ID, "severity": f.Severity.String()}
+		for k, v := range map[string]string{"title": f.Title, "description": f.Description, "location": f.Location,
+			"fixed_in": f.FixedIn, "url": f.URL} {
+			if v != "" {
+				m[k] = v
+			}
+		}
+		findings = append(findings, m)
+	}
+	out := map[string]any{
+		"version_id": s.VersionID, "digest": nil, "scanner": s.Scanner, "status": string(s.Status), "summary": s.Summary,
+		"findings": findings, "started_at": s.StartedAt.UTC(), "finished_at": s.FinishedAt.UTC(),
+		"key_id": nil, "signed_at": nil, "signature": nil,
+	}
+	if s.Digest != "" {
+		out["digest"] = string(s.Digest)
+	}
+	if len(s.Signature) > 0 {
+		out["key_id"], out["signed_at"], out["signature"] = s.KeyID, s.SignedAt.UTC(), s.Signature
+		if a.verify != nil {
+			out["signature_valid"] = a.verify(s)
+		}
+	}
+	return out
+}
+
+func (a *API) requestView(r *http.Request, req core.Request, detail bool) (map[string]any, error) {
+	ctx := r.Context()
+	items := make([]map[string]any, 0, len(req.Items))
+	itemIDs := map[core.ID]bool{}
+	scans := []map[string]any{}
+	decisions := []map[string]any{}
+	for _, it := range req.Items {
+		itemIDs[it.ID] = true
+	}
+	for _, it := range req.Items {
+		v, err := a.cat.GetVersionByID(ctx, it.VersionID)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, map[string]any{"id": it.ID, "status": string(it.Status), "version": versionView(v), "outcome": outcomeView(it.Outcome)})
+		if !detail {
+			continue
+		}
+		ss, err := a.cat.ListScans(ctx, v.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, s := range ss {
+			scans = append(scans, a.scanView(s))
+		}
+		ds, err := a.cat.ListDecisions(ctx, v.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, d := range ds {
+			if itemIDs[d.RequestItemID] {
+				decisions = append(decisions, decisionView(d))
+			}
+		}
+	}
+	out := map[string]any{
+		"id": req.ID, "requester": principalView(req.Requester), "feeds": orEmpty(req.Feeds), "status": string(req.Status),
+		"items": items, "created_at": req.CreatedAt.UTC(), "updated_at": req.UpdatedAt.UTC(),
+	}
+	if req.Reason != "" {
+		out["reason"] = req.Reason
+	}
+	if detail {
+		cs, err := a.cat.ListComments(ctx, req.ID)
+		if err != nil {
+			return nil, err
+		}
+		comments := make([]map[string]any, 0, len(cs))
+		for _, c := range cs {
+			comments = append(comments, commentView(c))
+		}
+		out["scans"], out["decisions"], out["comments"] = scans, decisions, comments
+	}
+	return out, nil
+}

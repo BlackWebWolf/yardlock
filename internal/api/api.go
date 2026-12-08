@@ -1,0 +1,209 @@
+// Package api implements the management API handlers for requests, decisions and promotion.
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/BlackWebWolf/yardlock/internal/auth"
+	"github.com/BlackWebWolf/yardlock/internal/core"
+)
+
+const (
+	maxBody      = 1 << 20
+	defaultLimit = 50
+	maxLimit     = 500
+	prefix       = "/api/v1"
+)
+
+// DecisionEvent describes one recorded decision; Request and Item are nil/zero for promotions.
+type DecisionEvent struct {
+	Decision core.Decision
+	Version  core.Version
+	Request  *core.Request
+	Item     core.RequestItem
+}
+
+// Hooks are the integration points for work that follows API mutations (blob promotion, scans).
+// Errors are logged and never fail the API call, so implementations must be retryable.
+type Hooks interface {
+	OnRequestCreated(ctx context.Context, r core.Request) error
+	OnDecision(ctx context.Context, e DecisionEvent) error
+}
+
+type noHooks struct{}
+
+func (noHooks) OnRequestCreated(context.Context, core.Request) error { return nil }
+func (noHooks) OnDecision(context.Context, DecisionEvent) error      { return nil }
+
+type Options struct {
+	Catalog core.Catalog
+	Hooks   Hooks
+	Logger  *slog.Logger
+	Now     func() time.Time
+	// VerifyScan fills ScanVerdict.signature_valid; nil omits the field.
+	VerifyScan func(core.ScanVerdict) bool
+}
+
+type API struct {
+	cat    core.Catalog
+	hooks  Hooks
+	log    *slog.Logger
+	now    func() time.Time
+	verify func(core.ScanVerdict) bool
+}
+
+func New(o Options) *API {
+	a := &API{cat: o.Catalog, hooks: o.Hooks, log: o.Logger, now: o.Now, verify: o.VerifyScan}
+	if a.hooks == nil {
+		a.hooks = noHooks{}
+	}
+	if a.log == nil {
+		a.log = slog.Default()
+	}
+	if a.now == nil {
+		a.now = time.Now
+	}
+	return a
+}
+
+// Mount registers the routes under /api/v1. The router must already run the authentication middleware.
+func (a *API) Mount(r chi.Router) {
+	r.Route(prefix, func(r chi.Router) {
+		r.Use(csrf)
+		r.Get("/requests", a.listRequests)
+		r.Post("/requests", a.createRequest)
+		r.Get("/requests/{id}", a.getRequest)
+		r.Post("/requests/{id}/decision", a.decide)
+		r.Post("/requests/{id}/comments", a.addComment)
+		r.Post("/versions/{id}/promote", a.promote)
+	})
+}
+
+// csrf enforces ADR 0008: cookie-authenticated unsafe requests need X-Yardlock-CSRF; bearer requests are exempt.
+func csrf(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet, http.MethodHead, http.MethodOptions:
+		default:
+			if r.Header.Get("Authorization") == "" && r.Header.Get("X-Yardlock-CSRF") == "" {
+				writeError(w, http.StatusForbidden, "forbidden", "missing X-Yardlock-CSRF header")
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+type apiError struct {
+	status  int
+	code    string
+	message string
+}
+
+func (e *apiError) Error() string { return e.message }
+
+func badRequest(msg string) error { return &apiError{http.StatusBadRequest, "invalid", msg} }
+func forbidden(msg string) error  { return &apiError{http.StatusForbidden, "forbidden", msg} }
+func conflict(msg string) error   { return &apiError{http.StatusConflict, "conflict", msg} }
+
+func (a *API) fail(w http.ResponseWriter, r *http.Request, err error) {
+	var ae *apiError
+	status, code := http.StatusInternalServerError, "internal"
+	msg := "internal error"
+	if errors.As(err, &ae) {
+		status, code, msg = ae.status, ae.code, ae.message
+	} else {
+		for _, m := range sentinels {
+			if errors.Is(err, m.err) {
+				status, code, msg = m.status, m.code, err.Error()
+				break
+			}
+		}
+	}
+	if status == http.StatusInternalServerError {
+		a.log.ErrorContext(r.Context(), "api error", "err", err, "method", r.Method, "path", r.URL.Path)
+	}
+	writeError(w, status, code, msg)
+}
+
+var sentinels = []struct {
+	err    error
+	status int
+	code   string
+}{
+	{core.ErrNotFound, http.StatusNotFound, "not_found"},
+	{core.ErrAlreadyExists, http.StatusConflict, "already_exists"},
+	{core.ErrInvalid, http.StatusBadRequest, "invalid"},
+	{core.ErrInvalidTransition, http.StatusConflict, "invalid_transition"},
+	{core.ErrNotApproved, http.StatusConflict, "not_approved"},
+	{core.ErrDigestMismatch, http.StatusConflict, "digest_mismatch"},
+	{core.ErrSelfApproval, http.StatusForbidden, "self_approval"},
+	{core.ErrUnauthenticated, http.StatusUnauthorized, "unauthenticated"},
+	{core.ErrForbidden, http.StatusForbidden, "forbidden"},
+	{core.ErrConflict, http.StatusConflict, "conflict"},
+	{core.ErrUpstream, http.StatusBadGateway, "upstream"},
+}
+
+func writeError(w http.ResponseWriter, status int, code, msg string) {
+	writeJSON(w, status, map[string]string{"code": code, "message": msg})
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func decodeBody(w http.ResponseWriter, r *http.Request, v any) error {
+	if mt, _, _ := strings.Cut(r.Header.Get("Content-Type"), ";"); strings.TrimSpace(mt) != "application/json" {
+		return badRequest("Content-Type must be application/json")
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
+	if err := dec.Decode(v); err != nil {
+		return badRequest("malformed JSON body: " + err.Error())
+	}
+	if dec.More() {
+		return badRequest("unexpected data after JSON body")
+	}
+	return nil
+}
+
+func principal(r *http.Request) (core.Principal, error) {
+	p, ok := auth.PrincipalFrom(r.Context())
+	if !ok {
+		return core.Principal{}, core.ErrUnauthenticated
+	}
+	return p, nil
+}
+
+func pathID(r *http.Request) (core.ID, error) {
+	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil || id < 1 {
+		return 0, badRequest("invalid id")
+	}
+	return core.ID(id), nil
+}
+
+func isApprover(p core.Principal, f core.Feed) bool {
+	return slices.ContainsFunc(f.ApproverGroups, func(g string) bool { return slices.Contains(p.Groups, g) })
+}
+
+// requireApprover fails closed: a feed with no approver groups admits nobody.
+func requireApprover(p core.Principal, feeds []core.Feed) error {
+	for _, f := range feeds {
+		if !isApprover(p, f) {
+			return forbidden("not an approver of feed " + f.Name)
+		}
+	}
+	return nil
+}
