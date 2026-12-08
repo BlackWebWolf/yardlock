@@ -266,3 +266,7 @@ func (f *fakeCatalog) GetFeed(_ context.Context, name string) (core.Feed, error)
 	}
 	return core.Feed{}, core.ErrNotFound
 }
+
+func (f *fakeCatalog) LastPulled(context.Context, []core.ID) (map[core.ID]core.PullSummary, error) {
+	return map[core.ID]core.PullSummary{}, nil
+}
