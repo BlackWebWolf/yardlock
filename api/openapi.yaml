@@ -204,6 +204,36 @@ paths:
         '409': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
 
+  /versions/{id}/promote:
+    post:
+      tags: [packages]
+      operationId: promoteVersion
+      description: >-
+        Promote an approved version into `feed` from that feed's `promotes_from` feed, where it must
+        hold an active approval. No new scan or review; recorded as a Decision of kind `promotion`.
+        Does not extend the version's global expiry. 409 code not_approved if the source approval is missing.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [feed]
+              properties:
+                feed: { type: string, description: Target feed; must have promotes_from set. }
+                reason: { type: string, maxLength: 4000 }
+      responses:
+        '200':
+          description: Promoted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Decision' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
   /feeds:
     get:
       tags: [feeds]
@@ -347,11 +377,12 @@ components:
 
     FeedApproval:
       type: object
+      description: Per-feed approval row. No own expiry; see Version.expires_at.
       required: [feed, approved_at, active]
       properties:
         feed: { type: string }
         approved_at: { type: string, format: date-time }
-        expires_at: { type: [string, 'null'], format: date-time }
+        promoted_from: { type: [string, 'null'], description: Source feed when the row came from a promotion. }
         revoked_at: { type: [string, 'null'], format: date-time }
         active: { type: boolean }
 
@@ -368,6 +399,10 @@ components:
         upstream_published_at: { type: [string, 'null'], format: date-time }
         state: { $ref: '#/components/schemas/VersionState' }
         state_changed_at: { type: string, format: date-time }
+        expires_at:
+          type: [string, 'null']
+          format: date-time
+          description: Global approval expiry; at this time the version becomes expired and leaves every feed.
         feeds: { type: array, items: { $ref: '#/components/schemas/FeedApproval' } }
         aliases: { type: array, items: { type: string } }
 
@@ -384,7 +419,7 @@ components:
       required: [items, feeds]
       properties:
         items: { type: array, minItems: 1, maxItems: 500, items: { $ref: '#/components/schemas/VersionRef' } }
-        feeds: { type: array, minItems: 1, items: { type: string } }
+        feeds: { type: array, minItems: 1, items: { type: string }, description: Target feeds shared by all items. }
         reason: { type: string, maxLength: 4000 }
 
     Outcome:
@@ -398,9 +433,11 @@ components:
 
     RequestItem:
       type: object
-      required: [id, version]
+      description: Decided individually; rejecting one item does not block the others.
+      required: [id, version, status]
       properties:
         id: { type: integer, format: int64 }
+        status: { type: string, enum: [pending, approved, rejected] }
         version: { $ref: '#/components/schemas/Version' }
         outcome: { oneOf: [ { $ref: '#/components/schemas/Outcome' }, { type: 'null' } ] }
 
@@ -411,7 +448,7 @@ components:
         id: { type: integer, format: int64 }
         requester: { $ref: '#/components/schemas/Principal' }
         reason: { type: string }
-        feeds: { type: array, items: { type: string } }
+        feeds: { type: array, items: { type: string }, description: Target feeds shared by all items. }
         status: { $ref: '#/components/schemas/RequestStatus' }
         items: { type: array, items: { $ref: '#/components/schemas/RequestItem' } }
         created_at: { type: string, format: date-time }
@@ -448,9 +485,10 @@ components:
         id: { type: integer, format: int64 }
         request_item_id: { type: [integer, 'null'], format: int64 }
         version_id: { type: integer, format: int64 }
-        kind: { type: string, enum: [approve, reject, revoke] }
+        kind: { type: string, enum: [approve, reject, revoke, promotion] }
         decider: { $ref: '#/components/schemas/Principal' }
         feeds: { type: array, items: { type: string } }
+        source_feed: { type: [string, 'null'], description: Set only for kind promotion. }
         reason: { type: string }
         expires_at: { type: [string, 'null'], format: date-time }
         decided_at: { type: string, format: date-time }
@@ -486,7 +524,7 @@ components:
           type: array
           items: { type: string }
           description: Subset of the request's feeds; omitted = all.
-        expires_at: { type: [string, 'null'], format: date-time, description: Overrides the feed default TTL. }
+        expires_at: { type: [string, 'null'], format: date-time, description: "Explicit global expiry; default = earliest default TTL of the decided feeds." }
         reason: { type: string, minLength: 1 }
 
     Feed:
@@ -497,6 +535,9 @@ components:
         name: { type: string }
         min_release_age_seconds: { type: integer, format: int64 }
         default_approval_ttl_seconds: { type: [integer, 'null'], format: int64 }
+        promotes_from: { type: [string, 'null'], description: Source feed name for promotion. }
+        promotion_mode: { type: string, enum: [manual, auto] }
+        promotion_min_age_seconds: { type: integer, format: int64, description: For auto promotion. }
         created_at: { type: string, format: date-time }
 
     AuditEvent:
@@ -510,4 +551,4 @@ components:
         subject: { type: string }
         data: { type: object, additionalProperties: true }
         prev_hash: { type: string, description: hex SHA-256 }
-        hash: { type: string, description: hex SHA-256 }
+        hash: { type: string, description: "hex SHA-256(prev_hash || RFC 8785 JCS of {seq, at, actor, action, subject, data})" }

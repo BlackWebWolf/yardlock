@@ -145,6 +145,7 @@ CREATE TABLE feed_versions (
     version_id   bigint NOT NULL REFERENCES versions (id),
     decision_id  bigint NOT NULL REFERENCES decisions (id),
     approved_at  timestamptz NOT NULL DEFAULT now(),
+    promoted_from bigint REFERENCES feeds (id),
     revoked_at   timestamptz,
     PRIMARY KEY (feed_id, version_id)
 );

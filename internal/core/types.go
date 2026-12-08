@@ -141,7 +141,9 @@ type FeedApproval struct {
 	VersionID  ID
 	DecisionID ID
 	ApprovedAt time.Time
-	RevokedAt  *time.Time
+	// PromotedFrom is the source feed when this row came from a promotion.
+	PromotedFrom *ID
+	RevokedAt    *time.Time
 }
 
 func (a FeedApproval) Active() bool { return a.RevokedAt == nil }
