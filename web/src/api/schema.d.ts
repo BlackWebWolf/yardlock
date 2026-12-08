@@ -421,6 +421,8 @@ export interface components {
              */
             code: "not_found" | "already_exists" | "invalid" | "invalid_transition" | "not_approved" | "digest_mismatch" | "self_approval" | "unauthenticated" | "forbidden" | "conflict" | "upstream" | "internal";
             message: string;
+            /** @description Correlates with the server log entry for this error. */
+            request_id?: string;
         };
         /** @enum {string} */
         Format: "terraform" | "npm" | "oci" | "raw";
