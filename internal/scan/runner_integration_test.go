@@ -83,7 +83,7 @@ func TestEnqueuedScanJobStoresVerifiedVerdict(t *testing.T) {
 	if err := VerifyVerdict(pub, sink.vs[0]); err != nil {
 		t.Fatal(err)
 	}
-	if sink.vs[0].Verdict.Status != core.VerdictPass {
-		t.Fatalf("status %s", sink.vs[0].Verdict.Status)
+	if sink.vs[0].Status != core.VerdictPass {
+		t.Fatalf("status %s", sink.vs[0].Status)
 	}
 }

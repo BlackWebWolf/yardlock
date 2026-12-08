@@ -13,13 +13,89 @@ servers:
   - url: /api/v1
 security:
   - bearer: []
+  - session: []
 tags:
+  - name: session
   - name: packages
   - name: requests
   - name: feeds
   - name: audit
 
 paths:
+  /me:
+    get:
+      tags: [session]
+      operationId: getMe
+      description: The authenticated caller. 401 (code unauthenticated) when there is no valid session or token.
+      responses:
+        '200':
+          description: Current principal
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        '401': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /auth/login:
+    servers: [ { url: / } ]
+    get:
+      tags: [session]
+      operationId: login
+      security: []
+      description: >-
+        Starts the OIDC authorization-code flow (PKCE, state, nonce in a short-lived HttpOnly cookie)
+        and redirects to the IdP. `return_to` is kept in that cookie and used after the callback.
+      parameters:
+        - name: return_to
+          in: query
+          description: >-
+            Same-origin relative path to land on after login. Must start with a single "/" and not "//"
+            or "/\", and contain no scheme or host; anything else is ignored and "/" is used.
+          schema: { type: string, pattern: '^/(?![/\\])', default: / }
+      responses:
+        '302':
+          description: Redirect to the IdP authorization endpoint
+          headers:
+            Location: { schema: { type: string } }
+        default: { $ref: '#/components/responses/Error' }
+
+  /auth/callback:
+    servers: [ { url: / } ]
+    get:
+      tags: [session]
+      operationId: loginCallback
+      security: []
+      description: OIDC redirect URI. Verifies state, PKCE and nonce, sets the session cookie and redirects to return_to.
+      parameters:
+        - { name: code, in: query, required: true, schema: { type: string } }
+        - { name: state, in: query, required: true, schema: { type: string } }
+      responses:
+        '302':
+          description: Logged in; redirect to the validated return_to (default "/")
+          headers:
+            Location: { schema: { type: string } }
+            Set-Cookie: { schema: { type: string }, description: yardlock_session (HttpOnly, Secure, SameSite=Lax) }
+        '401': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /auth/logout:
+    servers: [ { url: / } ]
+    post:
+      tags: [session]
+      operationId: logout
+      description: >-
+        Clears the session cookie. Cookie-authenticated, so it requires the X-Yardlock-CSRF header (ADR 0008).
+        Idempotent: succeeds without a session too.
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      responses:
+        '204':
+          description: Logged out
+          headers:
+            Set-Cookie: { schema: { type: string }, description: Expires yardlock_session }
+        '403': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
   /packages:
     get:
       tags: [packages]
@@ -306,8 +382,20 @@ components:
       type: http
       scheme: bearer
       description: OIDC access token, GitLab CI job JWT, or static API token.
+    session:
+      type: apiKey
+      in: cookie
+      name: yardlock_session
+      description: >-
+        Browser session set by /auth/callback. Every state-changing request (POST/PUT/PATCH/DELETE)
+        authenticated by this cookie must carry the X-Yardlock-CSRF header, else 403 code forbidden (ADR 0008).
 
   parameters:
+    CSRF:
+      name: X-Yardlock-CSRF
+      in: header
+      description: Required on cookie-authenticated state-changing requests (ADR 0008); any non-empty value, the UI sends "1".
+      schema: { type: string, minLength: 1 }
     Limit:
       name: limit
       in: query
@@ -364,6 +452,19 @@ components:
         subject: { type: string }
         display: { type: string }
         kind: { type: string, enum: [user, pipeline, token, system] }
+
+    Me:
+      type: object
+      required: [subject, kind, groups, approver_feeds]
+      properties:
+        subject: { type: string }
+        display: { type: string }
+        kind: { type: string, enum: [user, pipeline, token, system] }
+        groups: { type: array, items: { type: string }, description: IdP groups / roles of the caller. }
+        approver_feeds:
+          type: array
+          items: { type: string }
+          description: Feeds whose approver_groups intersect groups; the caller may approve or promote into these.
 
     Package:
       type: object
@@ -430,6 +531,7 @@ components:
         until: { type: [string, 'null'], format: date-time }
         expires_at: { type: [string, 'null'], format: date-time }
         reasons: { type: array, items: { type: string } }
+        rule_ids: { type: array, items: { type: string } }
 
     RequestItem:
       type: object
@@ -471,12 +573,20 @@ components:
       required: [version_id, scanner, status, started_at, finished_at]
       properties:
         version_id: { type: integer, format: int64 }
+        digest: { type: [string, 'null'], description: Pinned version digest the scan ran against; signed. }
         scanner: { type: string }
-        status: { type: string, enum: [pass, warn, fail, error] }
+        status:
+          type: string
+          enum: [pass, warn, fail, error]
+          description: "Policy mapping (ADR 0006): fail -> reject, warn/error -> needs_review, pass -> eligible for other rules."
         summary: { type: string }
         findings: { type: array, items: { $ref: '#/components/schemas/Finding' } }
         started_at: { type: string, format: date-time }
         finished_at: { type: string, format: date-time }
+        key_id: { type: [string, 'null'], description: "Scan worker key, \"ed25519:\" + hex(SHA-256(pub)[:8])." }
+        signed_at: { type: [string, 'null'], format: date-time }
+        signature: { type: [string, 'null'], contentEncoding: base64, description: Ed25519 over the JCS signing bytes (ADR 0006); null = unsigned, treated as error. }
+        signature_valid: { type: boolean, description: Verified by the gateway against the configured scan keys when served. }
 
     Decision:
       type: object
@@ -538,6 +648,7 @@ components:
         promotes_from: { type: [string, 'null'], description: Source feed name for promotion. }
         promotion_mode: { type: string, enum: [manual, auto] }
         promotion_min_age_seconds: { type: integer, format: int64, description: For auto promotion. }
+        approver_groups: { type: array, items: { type: string }, description: Groups allowed to approve or promote into this feed; empty = nobody. }
         created_at: { type: string, format: date-time }
 
     AuditEvent:
