@@ -15,6 +15,11 @@
 | Auth | OIDC for people, GitLab CI job JWT for pipelines, static API tokens for CLI |
 | Licence | Apache-2.0 |
 | Comments | Few; one-line "why" only for real traps. Rationale goes in commit/MR text |
+| Version expiry | `expired` is a global state: one `versions.expires_at` (explicit, else earliest default TTL of the target feeds); at expiry the version leaves every feed. Feed rows have no own expiry (ADR 0004) |
+| Feed promotion | Feeds have optional `promotes_from`; promoting an approved version from the source feed is one action, no re-scan/review, recorded as Decision kind `promotion`; manual or auto (min age, no new findings); direct approval still allowed. Seed: staging <- sandbox, prod <- staging (ADR 0007) |
+| Batch requests | Target feeds live on the request and are shared by all items; decisions and item status are per item, so rejecting one item does not block others |
+| Audit hash | `hash = SHA-256(prev_hash \|\| JCS(event without hash fields))`, JCS = RFC 8785 (ADR 0005; implemented in T12) |
+| Default expiry | prod/staging 365 days, sandbox 30 days; sandbox has no release-age gate |
 
 ## Agent rules
 - One task = one branch `t<ID>-<slug>`, commits on that branch only. Never push, never touch `main`.

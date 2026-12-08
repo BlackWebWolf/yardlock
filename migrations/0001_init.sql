@@ -24,10 +24,13 @@ CREATE TABLE versions (
     discovered_at         timestamptz NOT NULL DEFAULT now(),
     digest_pinned_at      timestamptz,
     state_changed_at      timestamptz NOT NULL DEFAULT now(),
+    -- Global approval expiry (ADR 0004); set on approve, NULL = never. Feeds have no own expiry.
+    expires_at            timestamptz,
     UNIQUE (format, package_id, version),
     CHECK ((digest IS NULL) = (digest_pinned_at IS NULL))
 );
 CREATE INDEX versions_state_idx ON versions (state);
+CREATE INDEX versions_expiry_idx ON versions (expires_at) WHERE state = 'approved';
 CREATE INDEX versions_digest_idx ON versions (digest);
 
 -- Pinned digest is immutable once set; transitions are validated in Go (core.AllowedTransition).
@@ -64,18 +67,27 @@ CREATE TABLE feeds (
     name                 text NOT NULL UNIQUE CHECK (name ~ '^[a-z][a-z0-9-]{0,62}$'),
     min_release_age      interval NOT NULL DEFAULT interval '7 days',
     default_approval_ttl interval,
-    created_at           timestamptz NOT NULL DEFAULT now()
+    -- Promotion (ADR 0007): a version approved in promotes_from can be promoted here without re-scan/review.
+    promotes_from        bigint REFERENCES feeds (id),
+    promotion_mode       text NOT NULL DEFAULT 'manual' CHECK (promotion_mode IN ('manual', 'auto')),
+    promotion_min_age    interval NOT NULL DEFAULT interval '0',
+    created_at           timestamptz NOT NULL DEFAULT now(),
+    CHECK (promotes_from IS DISTINCT FROM id),
+    CHECK (promotion_mode = 'manual' OR promotes_from IS NOT NULL)
 );
 INSERT INTO feeds (name, min_release_age, default_approval_ttl) VALUES
     ('prod',    interval '7 days', interval '365 days'),
     ('staging', interval '7 days', interval '365 days'),
     ('sandbox', interval '0',      interval '30 days');
+UPDATE feeds SET promotes_from = (SELECT id FROM feeds WHERE name = 'sandbox') WHERE name = 'staging';
+UPDATE feeds SET promotes_from = (SELECT id FROM feeds WHERE name = 'staging') WHERE name = 'prod';
 
 CREATE TABLE requests (
     id            bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     requester     text NOT NULL,
     requester_display text NOT NULL DEFAULT '',
     reason        text NOT NULL DEFAULT '',
+    -- Shared by all items; a mixed-feed batch is two requests.
     feeds         text[] NOT NULL CHECK (cardinality(feeds) > 0),
     status        text NOT NULL DEFAULT 'open' CHECK (status IN (
         'open', 'scanning', 'needs_review', 'decided', 'cancelled')),
@@ -89,6 +101,8 @@ CREATE TABLE request_items (
     id              bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     request_id      bigint NOT NULL REFERENCES requests (id),
     version_id      bigint NOT NULL REFERENCES versions (id),
+    -- Per-item decision state: rejecting one item never blocks the others.
+    status          text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
     outcome         text CHECK (outcome IN ('auto_approve', 'needs_review', 'reject', 'hold')),
     outcome_until   timestamptz,
     outcome_reasons text[] NOT NULL DEFAULT '{}',
@@ -112,14 +126,17 @@ CREATE TABLE decisions (
     id               bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     request_item_id  bigint REFERENCES request_items (id),
     version_id       bigint NOT NULL REFERENCES versions (id),
-    kind             text NOT NULL CHECK (kind IN ('approve', 'reject', 'revoke')),
+    kind             text NOT NULL CHECK (kind IN ('approve', 'reject', 'revoke', 'promotion')),
     decider          text NOT NULL,
     decider_kind     text NOT NULL CHECK (decider_kind IN ('user', 'pipeline', 'token', 'system')),
     feeds            text[] NOT NULL DEFAULT '{}',
+    source_feed      text,
     reason           text NOT NULL DEFAULT '',
     expires_at       timestamptz,
     decided_at       timestamptz NOT NULL DEFAULT now(),
-    CHECK (kind = 'revoke' OR request_item_id IS NOT NULL)
+    CHECK (kind IN ('revoke', 'promotion') OR request_item_id IS NOT NULL),
+    CHECK ((kind = 'promotion') = (source_feed IS NOT NULL)),
+    CHECK (kind <> 'promotion' OR cardinality(feeds) = 1)
 );
 CREATE INDEX decisions_version_idx ON decisions (version_id);
 
@@ -128,10 +145,8 @@ CREATE TABLE feed_versions (
     version_id   bigint NOT NULL REFERENCES versions (id),
     decision_id  bigint NOT NULL REFERENCES decisions (id),
     approved_at  timestamptz NOT NULL DEFAULT now(),
-    expires_at   timestamptz,
     revoked_at   timestamptz,
-    PRIMARY KEY (feed_id, version_id),
-    CHECK (expires_at IS NULL OR expires_at > approved_at)
+    PRIMARY KEY (feed_id, version_id)
 );
 CREATE INDEX feed_versions_version_idx ON feed_versions (version_id);
 
@@ -160,7 +175,8 @@ CREATE TABLE findings (
 );
 CREATE INDEX findings_run_idx ON findings (scan_run_id);
 
--- Append-only, hash-chained. hash = sha256(prev_hash || canonical event JSON), computed in Go.
+-- Append-only, hash-chained (ADR 0005): hash = SHA-256(prev_hash || JCS(event without prev_hash/hash)),
+-- JCS = RFC 8785; computed in Go.
 CREATE TABLE audit_events (
     seq        bigint PRIMARY KEY CHECK (seq > 0),
     at         timestamptz NOT NULL,
