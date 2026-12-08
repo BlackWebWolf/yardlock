@@ -1,0 +1,39 @@
+---
+# Source: shop/templates/deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shop
+spec:
+  template:
+    spec:
+      initContainers:
+        - name: migrate
+          image: registry.k8s.io/busybox:1.36
+      containers:
+        - name: app
+          image: ghcr.io/acme/shop@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+        - name: sidecar
+          image: quay.io/prometheus/node-exporter:v1.8.2
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: nightly
+spec:
+  schedule: "0 1 * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          containers:
+            - name: job
+              image: ghcr.io/acme/shop@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+            - name: shell
+              image: alpine
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: empty
+---
