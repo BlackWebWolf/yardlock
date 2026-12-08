@@ -152,6 +152,6 @@ func (a *Adapter) small(ctx context.Context, u string) ([]byte, error) {
 }
 
 // FilterMetadata is a no-op: raw packages have no upstream metadata document.
-func (a *Adapter) FilterMetadata(_ context.Context, _ core.PackageRef, raw []byte, _ []core.Version) ([]byte, error) {
+func (a *Adapter) FilterMetadata(_ context.Context, _ string, _ core.PackageRef, raw []byte, _ []core.Version) ([]byte, error) {
 	return raw, nil
 }

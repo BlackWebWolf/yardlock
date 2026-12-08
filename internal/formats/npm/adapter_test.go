@@ -189,10 +189,10 @@ func TestFilterMetadataNeedsFeed(t *testing.T) {
 	ad := npm.New(core.AdapterDeps{}, npm.Config{BaseURL: base})
 	ref := core.PackageRef{Format: core.FormatNPM, Name: "tiny"}
 	doc := build("tiny", nil, "1.0.0")
-	if _, err := ad.FilterMetadata(context.Background(), ref, doc, approvedOf("1.0.0")); !errors.Is(err, core.ErrInvalid) {
+	if _, err := ad.FilterMetadata(context.Background(), "", ref, doc, approvedOf("1.0.0")); !errors.Is(err, core.ErrInvalid) {
 		t.Fatalf("err = %v", err)
 	}
-	if _, err := ad.FilterMetadata(npm.WithFeed(context.Background(), "prod"), ref, doc, approvedOf("1.0.0")); err != nil {
+	if _, err := ad.FilterMetadata(context.Background(), "prod", ref, doc, approvedOf("1.0.0")); err != nil {
 		t.Fatal(err)
 	}
 }

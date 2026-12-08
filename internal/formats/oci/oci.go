@@ -90,7 +90,7 @@ func (a *Adapter) Mount(r core.Router) {
 }
 
 // FilterMetadata is not used: tag lists are rendered from the catalog per request.
-func (*Adapter) FilterMetadata(context.Context, core.PackageRef, []byte, []core.Version) ([]byte, error) {
+func (*Adapter) FilterMetadata(context.Context, string, core.PackageRef, []byte, []core.Version) ([]byte, error) {
 	return nil, fmt.Errorf("%w: oci metadata is rendered from the catalog", core.ErrInvalid)
 }
 

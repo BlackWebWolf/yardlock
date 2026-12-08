@@ -22,12 +22,10 @@ easy to forget and fails only at runtime.
   answers 401 with `WWW-Authenticate: Bearer realm=<base>/v2/token` and the Docker token handshake
   runs at `/v2/token`. A name whose first element is not a known feed is `NAME_UNKNOWN`.
 - `FilterMetadata` will receive the feed explicitly (the `core.Feed` or its name as a parameter),
-  replacing `npm.WithFeed`. This is a breaking change to `core.FormatAdapter`, scheduled after the
-  OCI upstream task (T25b) merges so the adapters are changed once.
+  replacing `npm.WithFeed` (removed). This was a breaking change to `core.FormatAdapter`.
 
 ## Consequences
 - One feed is one base URL per format (`https://yardlock.example/prod/npm/`), so moving a project
   from staging to prod is a config change on the client.
 - OCI clients address feeds through the image name, so `prod/` and `staging/` images of the same
   repository are different names to Docker and are cached separately on clients.
-- Until the `FilterMetadata` change lands, callers of the npm adapter must set `npm.WithFeed`.
