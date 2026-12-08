@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -35,11 +36,17 @@ type env struct {
 	key    *ecdsa.PrivateKey
 	issuer string
 	router routers.Router
+	doc    *openapi3.T
 }
 
 type caller func(e *env, r *http.Request)
 
 func newEnv(t *testing.T, cat core.Catalog, hooks Hooks) *env {
+	t.Helper()
+	return newEnvWith(t, Options{Catalog: cat, Hooks: hooks})
+}
+
+func newEnvWith(t *testing.T, o Options) *env {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	noErr(t, err)
@@ -57,15 +64,18 @@ func newEnv(t *testing.T, cat core.Catalog, hooks Hooks) *env {
 	a := &auth.Authenticator{JWT: ver, Tokens: tokens, Sessions: sm}
 
 	r := chi.NewRouter()
-	r.Use(a.Middleware)
-	New(Options{Catalog: cat, Hooks: hooks, Now: func() time.Time { return t0 }}).Mount(r)
+	r.Use(JSONErrors, a.Middleware)
+	if o.Now == nil {
+		o.Now = func() time.Time { return t0 }
+	}
+	New(o).Mount(r)
 
 	doc, err := openapi3.NewLoader().LoadFromData(specBytes(t))
 	noErr(t, err)
 	doc.Servers = openapi3.Servers{{URL: "/api/v1"}}
 	router, err := legacy.NewRouter(doc)
 	noErr(t, err)
-	return &env{t: t, h: r, sm: sm, tokens: tokens, key: key, issuer: jwks.URL, router: router}
+	return &env{t: t, h: r, sm: sm, tokens: tokens, key: key, issuer: jwks.URL, router: router, doc: doc}
 }
 
 func asUser(p core.Principal) caller {
@@ -167,6 +177,23 @@ func (e *env) do(who caller, method, path string, body any, invalidInput ...bool
 	in.Request = mk()
 	rin := &openapi3filter.ResponseValidationInput{RequestValidationInput: in, Status: res.StatusCode, Header: res.Header,
 		Body: io.NopCloser(bytes.NewReader(out)), Options: &openapi3filter.Options{IncludeResponseStatus: true}}
+	if strings.HasPrefix(res.Header.Get("Content-Type"), "application/x-ndjson") {
+		rin.Options.ExcludeResponseBody = true
+		e.validateNDJSON(out)
+	}
 	noErr(e.t, openapi3filter.ValidateResponse(context.Background(), rin), "response %s %s -> %d: %s", method, path, res.StatusCode, out)
 	return result{res.StatusCode, out}
+}
+
+func (e *env) validateNDJSON(body []byte) {
+	e.t.Helper()
+	schema := e.doc.Components.Schemas["AuditEvent"].Value
+	for _, line := range bytes.Split(bytes.TrimSpace(body), []byte("\n")) {
+		if len(line) == 0 {
+			continue
+		}
+		var v any
+		noErr(e.t, json.Unmarshal(line, &v), string(line))
+		noErr(e.t, schema.VisitJSON(v), string(line))
+	}
 }
