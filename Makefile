@@ -58,3 +58,17 @@ helm-lint:
 helm-template:
 	helm template yardlock deploy/helm/yardlock
 	helm template yardlock deploy/helm/yardlock -f deploy/helm/yardlock/ci/full-values.yaml
+
+.PHONY: govulncheck ci-local
+
+GOVULNCHECK_VERSION ?= v1.10.0
+
+govulncheck:
+	go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) -tags integration ./...
+
+# Local approximation of CI: unit + lint + licences, then whatever optional tooling is present.
+# integration/e2e need Docker; e2e/scanners also need terraform, trivy, osv-scanner on PATH (tests skip otherwise).
+ci-local: lint licenses test
+	@if docker info >/dev/null 2>&1 || [ -S "$(COLIMA_SOCK)" ]; then $(MAKE) test-integration; else echo "ci-local: no Docker, skipping integration"; fi
+	go test -tags "integration e2e scanners" ./internal/formats/... ./internal/scan/...
+	$(MAKE) govulncheck

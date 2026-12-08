@@ -11,3 +11,11 @@ Docs describe the target behaviour of the code in this repo. Current gaps, marke
 - `yardlock serve` currently mounts health, metrics and the auth/session routes only. Wiring the format adapters (`/{feed}/terraform|npm|oci|raw/...`), the REST API from `api/openapi.yaml` and the DB-backed token store into `serve` is planned.
 - `yardlock migrate` and `yardlock worker` do not exist yet. Existing commands: `version`, `serve`, `audit verify`.
 - Every client-facing error carries the request URL (`X-Yardlock-Request-URL` header and `request_url` in the body where the format has a body).
+
+## CI
+
+- `ci.yml`: lint, licences, unit tests. `ui.yml` / `image.yml`: web and image builds.
+- `linux-ci.yml` (ubuntu-24.04, actions pinned by SHA): `integration` (`go test -tags integration -race ./...`, testcontainers via the runner's Docker), `e2e` (`-tags "integration e2e scanners"` with terraform, Node 22, trivy and osv-scanner), `govulncheck`. `e2e` and `govulncheck` also run nightly (03:17 UTC).
+- Tool pins live in the workflow `env:` block. Terraform's `SHA256SUMS` is GPG-verified against the pinned HashiCorp key fingerprint; trivy and osv-scanner are checked against pinned SHA256. To bump, change version and checksum together (take checksums from the upstream release's checksum file).
+- The terraform `init` e2e test skips on macOS (Go ignores `SSL_CERT_FILE`), so Linux CI is the only place it runs.
+- `make ci-local` runs lint, licences, unit tests, integration (if Docker/colima is up), e2e/scanner tests (skipping missing tools) and govulncheck.
