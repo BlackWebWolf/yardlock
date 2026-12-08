@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
@@ -97,8 +98,13 @@ func (l *OIDCLogin) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	verifier := oauth2.GenerateVerifier()
+	flow := state + "." + nonce + "." + verifier
+	if rt := SafeReturnTo(r.URL.Query().Get("return_to")); rt != "/" {
+		enc := base64.RawURLEncoding
+		flow += "." + enc.EncodeToString([]byte(rt)) + "." + enc.EncodeToString(macSign(l.cfg.Sessions.Key, []byte(state+"\x00"+rt)))
+	}
 	http.SetCookie(w, &http.Cookie{
-		Name: l.flowCookieName(), Value: state + "." + nonce + "." + verifier, Path: "/", MaxAge: 600,
+		Name: l.flowCookieName(), Value: flow, Path: "/", MaxAge: 600,
 		HttpOnly: true, Secure: l.cfg.Sessions.Secure, SameSite: http.SameSiteLaxMode,
 	})
 	url := l.oauth.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier))
@@ -106,7 +112,7 @@ func (l *OIDCLogin) Login(w http.ResponseWriter, r *http.Request) {
 }
 
 func (l *OIDCLogin) Callback(w http.ResponseWriter, r *http.Request) {
-	p, err := l.complete(r)
+	p, returnTo, err := l.complete(r)
 	http.SetCookie(w, &http.Cookie{
 		Name: l.flowCookieName(), Path: "/", MaxAge: -1, HttpOnly: true,
 		Secure: l.cfg.Sessions.Secure, SameSite: http.SameSiteLaxMode,
@@ -120,19 +126,42 @@ func (l *OIDCLogin) Callback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	http.Redirect(w, r, "/", http.StatusFound)
+	http.Redirect(w, r, returnTo, http.StatusFound)
 }
 
-func (l *OIDCLogin) complete(r *http.Request) (core.Principal, error) {
+// complete returns the principal and the return_to stored in the flow cookie.
+func (l *OIDCLogin) complete(r *http.Request) (core.Principal, string, error) {
 	c, err := r.Cookie(l.flowCookieName())
 	if err != nil {
-		return core.Principal{}, errors.New("auth: missing flow cookie")
+		return core.Principal{}, "", errors.New("auth: missing flow cookie")
 	}
 	parts := strings.Split(c.Value, ".")
-	if len(parts) != 3 {
-		return core.Principal{}, ErrInvalidToken
+	if len(parts) != 3 && len(parts) != 5 {
+		return core.Principal{}, "", ErrInvalidToken
 	}
 	state, nonce, verifier := parts[0], parts[1], parts[2]
+	returnTo := "/"
+	if len(parts) == 5 {
+		var ok bool
+		if returnTo, ok = l.flowReturnTo(state, parts[3], parts[4]); !ok {
+			return core.Principal{}, "", ErrInvalidToken
+		}
+	}
+	p, err := l.verifyCallback(r, state, nonce, verifier)
+	return p, returnTo, err
+}
+
+func (l *OIDCLogin) flowReturnTo(state, rtEnc, macEnc string) (string, bool) {
+	enc := base64.RawURLEncoding
+	rt, err1 := enc.DecodeString(rtEnc)
+	mac, err2 := enc.DecodeString(macEnc)
+	if err1 != nil || err2 != nil || !hmac.Equal(mac, macSign(l.cfg.Sessions.Key, []byte(state+"\x00"+string(rt)))) {
+		return "", false
+	}
+	return SafeReturnTo(string(rt)), true
+}
+
+func (l *OIDCLogin) verifyCallback(r *http.Request, state, nonce, verifier string) (core.Principal, error) {
 	q := r.URL.Query()
 	if state == "" || nonce == "" || verifier == "" || subtle.ConstantTimeCompare([]byte(state), []byte(q.Get("state"))) != 1 {
 		return core.Principal{}, errors.New("auth: state mismatch")

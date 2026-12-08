@@ -20,6 +20,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
+	"github.com/BlackWebWolf/yardlock/internal/auth"
 	"github.com/BlackWebWolf/yardlock/internal/core"
 )
 
@@ -32,6 +33,8 @@ type Options struct {
 	RequestTimeout  time.Duration
 	ShutdownTimeout time.Duration
 	Logger          *slog.Logger
+	// Auth, when set, mounts the session routes (/auth/*, /api/v1/me).
+	Auth *auth.Routes
 }
 
 type Server struct {
@@ -78,6 +81,9 @@ func New(opts Options) *Server {
 		_, _ = w.Write([]byte("ok\n"))
 	})
 	r.Get("/readyz", s.readyz)
+	if opts.Auth != nil {
+		opts.Auth.Mount(r)
+	}
 	return s
 }
 

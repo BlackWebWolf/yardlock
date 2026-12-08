@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/base64"
 	"log/slog"
 	"testing"
 	"time"
@@ -8,6 +9,19 @@ import (
 
 func env(m map[string]string) func(string) string {
 	return func(k string) string { return m[k] }
+}
+
+func b64key(n int) string { return base64.StdEncoding.EncodeToString(make([]byte, n)) }
+
+func oidcEnv(over map[string]string) map[string]string {
+	m := map[string]string{
+		"YARDLOCK_OIDC_ISSUER": "https://idp.example", "YARDLOCK_OIDC_CLIENT_ID": "c", "YARDLOCK_OIDC_CLIENT_SECRET": "sec",
+		"YARDLOCK_PUBLIC_URL": "https://y.example", "YARDLOCK_SESSION_KEY": b64key(32),
+	}
+	for k, v := range over {
+		m[k] = v
+	}
+	return m
 }
 
 func TestLoad(t *testing.T) {
@@ -36,7 +50,44 @@ func TestLoad(t *testing.T) {
 		{name: "bad duration", env: map[string]string{"YARDLOCK_SHUTDOWN_TIMEOUT": "-1s"}, wantErr: true},
 		{name: "oidc partial", env: map[string]string{"YARDLOCK_OIDC_ISSUER": "https://x"}, wantErr: true},
 		{name: "ci partial", env: map[string]string{"YARDLOCK_CI_JWT_AUDIENCE": "a"}, wantErr: true},
-		{name: "oidc full", env: map[string]string{"YARDLOCK_OIDC_ISSUER": "https://x", "YARDLOCK_OIDC_CLIENT_ID": "c"}},
+		{name: "oidc full", env: oidcEnv(nil), check: func(t *testing.T, c Config) {
+			if c.OIDCClientSecret != "sec" || c.PublicURL != "https://y.example" || len(c.SessionKey) != 32 || c.SessionTTL != 8*time.Hour || c.OIDCGroupsClaim != "groups" {
+				t.Fatalf("unexpected: %+v", c)
+			}
+		}},
+		{name: "oidc needs secret", env: oidcEnv(map[string]string{"YARDLOCK_OIDC_CLIENT_SECRET": ""}), wantErr: true},
+		{name: "oidc needs session key", env: oidcEnv(map[string]string{"YARDLOCK_SESSION_KEY": ""}), wantErr: true},
+		{name: "oidc needs public url", env: oidcEnv(map[string]string{"YARDLOCK_PUBLIC_URL": ""}), wantErr: true},
+		{name: "public url trailing slash trimmed", env: oidcEnv(map[string]string{"YARDLOCK_PUBLIC_URL": "https://y.example/"}), check: func(t *testing.T, c Config) {
+			if c.PublicURL != "https://y.example" {
+				t.Fatal(c.PublicURL)
+			}
+		}},
+		{name: "public url with path", env: oidcEnv(map[string]string{"YARDLOCK_PUBLIC_URL": "https://y.example/app"}), wantErr: true},
+		{name: "public url bad scheme", env: oidcEnv(map[string]string{"YARDLOCK_PUBLIC_URL": "ftp://y.example"}), wantErr: true},
+		{name: "short session key", env: oidcEnv(map[string]string{"YARDLOCK_SESSION_KEY": b64key(16)}), wantErr: true},
+		{name: "non-base64 session key", env: oidcEnv(map[string]string{"YARDLOCK_SESSION_KEY": "!!!"}), wantErr: true},
+		{name: "rotation keys", env: oidcEnv(map[string]string{"YARDLOCK_SESSION_KEYS_PREVIOUS": b64key(32) + ", " + b64key(40)}), check: func(t *testing.T, c Config) {
+			if len(c.SessionKeysPrevious) != 2 || len(c.SessionKeysPrevious[1]) != 40 {
+				t.Fatalf("%+v", c.SessionKeysPrevious)
+			}
+		}},
+		{name: "short previous key", env: oidcEnv(map[string]string{"YARDLOCK_SESSION_KEYS_PREVIOUS": b64key(8)}), wantErr: true},
+		{name: "previous key without current", env: map[string]string{"YARDLOCK_SESSION_KEYS_PREVIOUS": b64key(32)}, wantErr: true},
+		{name: "session ttl too long", env: oidcEnv(map[string]string{"YARDLOCK_SESSION_TTL": "25h"}), wantErr: true},
+		{name: "session ttl ok", env: oidcEnv(map[string]string{"YARDLOCK_SESSION_TTL": "2h"}), check: func(t *testing.T, c Config) {
+			if c.SessionTTL != 2*time.Hour {
+				t.Fatal(c.SessionTTL)
+			}
+		}},
+		{name: "ci needs namespaces", env: map[string]string{"YARDLOCK_CI_JWT_ISSUER": "https://gl", "YARDLOCK_CI_JWT_AUDIENCE": "a"}, wantErr: true},
+		{name: "ci with namespaces", env: map[string]string{
+			"YARDLOCK_CI_JWT_ISSUER": "https://gl", "YARDLOCK_CI_JWT_AUDIENCE": "a", "YARDLOCK_CI_JWT_NAMESPACES": " g1 , g2/sub,,",
+		}, check: func(t *testing.T, c Config) {
+			if len(c.CIJWTNamespaces) != 2 || c.CIJWTNamespaces[0] != "g1" || c.CIJWTNamespaces[1] != "g2/sub" {
+				t.Fatalf("%q", c.CIJWTNamespaces)
+			}
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
