@@ -486,6 +486,30 @@ func testExpiry(t *testing.T, h *harness) {
 		t.Fatalf("explicit expiry = %v", got.ExpiresAt)
 	}
 
+	// F28: an explicit expiry is clamped to the feed default, also when the version is already approved
+	over := h.now.Add(400 * 24 * time.Hour)
+	again := must(h.cat.CreateRequest(ctx, core.Request{Requester: requester, Feeds: []string{"prod"},
+		Items: []core.RequestItem{{VersionID: both.ID}}}))
+	d := must(h.cat.RecordDecision(ctx, core.Decision{RequestItemID: again.Items[0].ID, VersionID: both.ID,
+		Kind: core.DecisionApprove, Decider: reviewer, Feeds: []string{"prod"}, ExpiresAt: &over}))
+	if want := h.now.Add(365 * 24 * time.Hour); d.ExpiresAt == nil || !d.ExpiresAt.Equal(want) {
+		t.Fatalf("already-approved explicit expiry = %v, want clamp to %v", d.ExpiresAt, want)
+	}
+	capped := h.version("1.4.0")
+	h.setState(capped, core.StateNeedsReview)
+	cap := h.now.Add(200 * 24 * time.Hour)
+	capReq := must(h.cat.CreateRequest(ctx, core.Request{Requester: requester, Feeds: []string{"prod"}, ExpiresAt: &cap,
+		Items: []core.RequestItem{{VersionID: capped.ID}}}))
+	long := h.now.Add(300 * 24 * time.Hour)
+	res := must(h.cat.Decide(ctx, core.DecideInput{RequestID: capReq.ID, Kind: core.DecisionApprove, Decider: reviewer,
+		Feeds: []string{"prod"}, ExpiresAt: &long, Reason: "ok", At: h.now}))
+	if got := res.Items[0].Decision.ExpiresAt; got == nil || !got.Equal(cap) {
+		t.Fatalf("request cap not applied to explicit expiry: %v", got)
+	}
+	if got := must(h.cat.GetVersionByID(ctx, capped.ID)); got.ExpiresAt == nil || !got.ExpiresAt.Equal(cap) {
+		t.Fatalf("version expiry = %v, want %v", got.ExpiresAt, cap)
+	}
+
 	// version with no expiry never lapses
 	forever := h.approve("1.3.0", "prod")
 	h.exec(`UPDATE versions SET expires_at = NULL WHERE id = $1`, forever.ID)

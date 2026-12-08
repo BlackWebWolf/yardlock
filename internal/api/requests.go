@@ -413,6 +413,16 @@ func (a *API) decide(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, err)
 		return
 	}
+	if b.ExpiresAt != nil {
+		bound := core.DefaultExpiry(now, scoped)
+		if req.ExpiresAt != nil && (bound == nil || req.ExpiresAt.Before(*bound)) {
+			bound = req.ExpiresAt
+		}
+		if bound != nil && b.ExpiresAt.After(*bound) {
+			a.fail(w, r, badRequest("expires_at exceeds the feeds' default approval period or the request's expiry"))
+			return
+		}
+	}
 	ids := make([]core.ID, len(b.ItemIDs))
 	for i, id := range b.ItemIDs {
 		ids[i] = core.ID(id)
