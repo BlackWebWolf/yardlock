@@ -1,0 +1,173 @@
+package vuln
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/BlackWebWolf/yardlock/internal/core"
+)
+
+func copyTo(ctx context.Context, a core.Artifact, f core.VersionFile, dst string) error {
+	rc, err := a.Open(ctx, f)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rc.Close() }()
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		return err
+	}
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, rc); err != nil {
+		_ = out.Close()
+		return err
+	}
+	return out.Close()
+}
+
+// stageNPM unpacks the package tarball under dir/pkg and writes a lockfile naming the
+// package itself under dir/self, so the scanners judge this exact version.
+func stageNPM(ctx context.Context, a core.Artifact, dir string, maxBytes int64) error {
+	var tgz *core.VersionFile
+	for i, f := range a.Files {
+		if strings.HasSuffix(f.Path, ".tgz") || strings.HasSuffix(f.Path, ".tar.gz") {
+			tgz = &a.Files[i]
+			break
+		}
+	}
+	if tgz == nil {
+		return fmt.Errorf("%w: no npm tarball in artifact", core.ErrInvalid)
+	}
+	rc, err := a.Open(ctx, *tgz)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rc.Close() }()
+	if err := untar(rc, filepath.Join(dir, "pkg"), maxBytes); err != nil {
+		return err
+	}
+	return writeSelfLock(filepath.Join(dir, "self"), a.Version.Ref.Name, a.Version.Name)
+}
+
+func untar(r io.Reader, dst string, maxBytes int64) error {
+	gz, err := gzip.NewReader(r)
+	if err != nil {
+		return fmt.Errorf("npm tarball: %w", err)
+	}
+	defer func() { _ = gz.Close() }()
+	if err := os.MkdirAll(dst, 0o700); err != nil {
+		return err
+	}
+	tr := tar.NewReader(gz)
+	var total int64
+	for n := 0; ; n++ {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("npm tarball: %w", err)
+		}
+		if n >= maxUnpackFiles {
+			return fmt.Errorf("%w: npm tarball has too many entries", core.ErrInvalid)
+		}
+		if !filepath.IsLocal(h.Name) {
+			return fmt.Errorf("%w: npm tarball entry %q escapes the archive", core.ErrInvalid, h.Name)
+		}
+		target := filepath.Join(dst, h.Name)
+		switch h.Typeflag {
+		case tar.TypeDir:
+			if err := os.MkdirAll(target, 0o700); err != nil {
+				return err
+			}
+		case tar.TypeReg:
+			total += h.Size
+			if total > maxBytes {
+				return fmt.Errorf("%w: npm tarball unpacks beyond %d bytes", core.ErrInvalid, maxBytes)
+			}
+			if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+				return err
+			}
+			out, err := os.OpenFile(target, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+			if err != nil {
+				return err
+			}
+			_, err = io.Copy(out, io.LimitReader(tr, h.Size))
+			if cerr := out.Close(); err == nil {
+				err = cerr
+			}
+			if err != nil {
+				return err
+			}
+		}
+	}
+}
+
+func writeSelfLock(dir, name, version string) error {
+	if name == "" || version == "" {
+		return fmt.Errorf("%w: npm version has no name or version", core.ErrInvalid)
+	}
+	lock := map[string]any{
+		"name":            "yardlock-self",
+		"lockfileVersion": 3,
+		"requires":        true,
+		"packages": map[string]any{
+			"":                     map[string]any{"name": "yardlock-self", "dependencies": map[string]string{name: version}},
+			"node_modules/" + name: map[string]any{"version": version},
+		},
+	}
+	b, err := json.Marshal(lock)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "package-lock.json"), b, 0o600)
+}
+
+// stageOCI lays the version's blobs out as an OCI image layout; the manifest is the file
+// whose digest is Version.Name.
+func stageOCI(ctx context.Context, a core.Artifact, dir string) error {
+	var manifest *core.VersionFile
+	for i, f := range a.Files {
+		algo, hex, ok := strings.Cut(string(f.Digest), ":")
+		if !ok || algo == "" || hex == "" || !filepath.IsLocal(algo) || !filepath.IsLocal(hex) || strings.ContainsAny(algo+hex, "/\\") {
+			return fmt.Errorf("%w: bad blob digest %q", core.ErrInvalid, f.Digest)
+		}
+		if err := copyTo(ctx, a, f, filepath.Join(dir, "blobs", algo, hex)); err != nil {
+			return err
+		}
+		if string(f.Digest) == a.Version.Name {
+			manifest = &a.Files[i]
+		}
+	}
+	if manifest == nil {
+		return fmt.Errorf("%w: no manifest blob %s in artifact", core.ErrInvalid, a.Version.Name)
+	}
+	idx, err := json.Marshal(map[string]any{
+		"schemaVersion": 2,
+		"manifests": []map[string]any{{
+			"mediaType": manifest.MediaType,
+			"digest":    string(manifest.Digest),
+			"size":      manifest.Size,
+		}},
+	})
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "index.json"), idx, 0o600); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "oci-layout"), []byte(`{"imageLayoutVersion":"1.0.0"}`), 0o600)
+}
