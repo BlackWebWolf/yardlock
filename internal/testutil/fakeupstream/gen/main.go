@@ -60,7 +60,7 @@ func providerZip(content string) []byte {
 	zw := zip.NewWriter(&b)
 	f, err := zw.CreateHeader(&zip.FileHeader{Name: "terraform-provider-fake", Method: zip.Deflate, Modified: epoch})
 	must(err)
-	fmt.Fprintf(f, "#!/bin/sh\necho fake provider %s\n", content)
+	_, _ = fmt.Fprintf(f, "#!/bin/sh\necho fake provider %s\n", content)
 	must(zw.Close())
 	return b.Bytes()
 }

@@ -134,10 +134,10 @@ func (t *Terraform) file(w http.ResponseWriter, r *http.Request) {
 	if t.Tampered.on(v) && filepath.Ext(name) == ".zip" {
 		b = tamper(b)
 	}
-	w.Write(b)
+	_, _ = w.Write(b)
 }
 
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(v)
+	_ = json.NewEncoder(w).Encode(v)
 }

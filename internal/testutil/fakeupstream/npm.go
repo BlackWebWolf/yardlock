@@ -98,7 +98,7 @@ func (n *NPM) serveTarball(w http.ResponseWriter, r *http.Request, name, file st
 				b = tamper(b)
 			}
 			w.Header().Set("Content-Type", "application/octet-stream")
-			w.Write(b)
+			_, _ = w.Write(b)
 			return
 		}
 	}

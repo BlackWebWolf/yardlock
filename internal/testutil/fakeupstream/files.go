@@ -27,10 +27,10 @@ func NewFiles(tb testing.TB) *Files {
 		if f.Tampered.on(FileName) {
 			b = tamper(b)
 		}
-		w.Write(b)
+		_, _ = w.Write(b)
 	})
 	mux.HandleFunc("GET /"+FileName+".sha256", func(w http.ResponseWriter, r *http.Request) {
-		w.Write(readFixture(tb, f.dir, FileName+".sha256"))
+		_, _ = w.Write(readFixture(tb, f.dir, FileName+".sha256"))
 	})
 	f.Server = httptest.NewServer(mux)
 	f.URL = f.Server.URL
