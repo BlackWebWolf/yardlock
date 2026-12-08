@@ -181,85 +181,127 @@ func TestSmoke(t *testing.T) {
 		t.Fatalf("anonymous npm = %d", code)
 	}
 
-	t.Log("SKIP (no fetch job handler on main yet): ingest runs FetchUpstream directly instead of a JobFetch")
 	keys := map[core.Format]core.VersionKey{
 		core.FormatTerraform: {Ref: core.PackageRef{Format: core.FormatTerraform, Name: fakeupstream.TerraformNamespace + "/" + fakeupstream.TerraformType}, Version: "1.0.0"},
 		core.FormatNPM:       {Ref: core.PackageRef{Format: core.FormatNPM, Name: "tiny-a"}, Version: "1.0.0"},
 		core.FormatOCI:       {Ref: core.PackageRef{Format: core.FormatOCI, Name: ociLogical + "/" + fakeupstream.OCIRepo}, Version: "v1"},
 		core.FormatRaw:       {Ref: core.PackageRef{Format: core.FormatRaw, Name: "acme/tool"}, Version: "1.0.0"},
 	}
-	versions := map[core.Format]core.Version{}
-	var items []map[string]string
-	for f, k := range keys {
-		uv, err := jobs.Adapters[f].FetchUpstream(ctx, k)
-		if err != nil {
-			t.Fatalf("%s fetch: %v", f, err)
-		}
-		v, err := g.Catalog.GetVersion(ctx, core.VersionKey{Ref: k.Ref, Version: uv.Name})
+
+	// Discovery only: a request can name versions the catalog already knows. Terraform and raw have no
+	// metadata crawl yet, and an OCI tag names no version until upstream resolves it to a digest.
+	for _, f := range []core.Format{core.FormatTerraform, core.FormatRaw} {
+		_, err := g.Catalog.UpsertPackage(ctx, keys[f].Ref, "https://upstream.test")
 		must(t, err)
-		if v.Digest == "" {
-			t.Logf("SKIP (%s ingest does not pin versions.digest yet): pinning the first file here", f)
-			must(t, g.Catalog.PinFile(ctx, v.ID, uv.Files[0]))
-			if f == core.FormatTerraform {
-				must(t, g.Catalog.PutFiles(ctx, v.ID, uv.Files[1:]))
-			}
-			v, err = g.Catalog.GetVersionByID(ctx, v.ID)
-			must(t, err)
+		_, err = g.Catalog.DiscoverVersion(ctx, core.Version{Ref: keys[f].Ref, Name: keys[f].Version})
+		must(t, err)
+	}
+	if code, _, _ := call("GET", "/prod/npm/tiny-a", requester, nil); code != 404 && code != 200 {
+		t.Fatalf("npm discovery = %d", code)
+	}
+	uv, err := jobs.Adapters[core.FormatOCI].FetchUpstream(ctx, keys[core.FormatOCI])
+	must(t, err)
+	ociVersion, err := g.Catalog.GetVersion(ctx, core.VersionKey{Ref: keys[core.FormatOCI].Ref, Version: uv.Name})
+	must(t, err)
+
+	createRequest := func(feed string, fs ...core.Format) int64 {
+		t.Helper()
+		var items []map[string]string
+		for _, f := range fs {
+			items = append(items, map[string]string{"format": string(f), "package": keys[f].Ref.Name, "version": keys[f].Version})
 		}
-		versions[f] = v
-		items = append(items, map[string]string{"format": string(f), "package": k.Ref.Name, "version": k.Version})
+		code, b, _ := call("POST", "/api/v1/requests", requester, map[string]any{"items": items, "feeds": []string{feed}, "reason": "smoke " + feed})
+		if code != 201 {
+			t.Fatalf("create %s request = %d %s", feed, code, b)
+		}
+		var created struct {
+			ID int64 `json:"id"`
+		}
+		must(t, json.Unmarshal(b, &created))
+		return created.ID
+	}
+	versionOf := func(f core.Format) core.Version {
+		t.Helper()
+		v, err := g.Catalog.GetVersion(ctx, core.VersionKey{Ref: keys[f].Ref, Version: keys[f].Version})
+		if f == core.FormatOCI {
+			v, err = g.Catalog.GetVersionByID(ctx, ociVersion.ID)
+		}
+		must(t, err)
+		return v
 	}
 
-	code, b, _ := call("POST", "/api/v1/requests", requester, map[string]any{"items": items, "feeds": []string{"prod"}, "reason": "smoke"})
-	if code != 201 {
-		t.Fatalf("create request = %d %s", code, b)
-	}
-	var created struct {
-		ID int64 `json:"id"`
-	}
-	must(t, json.Unmarshal(b, &created))
-
-	t.Log("SKIP (no evaluate pipeline on main yet): driving versions requested -> quarantined -> needs_review via the catalog")
-	for f, v := range versions {
-		for _, step := range [][2]core.VersionState{{core.StateDiscovered, core.StateRequested}, {core.StateRequested, core.StateQuarantined}} {
-			_, err := g.Catalog.Transition(ctx, core.TransitionInput{VersionID: v.ID, From: step[0], To: step[1], Actor: core.Principal{Subject: "system:smoke"}})
-			must(t, err)
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
 		}
-		must(t, g.Queue.Enqueue(ctx, core.Job{Kind: core.JobScan, VersionID: v.ID}, core.EnqueueOpts{}))
-		waitFor(t, string(f)+" scan verdict", func() bool {
-			sv, err := g.Catalog.ListScans(ctx, v.ID)
-			must(t, err)
-			return len(sv) > 0
+		evs, _, _ := g.Catalog.ListAuditEvents(context.WithoutCancel(ctx), core.AuditFilter{Page: core.Page{Limit: 60}})
+		for _, e := range evs {
+			t.Logf("audit %s %s %s %v", e.Action, e.Subject, e.Actor, e.Data)
+		}
+		r, _ := g.Catalog.GetRequest(context.WithoutCancel(ctx), 1)
+		for _, it := range r.Items {
+			t.Logf("item %s %+v", it.Key, it.Outcome)
+		}
+		sv, _ := g.Catalog.ListScans(context.WithoutCancel(ctx), 3)
+		t.Logf("scans %+v", sv)
+	})
+	sandboxReq := createRequest("sandbox", core.FormatTerraform, core.FormatRaw)
+	prodReq := createRequest("prod", core.FormatNPM, core.FormatOCI)
+
+	for _, f := range []core.Format{core.FormatTerraform, core.FormatRaw} {
+		waitFor(t, string(f)+" auto-approved and promoted", func() bool {
+			v := versionOf(f)
+			return v.State == core.StateApproved && !v.BlobsPending
 		})
-		_, err := g.Catalog.Transition(ctx, core.TransitionInput{VersionID: v.ID, From: core.StateQuarantined, To: core.StateNeedsReview, Actor: core.Principal{Subject: "system:smoke"}})
+		sv, err := g.Catalog.ListScans(ctx, versionOf(f).ID)
 		must(t, err)
+		if len(sv) == 0 || sv[0].Status != core.VerdictPass {
+			t.Fatalf("%s scans = %+v", f, sv)
+		}
+	}
+	waitFor(t, "sandbox request decided", func() bool {
+		r, err := g.Catalog.GetRequest(ctx, core.ID(sandboxReq))
+		must(t, err)
+		return r.Status == core.RequestDecided
+	})
+	for _, f := range []core.Format{core.FormatNPM, core.FormatOCI} {
+		waitFor(t, string(f)+" needs review", func() bool { return versionOf(f).State == core.StateNeedsReview })
+		if v := versionOf(f); v.Digest == "" {
+			t.Fatalf("%s digest not pinned", f)
+		}
+	}
+	if r, err := g.Catalog.GetRequest(ctx, core.ID(prodReq)); err != nil || r.Status != core.RequestReview || r.Items[0].Outcome == nil || r.Items[0].Outcome.Kind != core.OutcomeNeedsReview {
+		t.Fatalf("prod request = %+v %v", r, err)
+	}
+	if files, err := g.Catalog.ListFiles(ctx, versionOf(core.FormatTerraform).ID); err != nil || len(files) != 2 {
+		t.Fatalf("terraform files = %v %v", files, err)
 	}
 
-	if code, b, _ := call("POST", fmt.Sprintf("/api/v1/requests/%d/decision", created.ID), requester, map[string]any{"kind": "approve", "reason": "self"}); code != 403 {
+	if code, b, _ := call("POST", fmt.Sprintf("/api/v1/requests/%d/decision", prodReq), requester, map[string]any{"kind": "approve", "reason": "self"}); code != 403 {
 		t.Fatalf("self approval = %d %s", code, b)
 	}
-	if code, b, _ := call("POST", fmt.Sprintf("/api/v1/requests/%d/decision", created.ID), approver, map[string]any{"kind": "approve", "reason": "smoke ok"}); code != 200 {
+	if code, b, _ := call("POST", fmt.Sprintf("/api/v1/requests/%d/decision", prodReq), approver, map[string]any{"kind": "approve", "reason": "smoke ok"}); code != 200 {
 		t.Fatalf("approve = %d %s", code, b)
 	}
-	if code, b, _ := call("GET", fmt.Sprintf("/api/v1/requests/%d", created.ID), approver, nil); code != 200 || !strings.Contains(string(b), "signature_valid\":true") {
+	if code, b, _ := call("GET", fmt.Sprintf("/api/v1/requests/%d", prodReq), approver, nil); code != 200 || !strings.Contains(string(b), "signature_valid\":true") {
 		t.Fatalf("request detail = %d %s", code, b)
 	}
-	for f, v := range versions {
+	for _, f := range []core.Format{core.FormatNPM, core.FormatOCI} {
 		waitFor(t, string(f)+" promote job", func() bool {
-			cur, err := g.Catalog.GetVersionByID(ctx, v.ID)
-			must(t, err)
+			cur := versionOf(f)
 			return cur.State == core.StateApproved && !cur.BlobsPending
 		})
 	}
+	versions := map[core.Format]core.Version{core.FormatOCI: versionOf(core.FormatOCI)}
 
-	tfPath := "/prod/terraform/providers/registry.terraform.io/" + keys[core.FormatTerraform].Ref.Name + "/index.json"
+	tfPath := "/sandbox/terraform/providers/registry.terraform.io/" + keys[core.FormatTerraform].Ref.Name + "/index.json"
 	if code, b, _ := call("GET", tfPath, approver, nil); code != 200 || !strings.Contains(string(b), `"1.0.0"`) {
 		t.Fatalf("terraform index = %d %s", code, b)
 	}
 	if code, b, _ := call("GET", "/prod/npm/tiny-a", requester, nil); code != 200 || !strings.Contains(string(b), `"1.0.0"`) || strings.Contains(string(b), `"2.0.0"`) {
 		t.Fatalf("npm packument = %d %s", code, b)
 	}
-	if code, _, _ := call("GET", "/prod/raw/acme/tool/1.0.0/"+fakeupstream.FileName, requester, nil); code != 200 {
+	if code, _, _ := call("GET", "/sandbox/raw/acme/tool/1.0.0/"+fakeupstream.FileName, requester, nil); code != 200 {
 		t.Fatalf("raw file = %d", code)
 	}
 	ref, err := name.ParseReference(ts.Listener.Addr().String() + "/prod/" + ociLogical + "/" + fakeupstream.OCIRepo + "@" + versions[core.FormatOCI].Name)

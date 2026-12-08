@@ -61,7 +61,7 @@ func Migrate(ctx context.Context, cfg config.Config) error {
 // WorkerOptions are the worker-role seams.
 type WorkerOptions struct {
 	Options
-	// RegisterJobs adds River workers for further default-queue kinds (fetch, evaluate) in the jobs role.
+	// RegisterJobs adds River workers for further default-queue kinds in the jobs role; fetch and evaluate are built in.
 	RegisterJobs func(w *river.Workers, d *Deps, a Adapters) error
 }
 
@@ -172,6 +172,13 @@ func (w *Worker) buildJobs(workers *river.Workers, o WorkerOptions) error {
 		if err := queue.Register(workers, x.kind, x.h); err != nil {
 			return err
 		}
+	}
+	pl, err := w.newPipeline(pol, w.Adapters)
+	if err != nil {
+		return err
+	}
+	if err := pl.Register(workers); err != nil {
+		return err
 	}
 	if o.RegisterJobs != nil {
 		if err := o.RegisterJobs(workers, w.Deps, w.Adapters); err != nil {

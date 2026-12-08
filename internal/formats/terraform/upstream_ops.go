@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/BlackWebWolf/yardlock/internal/core"
@@ -31,20 +32,19 @@ func (a *Adapter) FetchUpstream(ctx context.Context, k core.VersionKey) (core.Up
 		if v.Version != k.Version {
 			continue
 		}
-		var versionID core.ID
+		versionID, err := a.discover(ctx, k)
+		if err != nil {
+			return uv, err
+		}
 		for _, p := range v.Platforms {
 			f, dl, err := a.fetchPlatform(ctx, ns, typ, k.Version, p)
 			if err != nil {
 				return uv, err
 			}
+			f.VersionID = versionID
 			uv.Files = append(uv.Files, f)
 			if a.cfg.Provenance == nil {
 				continue
-			}
-			if versionID == 0 {
-				if versionID, err = a.discover(ctx, k); err != nil {
-					return uv, err
-				}
 			}
 			if err := a.cfg.Provenance.RecordProvenance(ctx, versionID, provenanceInputs(dl)...); err != nil {
 				return uv, fmt.Errorf("record provenance: %w", err)
@@ -56,9 +56,25 @@ func (a *Adapter) FetchUpstream(ctx context.Context, k core.VersionKey) (core.Up
 				}
 			}
 		}
+		if len(uv.Files) == 0 {
+			return uv, fmt.Errorf("%w: %s has no platforms", core.ErrNotFound, k)
+		}
+		if err := a.pin(ctx, versionID, uv.Files); err != nil {
+			return uv, err
+		}
 		return uv, nil
 	}
 	return uv, fmt.Errorf("%w: %s", core.ErrNotFound, k)
+}
+
+// pin sets versions.digest from the primary file, the archive whose name sorts first (platform
+// order from the registry is not stable), and records every archive as a version file.
+func (a *Adapter) pin(ctx context.Context, versionID core.ID, files []core.VersionFile) error {
+	primary := slices.MinFunc(files, func(x, y core.VersionFile) int { return strings.Compare(x.Path, y.Path) })
+	if err := a.deps.Catalog.PinFile(ctx, versionID, primary); err != nil {
+		return err
+	}
+	return a.deps.Catalog.PutFiles(ctx, versionID, files)
 }
 
 func (a *Adapter) discover(ctx context.Context, k core.VersionKey) (core.ID, error) {
