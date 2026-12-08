@@ -64,4 +64,4 @@ plan:
 
 `CI_JOB_JWT_V2` (older GitLab) works too if its `aud` matches; prefer `id_tokens`. Pipeline principals are identified as `gitlab:project/<project_id>`.
 
-Status: the mirror routes exist in `internal/formats/terraform`; mounting them in `yardlock serve` is planned.
+Status: mounted by `yardlock serve` under `/<feed>/terraform/`; every request must authenticate.

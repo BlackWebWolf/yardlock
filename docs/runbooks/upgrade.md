@@ -13,13 +13,13 @@ Prefer digests; they win over tags. The chart `appVersion` is the default tag. T
 
 The chart runs a Job as a `pre-install,pre-upgrade` hook (weight -5, `backoffLimit: 1`, deadline 600 s) with `migrations.command`. If it fails, Helm aborts the upgrade and the old pods keep running. Read the Job log, fix, and rerun `helm upgrade`.
 
-Planned: `yardlock migrate` does not exist yet. The default `migrations.command: ["yardlock", "migrate"]` is a placeholder, so the hook fails until the subcommand lands. The SQL is in `migrations/` (`0001_init.sql`, `0002_contract_gaps.sql`, embedded by `migrations/embed.go`). Until then apply it out of band and set `migrations.enabled=false`.
+`yardlock migrate` applies the embedded SQL in `migrations/` and the River queue migrations; it is idempotent and runs as the pre-install/pre-upgrade hook (`migrations.args`, default `["migrate"]`).
 
 Write migrations expand-then-contract so the previous gateway works against the new schema during the rollout. Roll back by redeploying the old image only if no contracting migration ran.
 
 ## Worker
 
-The scan worker is a separate Deployment (`worker.args`, default `["worker", "--role=scan"]`). Planned: the `worker` subcommand does not exist yet. Upgrade the scanner image together with the gateway so the verdict format and signing key stay compatible.
+The scan worker is a separate Deployment (`worker.args`, default `["worker", "--role=scan"]`) consuming the River `scan` queue; the jobs worker (`jobs.args`, `["worker", "--role=jobs"]`, gateway image) runs periodic jobs, blob promotion and notification delivery. Upgrade the scanner image together with the gateway so the verdict format and signing key stay compatible.
 
 ## Checks
 

@@ -34,24 +34,36 @@ spec:
             - {name: metrics, containerPort: {{ .Values.config.metricsPort }}}
           env:
             {{- include "yardlock.commonEnv" . | nindent 12 }}
-            - {name: YARDLOCK_S3_BUCKET, value: {{ .Values.config.s3.bucket | quote }}}
+            {{- include "yardlock.appEnv" . | nindent 12 }}
+            {{- with .Values.config.webDir }}
+            - {name: YARDLOCK_WEB_DIR, value: {{ . | quote }}}
+            {{- end }}
+            {{- with .Values.config.auditGroups }}
+            - {name: YARDLOCK_AUDIT_GROUPS, value: {{ join "," . | quote }}}
+            {{- end }}
+            - {name: YARDLOCK_OCI_ANONYMOUS_PULL, value: {{ .Values.config.oci.anonymousPull | quote }}}
             {{- if .Values.config.oidc.issuer }}
             - {name: YARDLOCK_OIDC_ISSUER, value: {{ .Values.config.oidc.issuer | quote }}}
             - {name: YARDLOCK_OIDC_CLIENT_ID, value: {{ .Values.config.oidc.clientId | quote }}}
+            - {name: YARDLOCK_OIDC_GROUPS_CLAIM, value: {{ .Values.config.oidc.groupsClaim | quote }}}
+            - name: YARDLOCK_OIDC_CLIENT_SECRET
+              valueFrom: {secretKeyRef: {name: {{ .Values.secrets.oidcClientSecret.name }}, key: {{ .Values.secrets.oidcClientSecret.key }}}}
             {{- end }}
             {{- if .Values.config.ciJwt.issuer }}
             - {name: YARDLOCK_CI_JWT_ISSUER, value: {{ .Values.config.ciJwt.issuer | quote }}}
             - {name: YARDLOCK_CI_JWT_AUDIENCE, value: {{ .Values.config.ciJwt.audience | quote }}}
+            - {name: YARDLOCK_CI_JWT_NAMESPACES, value: {{ join "," (required "config.ciJwt.namespaces is required with config.ciJwt.issuer" .Values.config.ciJwt.namespaces) | quote }}}
             {{- end }}
-            - name: YARDLOCK_DATABASE_DSN
-              valueFrom: {secretKeyRef: {name: {{ .Values.secrets.databaseDsn.name }}, key: {{ .Values.secrets.databaseDsn.key }}}}
-            # Not read by internal/config yet; wired for the auth tasks.
-            - name: YARDLOCK_OIDC_CLIENT_SECRET
-              valueFrom: {secretKeyRef: {name: {{ .Values.secrets.oidcClientSecret.name }}, key: {{ .Values.secrets.oidcClientSecret.key }}, optional: true}}
-            - name: YARDLOCK_SESSION_KEYS
-              valueFrom: {secretKeyRef: {name: {{ .Values.secrets.sessionKeys.name }}, key: {{ .Values.secrets.sessionKeys.key }}, optional: true}}
-            {{- with .Values.config.extraEnv }}
-            {{- toYaml . | nindent 12 }}
+            - name: YARDLOCK_SESSION_KEY
+              valueFrom: {secretKeyRef: {name: {{ .Values.secrets.sessionKey.name }}, key: {{ .Values.secrets.sessionKey.key }}, optional: true}}
+            - name: YARDLOCK_SESSION_KEYS_PREVIOUS
+              valueFrom: {secretKeyRef: {name: {{ .Values.secrets.sessionKeysPrevious.name }}, key: {{ .Values.secrets.sessionKeysPrevious.key }}, optional: true}}
+            {{- if not .Values.config.oci.anonymousPull }}
+            - name: YARDLOCK_OCI_TOKEN_KEY
+              valueFrom: {secretKeyRef: {name: {{ .Values.secrets.ociTokenKey.name }}, key: {{ .Values.secrets.ociTokenKey.key }}}}
+            {{- end }}
+            {{- if .Values.secrets.apiTokens.name }}
+            - {name: YARDLOCK_API_TOKENS_FILE, value: /var/run/yardlock/tokens/tokens.json}
             {{- end }}
           livenessProbe:
             httpGet: {path: /healthz, port: http}
@@ -69,10 +81,19 @@ spec:
           resources: {{- toYaml .Values.gateway.resources | nindent 12 }}
           volumeMounts:
             - {name: tmp, mountPath: /tmp}
+            {{- include "yardlock.appVolumeMounts" . | nindent 12 }}
+            {{- if .Values.secrets.apiTokens.name }}
+            - {name: api-tokens, mountPath: /var/run/yardlock/tokens, readOnly: true}
+            {{- end }}
       terminationGracePeriodSeconds: 45
       volumes:
         - name: tmp
           emptyDir: {sizeLimit: 256Mi}
+        {{- include "yardlock.appVolumes" . | nindent 8 }}
+        {{- with .Values.secrets.apiTokens }}{{ if .name }}
+        - name: api-tokens
+          secret: {secretName: {{ .name }}, defaultMode: 0400, items: [{key: {{ .key }}, path: tokens.json}]}
+        {{- end }}{{ end }}
       {{- with .Values.gateway.nodeSelector }}
       nodeSelector: {{- toYaml . | nindent 8 }}
       {{- end }}

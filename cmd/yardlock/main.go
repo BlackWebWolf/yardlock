@@ -2,70 +2,140 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
+	"strings"
 
-	"github.com/BlackWebWolf/yardlock/internal/auth"
+	"github.com/BlackWebWolf/yardlock/internal/app"
+	"github.com/BlackWebWolf/yardlock/internal/cli"
 	"github.com/BlackWebWolf/yardlock/internal/config"
 	"github.com/BlackWebWolf/yardlock/internal/server"
 )
 
 var version = "dev"
 
+func usage() string {
+	names := []string{"version", "serve", "migrate", "worker --role=scan|jobs", "audit verify"}
+	for _, c := range cli.Commands() {
+		names = append(names, c.Name)
+	}
+	return "usage: yardlock " + strings.Join(names, "|")
+}
+
 func main() {
 	os.Exit(run(os.Args[1:]))
 }
 
 func run(args []string) int {
-	if len(args) == 1 && args[0] == "version" {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, usage())
+		return 2
+	}
+	for _, c := range cli.Commands() {
+		if args[0] == c.Name {
+			return c.Run(context.Background(), args[1:], os.Stdout, os.Stderr)
+		}
+	}
+	var err error
+	switch args[0] {
+	case "version":
 		fmt.Println(version)
 		return 0
-	}
-	if len(args) >= 1 && args[0] == "serve" {
-		if err := serve(); err != nil {
-			fmt.Fprintln(os.Stderr, "serve:", err)
-			return 1
-		}
-		return 0
-	}
-	if len(args) >= 1 && args[0] == "audit" {
+	case "audit":
 		return auditCmd(args[1:], os.Stdout, os.Stderr)
+	case "serve":
+		err = serve()
+	case "migrate":
+		err = migrate()
+	case "worker":
+		role, perr := parseRole(args[1:], os.Stderr)
+		if perr != nil {
+			return 2
+		}
+		err = worker(role)
+	default:
+		fmt.Fprintln(os.Stderr, usage())
+		return 2
 	}
-	fmt.Fprintln(os.Stderr, "usage: yardlock version|serve|audit")
-	return 2
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: %v\n", args[0], err)
+		return 1
+	}
+	return 0
 }
 
-func serve() error {
+func parseRole(args []string, stderr io.Writer) (config.Role, error) {
+	fs := flag.NewFlagSet("worker", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	role := fs.String("role", "", "scan or jobs")
+	if err := fs.Parse(args); err != nil {
+		return "", err
+	}
+	if r := config.Role(*role); r == config.RoleScan || r == config.RoleJobs {
+		return r, nil
+	}
+	err := fmt.Errorf("--role must be scan or jobs")
+	_, _ = fmt.Fprintln(stderr, "worker:", err)
+	return "", err
+}
+
+func setup() (config.Config, *slog.Logger, error) {
 	cfg, err := config.Load(os.Getenv)
 	if err != nil {
-		return err
+		return cfg, nil, err
 	}
 	log := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: cfg.LogLevel}))
 	slog.SetDefault(log)
+	return cfg, log, nil
+}
 
+func migrate() error {
+	cfg, log, err := setup()
+	if err != nil {
+		return err
+	}
+	if err := app.Migrate(context.Background(), cfg); err != nil {
+		return err
+	}
+	log.Info("migrations applied")
+	return nil
+}
+
+func serve() error {
+	cfg, log, err := setup()
+	if err != nil {
+		return err
+	}
 	ctx := context.Background()
 	shutdownTracing, err := server.SetupTracing(ctx)
 	if err != nil {
 		return fmt.Errorf("tracing: %w", err)
 	}
-	routes, err := buildAuth(ctx, cfg, log, auth.NewMemTokenStore(), nil)
+	g, err := app.NewGateway(ctx, cfg, log, app.GatewayOptions{})
 	if err != nil {
-		return fmt.Errorf("auth: %w", err)
+		return err
 	}
-	srv := server.New(server.Options{
-		Auth:            routes,
-		Addr:            cfg.ListenAddr,
-		MetricsAddr:     cfg.MetricsAddr,
-		RequestTimeout:  cfg.RequestTimeout,
-		ShutdownTimeout: cfg.ShutdownTimeout,
-		Logger:          log,
-	})
-	runErr := srv.Run(ctx)
+	runErr := g.Run(ctx)
 	tctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.ShutdownTimeout)
 	defer cancel()
 	if err := shutdownTracing(tctx); err != nil && runErr == nil {
 		runErr = err
 	}
 	return runErr
+}
+
+func worker(role config.Role) error {
+	cfg, log, err := setup()
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	w, err := app.NewWorker(ctx, cfg, log, role, app.WorkerOptions{})
+	if err != nil {
+		return err
+	}
+	return w.Run(ctx)
 }

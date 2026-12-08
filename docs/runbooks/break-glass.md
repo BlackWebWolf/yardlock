@@ -24,4 +24,4 @@ Use only when a blocked version must ship now (production outage, security fix) 
 
 `yardlock audit verify` (needs `YARDLOCK_DATABASE_DSN`) must print `audit chain ok`.
 
-Status: the REST endpoints are specified in `api/openapi.yaml`; wiring them into `yardlock serve` is planned.
+Status: the REST endpoints are served by `yardlock serve` under `/api/v1` (`yardlock approve` etc. in the CLI).

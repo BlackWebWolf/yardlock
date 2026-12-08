@@ -3,23 +3,34 @@ package config
 
 import (
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/url"
+	"os"
+	"slices"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
 
 type Config struct {
-	ListenAddr       string
-	MetricsAddr      string
-	DatabaseDSN      string
-	S3Bucket         string
-	S3Endpoint       string
-	S3Region         string
-	LogLevel         slog.Level
+	ListenAddr  string
+	MetricsAddr string
+	DatabaseDSN string
+	LogLevel    slog.Level
+
+	// BlobBackend is "s3" or "fs"; there is no default so a missing setting cannot silently pick one.
+	BlobBackend string
+	BlobFSRoot  string
+	S3Bucket    string
+	S3Endpoint  string
+	S3Region    string
+	S3PathStyle bool
+
 	OIDCIssuer       string
 	OIDCClientID     string
 	OIDCClientSecret string
@@ -35,61 +46,224 @@ type Config struct {
 	SessionTTL          time.Duration
 	ShutdownTimeout     time.Duration
 	RequestTimeout      time.Duration
+	// APITokensFile lists hashed static API tokens (JSON); the store is in memory.
+	APITokensFile string
+	// AuditGroups may read the audit log through the API; empty = the API default.
+	AuditGroups []string
+
+	WebDir             string
+	PolicyFile         string
+	PolicyPollInterval time.Duration
+	NotifySinksFile    string
+
+	Formats           []string
+	TerraformHostname string
+	TerraformUpstream string
+	NPMUpstream       string
+	NPMKeysFile       string
+	NPMAllowUnsigned  bool
+	// OCITokenKey signs registry bearer tokens; required for the OCI adapter unless OCIAnonymousPull.
+	OCITokenKey      []byte
+	OCIAnonymousPull bool
+	OCIEndpoints     map[string]string
+	OCIPlatforms     []string
+	RawArtifactsFile string
+
+	ScanKeyFile string
+	// ScanTrustedKeys are hex Ed25519 public keys whose verdicts the gateway trusts.
+	ScanTrustedKeys   []string
+	Scanners          []string
+	ScanTimeout       time.Duration
+	ScanConcurrency   int
+	TrivyBinary       string
+	OSVBinary         string
+	VulnCacheDir      string
+	ExpireEvery       time.Duration
+	PromoteEvery      time.Duration
+	RecheckHour       int
+	FeedWatchInterval time.Duration
 }
 
 const prefix = "YARDLOCK_"
 
-// Load reads configuration using getenv (typically os.Getenv).
-func Load(getenv func(string) string) (Config, error) {
-	get := func(key, def string) string {
-		if v := strings.TrimSpace(getenv(prefix + key)); v != "" {
-			return v
-		}
+// Role selects the per-command requirements checked by Require.
+type Role string
+
+const (
+	RoleServe   Role = "serve"
+	RoleMigrate Role = "migrate"
+	RoleScan    Role = "scan"
+	RoleJobs    Role = "jobs"
+)
+
+var (
+	AllFormats    = []string{"terraform", "npm", "oci", "raw"}
+	KnownScanners = []string{"noop", "integrity", "npm-heuristics", "trivy", "osv"}
+)
+
+type loader struct {
+	getenv   func(string) string
+	readFile func(string) ([]byte, error)
+	errs     []error
+	keys     []string
+}
+
+func (l *loader) raw(key string) string {
+	l.keys = append(l.keys, prefix+key)
+	return strings.TrimSpace(l.getenv(prefix + key))
+}
+
+func (l *loader) str(key, def string) string {
+	if v := l.raw(key); v != "" {
+		return v
+	}
+	return def
+}
+
+func (l *loader) errorf(format string, a ...any) { l.errs = append(l.errs, fmt.Errorf(format, a...)) }
+
+// secret reads KEY or the file named by KEY_FILE; setting both is an error.
+func (l *loader) secret(key string) string {
+	v, file := l.raw(key), l.raw(key+"_FILE")
+	if file == "" {
+		return v
+	}
+	if v != "" {
+		l.errorf("%s%s and %s%s_FILE are mutually exclusive", prefix, key, prefix, key)
+		return ""
+	}
+	b, err := l.readFile(file)
+	if err != nil {
+		l.errorf("%s%s_FILE: %v", prefix, key, err)
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+func (l *loader) dur(key string, def time.Duration) time.Duration {
+	s := l.raw(key)
+	if s == "" {
 		return def
 	}
-	var errs []error
-	dur := func(key string, def time.Duration) time.Duration {
-		s := get(key, "")
-		if s == "" {
-			return def
-		}
-		d, err := time.ParseDuration(s)
-		if err != nil || d <= 0 {
-			errs = append(errs, fmt.Errorf("%s%s: invalid duration %q", prefix, key, s))
-			return def
-		}
-		return d
+	d, err := time.ParseDuration(s)
+	if err != nil || d <= 0 {
+		l.errorf("%s%s: invalid duration %q", prefix, key, s)
+		return def
 	}
+	return d
+}
 
-	c := Config{
-		ListenAddr:       get("LISTEN_ADDR", ":8080"),
-		MetricsAddr:      get("METRICS_ADDR", ":9090"),
-		DatabaseDSN:      get("DATABASE_DSN", ""),
-		S3Bucket:         get("S3_BUCKET", ""),
-		S3Endpoint:       get("S3_ENDPOINT", ""),
-		S3Region:         get("S3_REGION", "us-east-1"),
-		OIDCIssuer:       get("OIDC_ISSUER", ""),
-		OIDCClientID:     get("OIDC_CLIENT_ID", ""),
-		OIDCClientSecret: get("OIDC_CLIENT_SECRET", ""),
-		OIDCGroupsClaim:  get("OIDC_GROUPS_CLAIM", "groups"),
-		CIJWTIssuer:      get("CI_JWT_ISSUER", ""),
-		CIJWTAudience:    get("CI_JWT_AUDIENCE", ""),
-		CIJWTNamespaces:  list(get("CI_JWT_NAMESPACES", "")),
-		PublicURL:        strings.TrimRight(get("PUBLIC_URL", ""), "/"),
-		SessionTTL:       dur("SESSION_TTL", 8*time.Hour),
-		ShutdownTimeout:  dur("SHUTDOWN_TIMEOUT", 30*time.Second),
-		RequestTimeout:   dur("REQUEST_TIMEOUT", 60*time.Second),
+func (l *loader) boolean(key string) bool {
+	s := l.raw(key)
+	if s == "" {
+		return false
 	}
-	c.SessionKey = key("SESSION_KEY", get("SESSION_KEY", ""), &errs)
-	for _, v := range list(get("SESSION_KEYS_PREVIOUS", "")) {
-		if k := key("SESSION_KEYS_PREVIOUS", v, &errs); k != nil {
+	b, err := strconv.ParseBool(s)
+	if err != nil {
+		l.errorf("%s%s: invalid boolean %q", prefix, key, s)
+	}
+	return b
+}
+
+func (l *loader) integer(key string, def, lo, hi int) int {
+	s := l.raw(key)
+	if s == "" {
+		return def
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil || n < lo || n > hi {
+		l.errorf("%s%s: must be an integer in [%d, %d], got %q", prefix, key, lo, hi, s)
+		return def
+	}
+	return n
+}
+
+// Load reads configuration using getenv (typically os.Getenv); *_FILE variables are read from disk.
+func Load(getenv func(string) string) (Config, error) {
+	return load(&loader{getenv: getenv, readFile: os.ReadFile})
+}
+
+// EnvVars lists every variable Load reads, *_FILE variants included.
+func EnvVars() []string {
+	l := &loader{getenv: func(string) string { return "" }, readFile: os.ReadFile}
+	_, _ = load(l)
+	out := slices.Clone(l.keys)
+	sort.Strings(out)
+	return slices.Compact(out)
+}
+
+func load(l *loader) (Config, error) {
+	c := Config{
+		ListenAddr:         l.str("LISTEN_ADDR", ":8080"),
+		MetricsAddr:        l.str("METRICS_ADDR", ":9090"),
+		DatabaseDSN:        l.secret("DATABASE_DSN"),
+		BlobBackend:        l.str("BLOB_BACKEND", ""),
+		BlobFSRoot:         l.str("BLOB_FS_ROOT", ""),
+		S3Bucket:           l.str("S3_BUCKET", ""),
+		S3Endpoint:         l.str("S3_ENDPOINT", ""),
+		S3Region:           l.str("S3_REGION", "us-east-1"),
+		OIDCIssuer:         l.str("OIDC_ISSUER", ""),
+		OIDCClientID:       l.str("OIDC_CLIENT_ID", ""),
+		OIDCClientSecret:   l.secret("OIDC_CLIENT_SECRET"),
+		OIDCGroupsClaim:    l.str("OIDC_GROUPS_CLAIM", "groups"),
+		CIJWTIssuer:        l.str("CI_JWT_ISSUER", ""),
+		CIJWTAudience:      l.str("CI_JWT_AUDIENCE", ""),
+		CIJWTNamespaces:    list(l.str("CI_JWT_NAMESPACES", "")),
+		PublicURL:          strings.TrimRight(l.str("PUBLIC_URL", ""), "/"),
+		SessionTTL:         l.dur("SESSION_TTL", 8*time.Hour),
+		ShutdownTimeout:    l.dur("SHUTDOWN_TIMEOUT", 30*time.Second),
+		RequestTimeout:     l.dur("REQUEST_TIMEOUT", 60*time.Second),
+		APITokensFile:      l.str("API_TOKENS_FILE", ""),
+		AuditGroups:        list(l.str("AUDIT_GROUPS", "")),
+		WebDir:             l.str("WEB_DIR", ""),
+		PolicyFile:         l.str("POLICY_FILE", ""),
+		PolicyPollInterval: l.dur("POLICY_POLL_INTERVAL", 5*time.Second),
+		NotifySinksFile:    l.str("NOTIFY_SINKS_FILE", ""),
+		Formats:            list(l.str("FORMATS", strings.Join(AllFormats, ","))),
+		TerraformHostname:  l.str("TERRAFORM_HOSTNAME", "registry.terraform.io"),
+		TerraformUpstream:  l.str("TERRAFORM_UPSTREAM", "https://registry.terraform.io"),
+		NPMUpstream:        l.str("NPM_UPSTREAM", "https://registry.npmjs.org"),
+		NPMKeysFile:        l.str("NPM_KEYS_FILE", ""),
+		NPMAllowUnsigned:   l.boolean("NPM_ALLOW_UNSIGNED"),
+		OCIAnonymousPull:   l.boolean("OCI_ANONYMOUS_PULL"),
+		OCIPlatforms:       list(l.str("OCI_PLATFORMS", "")),
+		RawArtifactsFile:   l.str("RAW_ARTIFACTS_FILE", ""),
+		ScanKeyFile:        l.str("SCAN_KEY_FILE", ""),
+		ScanTrustedKeys:    list(l.str("SCAN_TRUSTED_KEYS", "")),
+		Scanners:           list(l.str("SCANNERS", "")),
+		ScanTimeout:        l.dur("SCAN_TIMEOUT", 5*time.Minute),
+		ScanConcurrency:    l.integer("SCAN_CONCURRENCY", 2, 1, 256),
+		TrivyBinary:        l.str("TRIVY_BINARY", "trivy"),
+		OSVBinary:          l.str("OSV_BINARY", "osv-scanner"),
+		VulnCacheDir:       l.str("VULN_CACHE_DIR", ""),
+		ExpireEvery:        l.dur("EXPIRE_EVERY", 5*time.Minute),
+		PromoteEvery:       l.dur("PROMOTE_EVERY", 15*time.Minute),
+		RecheckHour:        l.integer("RECHECK_HOUR", 2, 0, 23),
+		FeedWatchInterval:  l.dur("FEED_WATCH_INTERVAL", 5*time.Second),
+	}
+	pathStyle := l.raw("S3_PATH_STYLE")
+	c.S3PathStyle = c.S3Endpoint != ""
+	if pathStyle != "" {
+		b, err := strconv.ParseBool(pathStyle)
+		if err != nil {
+			l.errorf("%sS3_PATH_STYLE: invalid boolean %q", prefix, pathStyle)
+		}
+		c.S3PathStyle = b
+	}
+	c.OCIEndpoints = pairs("OCI_ENDPOINTS", l.str("OCI_ENDPOINTS", ""), &l.errs)
+	if v := l.secret("OCI_TOKEN_KEY"); v != "" {
+		c.OCITokenKey = key("OCI_TOKEN_KEY", v, &l.errs)
+	}
+	c.SessionKey = key("SESSION_KEY", l.secret("SESSION_KEY"), &l.errs)
+	for _, v := range list(l.secret("SESSION_KEYS_PREVIOUS")) {
+		if k := key("SESSION_KEYS_PREVIOUS", v, &l.errs); k != nil {
 			c.SessionKeysPrevious = append(c.SessionKeysPrevious, k)
 		}
 	}
-	if err := c.LogLevel.UnmarshalText([]byte(get("LOG_LEVEL", "info"))); err != nil {
-		errs = append(errs, fmt.Errorf("%sLOG_LEVEL: %w", prefix, err))
+	if err := c.LogLevel.UnmarshalText([]byte(l.str("LOG_LEVEL", "info"))); err != nil {
+		l.errorf("%sLOG_LEVEL: %w", prefix, err)
 	}
-	errs = append(errs, c.validate()...)
+	errs := append(l.errs, c.validate()...)
 	return c, errors.Join(errs...)
 }
 
@@ -103,7 +277,21 @@ func list(s string) []string {
 	return out
 }
 
-// key decodes a base64 session key of at least MinSessionKeyBytes; the empty string yields nil.
+// pairs parses "a=b,c=d".
+func pairs(name, s string, errs *[]error) map[string]string {
+	out := map[string]string{}
+	for _, kv := range list(s) {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok || strings.TrimSpace(k) == "" || strings.TrimSpace(v) == "" {
+			*errs = append(*errs, fmt.Errorf("%s%s: entry %q is not host=endpoint", prefix, name, kv))
+			continue
+		}
+		out[strings.TrimSpace(k)] = strings.TrimSpace(v)
+	}
+	return out
+}
+
+// key decodes a base64 key of at least MinSessionKeyBytes; the empty string yields nil.
 func key(name, v string, errs *[]error) []byte {
 	if v == "" {
 		return nil
@@ -126,44 +314,106 @@ const maxSessionTTL = 24 * time.Hour
 
 func (c Config) validate() []error {
 	var errs []error
+	add := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
 	for k, v := range map[string]string{"LISTEN_ADDR": c.ListenAddr, "METRICS_ADDR": c.MetricsAddr} {
 		if _, _, err := net.SplitHostPort(v); err != nil {
-			errs = append(errs, fmt.Errorf("%s%s: invalid address %q", prefix, k, v))
+			add("%s%s: invalid address %q", prefix, k, v)
 		}
 	}
 	if c.ListenAddr == c.MetricsAddr {
-		errs = append(errs, fmt.Errorf("%sLISTEN_ADDR and %sMETRICS_ADDR must differ", prefix, prefix))
+		add("%sLISTEN_ADDR and %sMETRICS_ADDR must differ", prefix, prefix)
 	}
 	if (c.OIDCIssuer == "") != (c.OIDCClientID == "") {
-		errs = append(errs, fmt.Errorf("%sOIDC_ISSUER and %sOIDC_CLIENT_ID must be set together", prefix, prefix))
+		add("%sOIDC_ISSUER and %sOIDC_CLIENT_ID must be set together", prefix, prefix)
 	}
 	if (c.CIJWTIssuer == "") != (c.CIJWTAudience == "") {
-		errs = append(errs, fmt.Errorf("%sCI_JWT_ISSUER and %sCI_JWT_AUDIENCE must be set together", prefix, prefix))
+		add("%sCI_JWT_ISSUER and %sCI_JWT_AUDIENCE must be set together", prefix, prefix)
 	}
 	if c.OIDCIssuer != "" {
 		if c.OIDCClientSecret == "" {
-			errs = append(errs, fmt.Errorf("%sOIDC_CLIENT_SECRET is required when OIDC is configured", prefix))
+			add("%sOIDC_CLIENT_SECRET is required when OIDC is configured", prefix)
 		}
 		if c.SessionKey == nil {
-			errs = append(errs, fmt.Errorf("%sSESSION_KEY is required when OIDC is configured", prefix))
+			add("%sSESSION_KEY is required when OIDC is configured", prefix)
 		}
 		if c.PublicURL == "" {
-			errs = append(errs, fmt.Errorf("%sPUBLIC_URL is required when OIDC is configured", prefix))
+			add("%sPUBLIC_URL is required when OIDC is configured", prefix)
 		}
 	}
 	if c.PublicURL != "" {
 		if u, err := url.Parse(c.PublicURL); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
-			errs = append(errs, fmt.Errorf("%sPUBLIC_URL: must be an http(s) origin without path, got %q", prefix, c.PublicURL))
+			add("%sPUBLIC_URL: must be an http(s) origin without path, got %q", prefix, c.PublicURL)
 		}
 	}
 	if c.SessionKey == nil && len(c.SessionKeysPrevious) > 0 {
-		errs = append(errs, fmt.Errorf("%sSESSION_KEYS_PREVIOUS requires %sSESSION_KEY", prefix, prefix))
+		add("%sSESSION_KEYS_PREVIOUS requires %sSESSION_KEY", prefix, prefix)
 	}
 	if c.SessionTTL > maxSessionTTL {
-		errs = append(errs, fmt.Errorf("%sSESSION_TTL: must not exceed %s", prefix, maxSessionTTL))
+		add("%sSESSION_TTL: must not exceed %s", prefix, maxSessionTTL)
 	}
 	if c.CIJWTIssuer != "" && len(c.CIJWTNamespaces) == 0 {
-		errs = append(errs, fmt.Errorf("%sCI_JWT_NAMESPACES is required when the CI JWT issuer is set", prefix))
+		add("%sCI_JWT_NAMESPACES is required when the CI JWT issuer is set", prefix)
+	}
+	switch c.BlobBackend {
+	case "":
+	case "fs":
+		if c.BlobFSRoot == "" {
+			add("%sBLOB_FS_ROOT is required for the fs blob backend", prefix)
+		}
+	case "s3":
+		if c.S3Bucket == "" {
+			add("%sS3_BUCKET is required for the s3 blob backend", prefix)
+		}
+	default:
+		add("%sBLOB_BACKEND: must be s3 or fs, got %q", prefix, c.BlobBackend)
+	}
+	for _, f := range c.Formats {
+		if !slices.Contains(AllFormats, f) {
+			add("%sFORMATS: unknown format %q", prefix, f)
+		}
+	}
+	for _, s := range c.Scanners {
+		if !slices.Contains(KnownScanners, s) {
+			add("%sSCANNERS: unknown scanner %q", prefix, s)
+		}
+	}
+	for _, k := range c.ScanTrustedKeys {
+		if b, err := hex.DecodeString(k); err != nil || len(b) != 32 {
+			add("%sSCAN_TRUSTED_KEYS: %q is not a hex Ed25519 public key", prefix, k)
+		}
 	}
 	return errs
+}
+
+// HasFormat reports whether format f is enabled.
+func (c Config) HasFormat(f string) bool { return slices.Contains(c.Formats, f) }
+
+// Require checks what role needs beyond the generic validation; it fails closed.
+func (c Config) Require(role Role) error {
+	var errs []error
+	need := func(ok bool, format string, a ...any) {
+		if !ok {
+			errs = append(errs, fmt.Errorf(format, a...))
+		}
+	}
+	need(c.DatabaseDSN != "", "%sDATABASE_DSN is required", prefix)
+	if role == RoleMigrate {
+		return errors.Join(errs...)
+	}
+	need(c.BlobBackend != "", "%sBLOB_BACKEND is required (s3 or fs)", prefix)
+	switch role {
+	case RoleServe, RoleJobs:
+		need(c.PublicURL != "", "%sPUBLIC_URL is required", prefix)
+		need(c.PolicyFile != "", "%sPOLICY_FILE is required", prefix)
+		if role == RoleServe && c.HasFormat("oci") {
+			need(c.OCITokenKey != nil || c.OCIAnonymousPull,
+				"%sOCI_TOKEN_KEY is required for the oci format (or set %sOCI_ANONYMOUS_PULL=true)", prefix, prefix)
+		}
+	case RoleScan:
+		need(c.ScanKeyFile != "", "%sSCAN_KEY_FILE is required for the scan worker", prefix)
+		need(len(c.Scanners) > 0, "%sSCANNERS is required for the scan worker", prefix)
+	default:
+		errs = append(errs, fmt.Errorf("unknown role %q", role))
+	}
+	return errors.Join(errs...)
 }

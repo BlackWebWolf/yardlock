@@ -35,6 +35,12 @@ type Options struct {
 	Logger          *slog.Logger
 	// Auth, when set, mounts the session routes (/auth/*, /api/v1/me).
 	Auth *auth.Routes
+	// Routes mounts the remaining routes (API, format adapters) after Auth.
+	Routes func(r chi.Router)
+	// Registry receives the HTTP metrics; nil = a new registry.
+	Registry *prometheus.Registry
+	// NotFound answers unmatched requests (the web UI's SPA fallback).
+	NotFound http.Handler
 }
 
 type Server struct {
@@ -62,7 +68,10 @@ func New(opts Options) *Server {
 	if opts.ShutdownTimeout <= 0 {
 		opts.ShutdownTimeout = 30 * time.Second
 	}
-	s := &Server{opts: opts, log: opts.Logger, router: chi.NewRouter(), reg: prometheus.NewRegistry()}
+	s := &Server{opts: opts, log: opts.Logger, router: chi.NewRouter(), reg: opts.Registry}
+	if s.reg == nil {
+		s.reg = prometheus.NewRegistry()
+	}
 	s.requests = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "yardlock_http_requests_total", Help: "HTTP requests by method, route pattern and status.",
 	}, []string{"method", "route", "status"})
@@ -83,6 +92,12 @@ func New(opts Options) *Server {
 	r.Get("/readyz", s.readyz)
 	if opts.Auth != nil {
 		opts.Auth.Mount(r)
+	}
+	if opts.Routes != nil {
+		opts.Routes(r)
+	}
+	if opts.NotFound != nil {
+		r.NotFound(opts.NotFound.ServeHTTP)
 	}
 	return s
 }

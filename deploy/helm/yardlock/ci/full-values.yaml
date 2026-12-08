@@ -4,10 +4,20 @@ image:
   vulnDb: {digest: "sha256:1111111111111111111111111111111111111111111111111111111111111111"}
 imagePullSecrets: [{name: ghcr}]
 config:
-  s3: {bucket: yardlock-approved, quarantineBucket: yardlock-quarantine, endpoint: "https://s3.internal"}
+  publicUrl: https://yardlock.example.com
+  s3: {bucket: yardlock-blobs, endpoint: "https://s3.internal"}
+  oci: {endpoints: {docker.io: mirror.internal:5000}, platforms: [linux/amd64]}
+  scan: {trustedKeys: [0000000000000000000000000000000000000000000000000000000000000000]}
   oidc: {issuer: "https://idp.example.com", clientId: yardlock}
-  ciJwt: {issuer: "https://ci.example.com", audience: yardlock}
+  ciJwt: {issuer: "https://ci.example.com", audience: yardlock, namespaces: [platform]}
+  auditGroups: [auditor]
   extraEnv: [{name: FOO, value: bar}]
+files:
+  rawArtifacts: {name: yardlock-raw, key: artifacts.json}
+  npmKeys: {name: yardlock-npm-keys, key: keys.json}
+secrets:
+  apiTokens: {name: yardlock-tokens, key: tokens.json}
+  notifySinks: {name: yardlock-notify, key: sinks.json}
 gateway:
   autoscaling: {enabled: true}
   serviceAccount: {annotations: {eks.amazonaws.com/role-arn: "arn:aws:iam::123456789012:role/yardlock-gateway"}}
@@ -25,3 +35,4 @@ networkPolicy:
   s3CIDRs: [10.0.2.0/24]
   upstreamRegistryCIDRs: [0.0.0.0/0]
   vulnDbMirrorCIDRs: [10.0.3.0/24]
+  notifyCIDRs: [10.0.4.0/24]

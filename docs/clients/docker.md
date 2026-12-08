@@ -40,4 +40,4 @@ The registry uses the Docker token flow:
 
 `docker login` does this transparently; in CI pass the job JWT as the password (`docker login -u ci --password-stdin yardlock.example.com`). Push scopes are always refused (the registry is read-only). Anonymous pull is off by default and can be enabled in the server config.
 
-Status: adapter in `internal/formats/oci`; mounting in `yardlock serve` is planned. Upstream pulling for OCI is not implemented in the adapter.
+Status: mounted by `yardlock serve` at `/v2/`. The server refuses to start without `YARDLOCK_OCI_TOKEN_KEY` (base64, at least 32 bytes) unless `YARDLOCK_OCI_ANONYMOUS_PULL=true`. Upstream mirrors: `YARDLOCK_OCI_ENDPOINTS=docker.io=mirror.internal:5000`; credentials: `YARDLOCK_OCI_<HOST>_USERNAME`/`_PASSWORD`.
