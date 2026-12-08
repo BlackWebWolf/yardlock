@@ -932,6 +932,15 @@ func testAliasHistory(t *testing.T, h *harness) {
 	set("latest", a)
 	h.now = t0.Add(2 * time.Hour)
 	set("latest", b)
+	moves := 0
+	for _, act := range h.audit.actions() {
+		if act == "version.alias" {
+			moves++
+		}
+	}
+	if moves != 3 {
+		t.Fatalf("version.alias events = %d, want 3 (re-observing latest->a is not a move)", moves)
+	}
 
 	got := must(h.cat.ListAliases(ctx, a.PackageID))
 	want := []core.VersionAlias{{PackageID: a.PackageID, Alias: "latest", VersionID: b.ID}, {PackageID: a.PackageID, Alias: "stable", VersionID: a.ID}}

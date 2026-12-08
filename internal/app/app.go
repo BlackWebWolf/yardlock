@@ -53,14 +53,14 @@ type Options struct {
 	Now   func() time.Time
 }
 
-func open(ctx context.Context, cfg config.Config, log *slog.Logger, o Options) (*Deps, error) {
+func open(ctx context.Context, cfg config.Config, role config.Role, log *slog.Logger, o Options) (*Deps, error) {
 	d := &Deps{Config: cfg, Log: log, Now: o.Now}
 	if d.Now == nil {
 		d.Now = time.Now
 	}
-	pool, err := pgxpool.New(ctx, cfg.DatabaseDSN)
+	pool, err := openPool(ctx, cfg, role, log)
 	if err != nil {
-		return nil, fmt.Errorf("database: %w", err)
+		return nil, err
 	}
 	d.Pool = pool
 	fail := func(err error) (*Deps, error) {
@@ -105,19 +105,26 @@ func openBlobs(ctx context.Context, cfg config.Config) (core.BlobStore, error) {
 	case "fs":
 		return fs.New(cfg.BlobFSRoot)
 	case "s3":
-		ac, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion(cfg.S3Region))
+		client, err := newS3Client(ctx, cfg)
 		if err != nil {
-			return nil, fmt.Errorf("aws config: %w", err)
+			return nil, err
 		}
-		client := awss3.NewFromConfig(ac, func(o *awss3.Options) {
-			if cfg.S3Endpoint != "" {
-				o.BaseEndpoint = aws.String(cfg.S3Endpoint)
-			}
-			o.UsePathStyle = cfg.S3PathStyle
-		})
 		return s3.New(client, cfg.S3Bucket), nil
 	}
 	return nil, fmt.Errorf("blob backend %q: must be s3 or fs", cfg.BlobBackend)
+}
+
+func newS3Client(ctx context.Context, cfg config.Config) (*awss3.Client, error) {
+	ac, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion(cfg.S3Region))
+	if err != nil {
+		return nil, fmt.Errorf("aws config: %w", err)
+	}
+	return awss3.NewFromConfig(ac, func(o *awss3.Options) {
+		if cfg.S3Endpoint != "" {
+			o.BaseEndpoint = aws.String(cfg.S3Endpoint)
+		}
+		o.UsePathStyle = cfg.S3PathStyle
+	}), nil
 }
 
 func loadSinks(path string) ([]notify.SinkConfig, error) {

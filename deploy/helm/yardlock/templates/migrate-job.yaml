@@ -30,8 +30,23 @@ spec:
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args: {{- toYaml .Values.migrations.args | nindent 12 }}
           env:
-            - name: YARDLOCK_DATABASE_DSN
-              valueFrom: {secretKeyRef: {name: {{ .Values.secrets.databaseDsn.name }}, key: {{ .Values.secrets.databaseDsn.key }}}}
+            {{- include "yardlock.secretEnv" (dict "env" "YARDLOCK_DATABASE_DSN_MIGRATE" "ref" .Values.secrets.migrateDatabaseDsn) | nindent 12 }}
+            {{- with .Values.config.database }}
+            - {name: YARDLOCK_DATABASE_MANAGE_ROLES, value: {{ .manageRoles | quote }}}
+            - {name: YARDLOCK_DATABASE_ROLE_GATEWAY, value: {{ .roles.gateway | quote }}}
+            - {name: YARDLOCK_DATABASE_ROLE_JOBS, value: {{ .roles.jobs | quote }}}
+            - {name: YARDLOCK_DATABASE_ROLE_SCAN, value: {{ .roles.scan | quote }}}
+            - {name: YARDLOCK_DATABASE_ROLE_AUDIT, value: {{ .roles.audit | quote }}}
+            {{- end }}
+            {{- if and .Values.config.database.manageRoles .Values.config.database.setPasswords }}
+            # Role DSNs are read only for their passwords; each DSN's user must match its role name.
+            {{- include "yardlock.secretEnv" (dict "env" "YARDLOCK_DATABASE_DSN_GATEWAY" "ref" .Values.secrets.databaseDsn) | nindent 12 }}
+            {{- include "yardlock.secretEnv" (dict "env" "YARDLOCK_DATABASE_DSN_JOBS" "ref" .Values.secrets.jobsDatabaseDsn) | nindent 12 }}
+            {{- include "yardlock.secretEnv" (dict "env" "YARDLOCK_DATABASE_DSN_SCAN" "ref" .Values.secrets.scanDatabaseDsn) | nindent 12 }}
+            {{- if .Values.auditAnchor.enabled }}
+            {{- include "yardlock.secretEnv" (dict "env" "YARDLOCK_DATABASE_DSN_AUDIT" "ref" .Values.secrets.auditDatabaseDsn) | nindent 12 }}
+            {{- end }}
+            {{- end }}
           securityContext: {{- include "yardlock.containerSecurityContext" . | nindent 12 }}
           resources: {{- toYaml .Values.migrations.resources | nindent 12 }}
           volumeMounts:

@@ -59,6 +59,21 @@ config:
     trustedKeys: []       # hex Ed25519 public keys of scan workers the gateway trusts
     timeout: 5m
     concurrency: 2
+  # PostgreSQL roles (B1/B5, ADR 0005/0006). `yardlock migrate` runs as the schema owner
+  # (secrets.migrateDatabaseDsn) and creates/grants these roles; every component connects as its own.
+  # Use distinct names per database when several installs share one PostgreSQL cluster.
+  database:
+    manageRoles: true      # false = roles managed by the DBA (`yardlock migrate --print-roles` prints the SQL)
+    setPasswords: true     # migrate sets each role's password from its DSN Secret (as a SCRAM verifier)
+    roles:
+      gateway: yardlock_gateway
+      jobs: yardlock_jobs
+      scan: yardlock_scan
+      audit: yardlock_audit
+  auditAnchor:
+    trustedKeys: []        # hex Ed25519 public keys of anchor signers (current + retired) for `audit verify --anchors`
+    bucket: ""             # Object Lock bucket for audit-anchors/; empty = config.s3.bucket
+    retention: ""          # e.g. 9000h: per-object COMPLIANCE retention; empty = the bucket's default retention
   schedule:
     expireEvery: 5m
     promoteEvery: 15m
@@ -75,9 +90,14 @@ files:
   npmKeys: {name: "", key: keys.json}             # pinned /-/npm/v1/keys document
 
 # References to pre-existing Secrets. Secret values never live in this chart.
+# Each DB role has its own Secret; the chart refuses to render if two of them share a Secret key.
 secrets:
-  databaseDsn:         {name: yardlock-db, key: dsn}               # gateway/jobs DB role
-  scanDatabaseDsn:     {name: yardlock-scan-db, key: dsn}          # scan DB role only (ADR 0006)
+  migrateDatabaseDsn:  {name: yardlock-db-owner, key: dsn}         # schema owner (DDL); migrate Job only
+  databaseDsn:         {name: yardlock-db, key: dsn}               # gateway role (config.database.roles.gateway)
+  jobsDatabaseDsn:     {name: yardlock-jobs-db, key: dsn}          # jobs-worker role
+  scanDatabaseDsn:     {name: yardlock-scan-db, key: dsn}          # scan role only (ADR 0006)
+  auditDatabaseDsn:    {name: yardlock-audit-db, key: dsn}         # read-only audit role (anchor CronJob)
+  auditAnchorKey:      {name: yardlock-audit-anchor-key, key: key} # Ed25519 seed (hex) signing audit anchors
   oidcClientSecret:    {name: yardlock-oidc, key: client-secret}
   sessionKey:          {name: yardlock-session, key: key}          # base64, >= 32 bytes
   sessionKeysPrevious: {name: yardlock-session, key: previous}     # optional, comma-separated
@@ -149,7 +169,7 @@ worker:
     postgres:
       query: "SELECT count(*) FROM river_job WHERE state = 'available' AND queue = 'scan'"
       targetQueryValue: "5"
-      connectionFromEnv: YARDLOCK_DATABASE_DSN
+      connectionFromEnv: YARDLOCK_DATABASE_DSN_SCAN  # RLS: the scan role sees only the scan queue
     authenticationRef: ""   # name of an existing KEDA TriggerAuthentication (optional)
 
 migrations:
@@ -173,6 +193,21 @@ jobs:
   nodeSelector: {}
   tolerations: []
   affinity: {}
+
+# Audit anchoring (ADR 0005 addendum): `yardlock audit anchor` verifies the chain against the stored
+# anchors, then writes a signed {seq, hash} of the head to audit-anchors/ in the (Object Lock) bucket.
+# A failed run means the chain no longer matches an anchor: treat it as tampering (runbooks/restore.md).
+auditAnchor:
+  enabled: true
+  schedule: "17 * * * *"
+  args: ["audit", "anchor"]
+  serviceAccount:
+    create: true
+    name: ""
+    annotations: {}       # IRSA role: s3:PutObject/GetObject on audit-anchors/* and ListBucket; no delete
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {memory: 256Mi}
 
 metrics:
   serviceMonitor:

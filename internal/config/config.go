@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -20,8 +21,19 @@ import (
 type Config struct {
 	ListenAddr  string
 	MetricsAddr string
+	// DatabaseDSN is the fallback for every role without its own DSN (single-role and dev installs).
 	DatabaseDSN string
-	LogLevel    slog.Level
+	// Per-role DSNs (B1/B5): migrate owns the schema; gateway, jobs, scan and audit are restricted
+	// roles that `yardlock migrate` creates and grants (DatabaseRoles).
+	DatabaseDSNMigrate string
+	DatabaseDSNGateway string
+	DatabaseDSNJobs    string
+	DatabaseDSNScan    string
+	DatabaseDSNAudit   string
+	DatabaseRoles      DatabaseRoles
+	// DatabaseManageRoles makes `yardlock migrate` create and grant DatabaseRoles (default true).
+	DatabaseManageRoles bool
+	LogLevel            slog.Level
 
 	// BlobBackend is "s3" or "fs"; there is no default so a missing setting cannot silently pick one.
 	BlobBackend string
@@ -70,6 +82,8 @@ type Config struct {
 	RawArtifactsFile string
 
 	ScanKeyFile string
+	// ScanAllowPrivilegedDB lets the scan worker start with a role that can write approvals (dev only).
+	ScanAllowPrivilegedDB bool
 	// ScanTrustedKeys are hex Ed25519 public keys whose verdicts the gateway trusts.
 	ScanTrustedKeys   []string
 	Scanners          []string
@@ -82,6 +96,19 @@ type Config struct {
 	PromoteEvery      time.Duration
 	RecheckHour       int
 	FeedWatchInterval time.Duration
+
+	// Audit anchoring (ADR 0005 addendum): `yardlock audit anchor` signs the chain head with
+	// AuditAnchorKeyFile and writes it under audit-anchors/ in AuditAnchorBucket (default S3Bucket).
+	AuditAnchorKeyFile     string
+	AuditAnchorTrustedKeys []string
+	AuditAnchorBucket      string
+	// AuditAnchorRetention sets an S3 Object Lock (compliance) retention on each anchor; 0 = bucket default.
+	AuditAnchorRetention time.Duration
+}
+
+// DatabaseRoles are the PostgreSQL role names of the restricted runtime roles.
+type DatabaseRoles struct {
+	Gateway, Jobs, Scan, Audit string
 }
 
 const prefix = "YARDLOCK_"
@@ -94,7 +121,11 @@ const (
 	RoleMigrate Role = "migrate"
 	RoleScan    Role = "scan"
 	RoleJobs    Role = "jobs"
+	// RoleAudit is `yardlock audit verify|anchor`: read-only access to audit_events.
+	RoleAudit Role = "audit"
 )
+
+var roleNameRe = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
 
 var (
 	AllFormats    = []string{"terraform", "npm", "oci", "raw"}
@@ -178,6 +209,20 @@ func (l *loader) integer(key string, def, lo, hi int) int {
 	return n
 }
 
+func (l *loader) boolDefault(key string, def bool) bool {
+	if l.raw(key) == "" {
+		return def
+	}
+	return l.boolean(key)
+}
+
+func (l *loader) optDur(key string) time.Duration {
+	if l.raw(key) == "" {
+		return 0
+	}
+	return l.dur(key, 0)
+}
+
 // Load reads configuration using getenv (typically os.Getenv); *_FILE variables are read from disk.
 func Load(getenv func(string) string) (Config, error) {
 	return load(&loader{getenv: getenv, readFile: os.ReadFile})
@@ -197,49 +242,66 @@ func load(l *loader) (Config, error) {
 		ListenAddr:         l.str("LISTEN_ADDR", ":8080"),
 		MetricsAddr:        l.str("METRICS_ADDR", ":9090"),
 		DatabaseDSN:        l.secret("DATABASE_DSN"),
-		BlobBackend:        l.str("BLOB_BACKEND", ""),
-		BlobFSRoot:         l.str("BLOB_FS_ROOT", ""),
-		S3Bucket:           l.str("S3_BUCKET", ""),
-		S3Endpoint:         l.str("S3_ENDPOINT", ""),
-		S3Region:           l.str("S3_REGION", "us-east-1"),
-		OIDCIssuer:         l.str("OIDC_ISSUER", ""),
-		OIDCClientID:       l.str("OIDC_CLIENT_ID", ""),
-		OIDCClientSecret:   l.secret("OIDC_CLIENT_SECRET"),
-		OIDCGroupsClaim:    l.str("OIDC_GROUPS_CLAIM", "groups"),
-		CIJWTIssuer:        l.str("CI_JWT_ISSUER", ""),
-		CIJWTAudience:      l.str("CI_JWT_AUDIENCE", ""),
-		CIJWTNamespaces:    list(l.str("CI_JWT_NAMESPACES", "")),
-		PublicURL:          strings.TrimRight(l.str("PUBLIC_URL", ""), "/"),
-		SessionTTL:         l.dur("SESSION_TTL", 8*time.Hour),
-		ShutdownTimeout:    l.dur("SHUTDOWN_TIMEOUT", 30*time.Second),
-		RequestTimeout:     l.dur("REQUEST_TIMEOUT", 60*time.Second),
-		APITokensFile:      l.str("API_TOKENS_FILE", ""),
-		AuditGroups:        list(l.str("AUDIT_GROUPS", "")),
-		WebDir:             l.str("WEB_DIR", ""),
-		PolicyFile:         l.str("POLICY_FILE", ""),
-		PolicyPollInterval: l.dur("POLICY_POLL_INTERVAL", 5*time.Second),
-		NotifySinksFile:    l.str("NOTIFY_SINKS_FILE", ""),
-		Formats:            list(l.str("FORMATS", strings.Join(AllFormats, ","))),
-		TerraformHostname:  l.str("TERRAFORM_HOSTNAME", "registry.terraform.io"),
-		TerraformUpstream:  l.str("TERRAFORM_UPSTREAM", "https://registry.terraform.io"),
-		NPMUpstream:        l.str("NPM_UPSTREAM", "https://registry.npmjs.org"),
-		NPMKeysFile:        l.str("NPM_KEYS_FILE", ""),
-		NPMAllowUnsigned:   l.boolean("NPM_ALLOW_UNSIGNED"),
-		OCIAnonymousPull:   l.boolean("OCI_ANONYMOUS_PULL"),
-		OCIPlatforms:       list(l.str("OCI_PLATFORMS", "")),
-		RawArtifactsFile:   l.str("RAW_ARTIFACTS_FILE", ""),
-		ScanKeyFile:        l.str("SCAN_KEY_FILE", ""),
-		ScanTrustedKeys:    list(l.str("SCAN_TRUSTED_KEYS", "")),
-		Scanners:           list(l.str("SCANNERS", "")),
-		ScanTimeout:        l.dur("SCAN_TIMEOUT", 5*time.Minute),
-		ScanConcurrency:    l.integer("SCAN_CONCURRENCY", 2, 1, 256),
-		TrivyBinary:        l.str("TRIVY_BINARY", "trivy"),
-		OSVBinary:          l.str("OSV_BINARY", "osv-scanner"),
-		VulnCacheDir:       l.str("VULN_CACHE_DIR", ""),
-		ExpireEvery:        l.dur("EXPIRE_EVERY", 5*time.Minute),
-		PromoteEvery:       l.dur("PROMOTE_EVERY", 15*time.Minute),
-		RecheckHour:        l.integer("RECHECK_HOUR", 2, 0, 23),
-		FeedWatchInterval:  l.dur("FEED_WATCH_INTERVAL", 5*time.Second),
+		DatabaseDSNMigrate: l.secret("DATABASE_DSN_MIGRATE"),
+		DatabaseDSNGateway: l.secret("DATABASE_DSN_GATEWAY"),
+		DatabaseDSNJobs:    l.secret("DATABASE_DSN_JOBS"),
+		DatabaseDSNScan:    l.secret("DATABASE_DSN_SCAN"),
+		DatabaseDSNAudit:   l.secret("DATABASE_DSN_AUDIT"),
+		DatabaseRoles: DatabaseRoles{
+			Gateway: l.str("DATABASE_ROLE_GATEWAY", "yardlock_gateway"),
+			Jobs:    l.str("DATABASE_ROLE_JOBS", "yardlock_jobs"),
+			Scan:    l.str("DATABASE_ROLE_SCAN", "yardlock_scan"),
+			Audit:   l.str("DATABASE_ROLE_AUDIT", "yardlock_audit"),
+		},
+		DatabaseManageRoles:    l.boolDefault("DATABASE_MANAGE_ROLES", true),
+		BlobBackend:            l.str("BLOB_BACKEND", ""),
+		BlobFSRoot:             l.str("BLOB_FS_ROOT", ""),
+		S3Bucket:               l.str("S3_BUCKET", ""),
+		S3Endpoint:             l.str("S3_ENDPOINT", ""),
+		S3Region:               l.str("S3_REGION", "us-east-1"),
+		OIDCIssuer:             l.str("OIDC_ISSUER", ""),
+		OIDCClientID:           l.str("OIDC_CLIENT_ID", ""),
+		OIDCClientSecret:       l.secret("OIDC_CLIENT_SECRET"),
+		OIDCGroupsClaim:        l.str("OIDC_GROUPS_CLAIM", "groups"),
+		CIJWTIssuer:            l.str("CI_JWT_ISSUER", ""),
+		CIJWTAudience:          l.str("CI_JWT_AUDIENCE", ""),
+		CIJWTNamespaces:        list(l.str("CI_JWT_NAMESPACES", "")),
+		PublicURL:              strings.TrimRight(l.str("PUBLIC_URL", ""), "/"),
+		SessionTTL:             l.dur("SESSION_TTL", 8*time.Hour),
+		ShutdownTimeout:        l.dur("SHUTDOWN_TIMEOUT", 30*time.Second),
+		RequestTimeout:         l.dur("REQUEST_TIMEOUT", 60*time.Second),
+		APITokensFile:          l.str("API_TOKENS_FILE", ""),
+		AuditGroups:            list(l.str("AUDIT_GROUPS", "")),
+		WebDir:                 l.str("WEB_DIR", ""),
+		PolicyFile:             l.str("POLICY_FILE", ""),
+		PolicyPollInterval:     l.dur("POLICY_POLL_INTERVAL", 5*time.Second),
+		NotifySinksFile:        l.str("NOTIFY_SINKS_FILE", ""),
+		Formats:                list(l.str("FORMATS", strings.Join(AllFormats, ","))),
+		TerraformHostname:      l.str("TERRAFORM_HOSTNAME", "registry.terraform.io"),
+		TerraformUpstream:      l.str("TERRAFORM_UPSTREAM", "https://registry.terraform.io"),
+		NPMUpstream:            l.str("NPM_UPSTREAM", "https://registry.npmjs.org"),
+		NPMKeysFile:            l.str("NPM_KEYS_FILE", ""),
+		NPMAllowUnsigned:       l.boolean("NPM_ALLOW_UNSIGNED"),
+		OCIAnonymousPull:       l.boolean("OCI_ANONYMOUS_PULL"),
+		OCIPlatforms:           list(l.str("OCI_PLATFORMS", "")),
+		RawArtifactsFile:       l.str("RAW_ARTIFACTS_FILE", ""),
+		ScanKeyFile:            l.str("SCAN_KEY_FILE", ""),
+		ScanAllowPrivilegedDB:  l.boolean("SCAN_ALLOW_PRIVILEGED_DB"),
+		ScanTrustedKeys:        list(l.str("SCAN_TRUSTED_KEYS", "")),
+		Scanners:               list(l.str("SCANNERS", "")),
+		ScanTimeout:            l.dur("SCAN_TIMEOUT", 5*time.Minute),
+		ScanConcurrency:        l.integer("SCAN_CONCURRENCY", 2, 1, 256),
+		TrivyBinary:            l.str("TRIVY_BINARY", "trivy"),
+		OSVBinary:              l.str("OSV_BINARY", "osv-scanner"),
+		VulnCacheDir:           l.str("VULN_CACHE_DIR", ""),
+		ExpireEvery:            l.dur("EXPIRE_EVERY", 5*time.Minute),
+		PromoteEvery:           l.dur("PROMOTE_EVERY", 15*time.Minute),
+		RecheckHour:            l.integer("RECHECK_HOUR", 2, 0, 23),
+		FeedWatchInterval:      l.dur("FEED_WATCH_INTERVAL", 5*time.Second),
+		AuditAnchorKeyFile:     l.str("AUDIT_ANCHOR_KEY_FILE", ""),
+		AuditAnchorTrustedKeys: list(l.str("AUDIT_ANCHOR_TRUSTED_KEYS", "")),
+		AuditAnchorBucket:      l.str("AUDIT_ANCHOR_BUCKET", ""),
+		AuditAnchorRetention:   l.optDur("AUDIT_ANCHOR_RETENTION"),
 	}
 	pathStyle := l.raw("S3_PATH_STYLE")
 	c.S3PathStyle = c.S3Endpoint != ""
@@ -377,12 +439,50 @@ func (c Config) validate() []error {
 			add("%sSCANNERS: unknown scanner %q", prefix, s)
 		}
 	}
-	for _, k := range c.ScanTrustedKeys {
-		if b, err := hex.DecodeString(k); err != nil || len(b) != 32 {
-			add("%sSCAN_TRUSTED_KEYS: %q is not a hex Ed25519 public key", prefix, k)
+	for name, keys := range map[string][]string{"SCAN_TRUSTED_KEYS": c.ScanTrustedKeys, "AUDIT_ANCHOR_TRUSTED_KEYS": c.AuditAnchorTrustedKeys} {
+		for _, k := range keys {
+			if b, err := hex.DecodeString(k); err != nil || len(b) != 32 {
+				add("%s%s: %q is not a hex Ed25519 public key", prefix, name, k)
+			}
 		}
 	}
+	seen := map[string]string{}
+	for _, r := range []struct{ env, name string }{
+		{"GATEWAY", c.DatabaseRoles.Gateway}, {"JOBS", c.DatabaseRoles.Jobs},
+		{"SCAN", c.DatabaseRoles.Scan}, {"AUDIT", c.DatabaseRoles.Audit},
+	} {
+		if !roleNameRe.MatchString(r.name) {
+			add("%sDATABASE_ROLE_%s: %q must match %s", prefix, r.env, r.name, roleNameRe)
+		}
+		if prev, dup := seen[r.name]; dup {
+			add("%sDATABASE_ROLE_%s and %sDATABASE_ROLE_%s must differ", prefix, prev, prefix, r.env)
+		}
+		seen[r.name] = r.env
+	}
 	return errs
+}
+
+// DSN returns the database DSN of role, falling back to DatabaseDSN.
+func (c Config) DSN(role Role) string {
+	v := map[Role]string{
+		RoleMigrate: c.DatabaseDSNMigrate, RoleServe: c.DatabaseDSNGateway, RoleJobs: c.DatabaseDSNJobs,
+		RoleScan: c.DatabaseDSNScan, RoleAudit: c.DatabaseDSNAudit,
+	}[role]
+	if v == "" {
+		return c.DatabaseDSN
+	}
+	return v
+}
+
+// dsnEnv names the role-specific DSN variable.
+func dsnEnv(role Role) string {
+	switch role {
+	case RoleServe:
+		return prefix + "DATABASE_DSN_GATEWAY"
+	case RoleMigrate, RoleScan, RoleJobs, RoleAudit:
+		return prefix + "DATABASE_DSN_" + strings.ToUpper(string(role))
+	}
+	return prefix + "DATABASE_DSN"
 }
 
 // HasFormat reports whether format f is enabled.
@@ -396,8 +496,8 @@ func (c Config) Require(role Role) error {
 			errs = append(errs, fmt.Errorf(format, a...))
 		}
 	}
-	need(c.DatabaseDSN != "", "%sDATABASE_DSN is required", prefix)
-	if role == RoleMigrate {
+	need(c.DSN(role) != "", "%s (or %sDATABASE_DSN) is required", dsnEnv(role), prefix)
+	if role == RoleMigrate || role == RoleAudit {
 		return errors.Join(errs...)
 	}
 	need(c.BlobBackend != "", "%sBLOB_BACKEND is required (s3 or fs)", prefix)

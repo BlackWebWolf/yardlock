@@ -54,7 +54,7 @@ func NewGateway(ctx context.Context, cfg config.Config, log *slog.Logger, o Gate
 	if err := cfg.Require(config.RoleServe); err != nil {
 		return nil, err
 	}
-	d, err := open(ctx, cfg, log, o.Options)
+	d, err := open(ctx, cfg, config.RoleServe, log, o.Options)
 	if err != nil {
 		return nil, err
 	}

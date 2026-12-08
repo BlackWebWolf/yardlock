@@ -1,0 +1,63 @@
+{{- if .Values.auditAnchor.enabled }}
+# Signs the audit chain head into audit-anchors/ (ADR 0005 addendum). Separate pod, read-only audit DB
+# role and its own key, so neither the gateway nor the jobs worker can sign anchors.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "yardlock.fullname" . }}-audit-anchor
+  labels: {{- include "yardlock.labels" . | nindent 4 }}
+    app.kubernetes.io/component: audit-anchor
+spec:
+  schedule: {{ .Values.auditAnchor.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 600
+      template:
+        metadata:
+          labels: {{- include "yardlock.selector" (dict "ctx" . "component" "audit-anchor") | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ include "yardlock.auditAnchorSA" . }}
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext: {{- include "yardlock.podSecurityContext" . | nindent 12 }}
+          {{- with .Values.imagePullSecrets }}
+          imagePullSecrets: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          containers:
+            - name: anchor
+              image: {{ include "yardlock.image" (dict "img" .Values.image.gateway "ctx" .) | quote }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              args: {{- toYaml .Values.auditAnchor.args | nindent 16 }}
+              env:
+                {{- include "yardlock.commonEnv" . | nindent 16 }}
+                {{- include "yardlock.secretEnv" (dict "env" "YARDLOCK_DATABASE_DSN_AUDIT" "ref" .Values.secrets.auditDatabaseDsn) | nindent 16 }}
+                - {name: YARDLOCK_AUDIT_ANCHOR_KEY_FILE, value: /var/run/yardlock/audit-anchor-key/key}
+                {{- with .Values.config.auditAnchor.trustedKeys }}
+                - {name: YARDLOCK_AUDIT_ANCHOR_TRUSTED_KEYS, value: {{ join "," . | quote }}}
+                {{- end }}
+                {{- with .Values.config.auditAnchor.bucket }}
+                - {name: YARDLOCK_AUDIT_ANCHOR_BUCKET, value: {{ . | quote }}}
+                {{- end }}
+                {{- with .Values.config.auditAnchor.retention }}
+                - {name: YARDLOCK_AUDIT_ANCHOR_RETENTION, value: {{ . | quote }}}
+                {{- end }}
+              securityContext: {{- include "yardlock.containerSecurityContext" . | nindent 16 }}
+              resources: {{- toYaml .Values.auditAnchor.resources | nindent 16 }}
+              volumeMounts:
+                - {name: tmp, mountPath: /tmp}
+                - {name: anchor-key, mountPath: /var/run/yardlock/audit-anchor-key, readOnly: true}
+          volumes:
+            - name: tmp
+              emptyDir: {sizeLimit: 64Mi}
+            - name: anchor-key
+              secret:
+                secretName: {{ .Values.secrets.auditAnchorKey.name }}
+                defaultMode: 0400
+                items:
+                  - {key: {{ .Values.secrets.auditAnchorKey.key }}, path: key}
+{{- end }}

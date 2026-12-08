@@ -33,6 +33,32 @@ app.kubernetes.io/component: {{ .component }}
 {{- if .Values.worker.serviceAccount.create }}{{ default (printf "%s-worker" (include "yardlock.fullname" .)) .Values.worker.serviceAccount.name }}{{ else }}{{ default "default" .Values.worker.serviceAccount.name }}{{ end -}}
 {{- end -}}
 
+{{- define "yardlock.auditAnchorSA" -}}
+{{- if .Values.auditAnchor.serviceAccount.create }}{{ default (printf "%s-audit-anchor" (include "yardlock.fullname" .)) .Values.auditAnchor.serviceAccount.name }}{{ else }}{{ default "default" .Values.auditAnchor.serviceAccount.name }}{{ end -}}
+{{- end -}}
+
+{{/* secretKeyRef env entry: call with (dict "env" "<variable>" "ref" .Values.secrets.<name>) */}}
+{{- define "yardlock.secretEnv" -}}
+- name: {{ .env }}
+  valueFrom: {secretKeyRef: {name: {{ .ref.name }}, key: {{ .ref.key }}}}
+{{- end -}}
+
+{{/* Fails rendering when two DB roles share a Secret key: the scan role must never get another
+     role's DSN (F04), and the owner DSN stays out of the runtime pods (F14). */}}
+{{- define "yardlock.validateDatabaseSecrets" -}}
+{{- $s := .Values.secrets -}}
+{{- $refs := dict "migrateDatabaseDsn" $s.migrateDatabaseDsn "databaseDsn" $s.databaseDsn "jobsDatabaseDsn" $s.jobsDatabaseDsn "scanDatabaseDsn" $s.scanDatabaseDsn "auditDatabaseDsn" $s.auditDatabaseDsn -}}
+{{- $seen := dict -}}
+{{- range $k := keys $refs | sortAlpha -}}
+{{- $r := get $refs $k -}}
+{{- $id := printf "%s/%s" $r.name $r.key -}}
+{{- if hasKey $seen $id -}}
+{{- fail (printf "secrets.%s and secrets.%s both point at %s: every database role needs its own DSN Secret" (get $seen $id) $k $id) -}}
+{{- end -}}
+{{- $_ := set $seen $id $k -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "yardlock.containerSecurityContext" -}}
 allowPrivilegeEscalation: false
 privileged: false
@@ -101,8 +127,6 @@ seccompProfile:
 {{- if .Values.secrets.notifySinks.name }}
 - {name: YARDLOCK_NOTIFY_SINKS_FILE, value: /var/run/yardlock/notify/sinks.json}
 {{- end }}
-- name: YARDLOCK_DATABASE_DSN
-  valueFrom: {secretKeyRef: {name: {{ .Values.secrets.databaseDsn.name }}, key: {{ .Values.secrets.databaseDsn.key }}}}
 {{- with .Values.config.extraEnv }}
 {{ toYaml . }}
 {{- end }}

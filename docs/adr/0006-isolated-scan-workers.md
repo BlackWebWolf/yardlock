@@ -50,3 +50,27 @@ version's pinned digest is treated as `error`. The worst status across scanners 
 - The signing form is part of the contract: changing it breaks verification of stored verdicts;
   a new form needs a new `type`.
 - Key rotation: the gateway accepts a set of public keys; old rows stay verifiable while their key is listed.
+
+## Addendum (B1, security review 2026-12 F04): the scan DB role
+
+`yardlock migrate` creates the scan role (`YARDLOCK_DATABASE_ROLE_SCAN`, default `yardlock_scan`)
+with exactly:
+
+- `SELECT` on `packages`, `versions`, `version_files`, `version_provenance`, `terraform_signing_keys`;
+- `INSERT` on `scan_runs` (every column except `id` and `notified_at`, plus `SELECT (id)` for
+  `RETURNING`) and on `findings`;
+- `SELECT, INSERT, UPDATE` on `river_job` and `river_queue`, limited by row-level security to
+  `queue = 'scan'` / `name = 'scan'` (gateway and jobs get permissive policies; the owner bypasses RLS);
+- nothing on `requests`, `request_comments`, `decisions`, `feed_versions`, `audit_events` or any
+  other table, and no `CREATE` on the schema.
+
+`yardlock worker --role=scan` connects with `YARDLOCK_DATABASE_DSN_SCAN` and refuses to start if its
+role can write `feed_versions`, `decisions` or `audit_events`, update `versions` or read `requests`
+(`YARDLOCK_SCAN_ALLOW_PRIVILEGED_DB=true` overrides this for development only). It builds only a
+`catalog.ScanStore` (version, file and provenance reads, `SaveScan`), the blob store and a River
+client for the `scan` queue with leader election disabled (River maintenance needs the whole table;
+the jobs worker leads). It no longer builds the catalog, queue or notifier: the jobs worker sends
+scan-failure notifications by polling `scan_runs` for unnotified `error`/`fail` runs and stamping
+`notified_at` (migration 0007). The Helm chart refuses to render when the scan DSN Secret is shared
+with another role. A compromised scanner can at most insert verdicts (which policy distrusts unless
+signed by a trusted key) and work or stall scan jobs.

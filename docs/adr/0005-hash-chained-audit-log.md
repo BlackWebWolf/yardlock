@@ -29,3 +29,41 @@ off-site storage. JCS is implemented in T12, not in the contracts.
   must avoid values JCS cannot round-trip (non-finite numbers, integers beyond 2^53): store large
   ids as strings.
 - The canonicalisation is part of the contract: changing it breaks verification of old rows.
+
+## Addendum (B5, security review 2026-12 F14): DB roles and external anchors
+
+The triggers bind every role except the table owner, and anyone who can write rows can recompute
+the chain. Two changes make tampering through a runtime credential detectable:
+
+**Roles.** `yardlock migrate` runs as the schema owner (`YARDLOCK_DATABASE_DSN_MIGRATE`), then
+creates and grants the runtime roles (names from `YARDLOCK_DATABASE_ROLE_*`; idempotent; the SQL is
+printed by `yardlock migrate --print-roles`). Gateway and jobs get DML only and `SELECT, INSERT` on
+`audit_events`: no ownership, no `TRUNCATE`/`TRIGGER`, no `CREATE` on the schema, so they cannot
+update, delete, truncate or disable the triggers. A read-only `audit` role runs verify and anchoring.
+Migrate refuses roles that are superuser, `BYPASSRLS`, `CREATEROLE`, `CREATEDB`, or members of a
+table owner or of another managed role. Passwords come from the role DSNs given to migrate and are
+sent as SCRAM verifiers, never in clear text or logs. The owner (and a DB superuser) can still
+rewrite history; anchors cover that.
+
+**Anchors.** `yardlock audit anchor` (chart: hourly CronJob with its own key, the audit role and its
+own service account) verifies the whole chain against every stored anchor, then signs
+
+    JCS({type: "yardlock.audit_anchor.v1", seq, hash (hex), at (RFC 3339), key_id})
+
+with a dedicated Ed25519 key (`YARDLOCK_AUDIT_ANCHOR_KEY_FILE`; `key_id` as for scan keys) and
+writes it to `audit-anchors/<seq>-<time>.json` in the blob bucket or `YARDLOCK_AUDIT_ANCHOR_BUCKET`.
+That bucket must have S3 Object Lock in compliance mode (bucket default retention, or per object via
+`YARDLOCK_AUDIT_ANCHOR_RETENTION`), and only the anchor job's IAM role may write the prefix; the
+gateway, jobs and scan IAM roles get no access to it. Nothing is written when the head is already
+anchored. `yardlock audit verify --anchors` verifies the chain and checks that the row at every
+anchored seq still has the anchored hash; each hash covers its predecessor, so a match pins rows
+`1..seq`, and a missing anchored row means truncation. An unreadable, unsigned or untrusted anchor
+fails verification (trusted keys: `YARDLOCK_AUDIT_ANCHOR_TRUSTED_KEYS`; keep retired keys listed).
+
+`Verify(from > 1)` now fails when the predecessor row is missing instead of skipping the link.
+
+Consequences: rows after the newest anchor are protected only by the chain until the next run (at
+most the CronJob interval). An attacker with DB owner access and the anchor key can add anchors for
+a rewritten chain but cannot remove or change earlier ones, so history before the theft still fails
+verification. OCI tag moves (`SetAlias`) are audited as `version.alias` when the tag moves. Logins
+and per-token use are still not audited (F14, open).

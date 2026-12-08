@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -79,6 +80,9 @@ func TestSmoke(t *testing.T) {
 	_, priv, err := ed25519.GenerateKey(nil)
 	must(t, err)
 	keyFile := writeFile(t, dir, "scan.key", hex.EncodeToString(priv.Seed()))
+	anchorPub, anchorPriv, err := ed25519.GenerateKey(nil)
+	must(t, err)
+	anchorKeyFile := writeFile(t, dir, "anchor.key", hex.EncodeToString(anchorPriv.Seed()))
 	rawFile := writeFile(t, dir, "raw.json", fmt.Sprintf(`[{"package":"acme/tool","url":"%[1]s/tool-{version}-{os}-{arch}",
 		"checksum":"%[1]s/tool-{version}-{os}-{arch}.sha256","platforms":[{"os":"linux","arch":"amd64"}]}]`, files.URL))
 	webDir := filepath.Join(dir, "web")
@@ -90,7 +94,12 @@ func TestSmoke(t *testing.T) {
 	ts := httptest.NewUnstartedServer(nil)
 	publicURL := "http://" + ts.Listener.Addr().String()
 	env := map[string]string{
-		"YARDLOCK_DATABASE_DSN": dsn, "YARDLOCK_PUBLIC_URL": publicURL, "YARDLOCK_POLICY_FILE": policyFile,
+		// Every process runs as its own restricted role (B1/B5); migrate creates them from these DSNs.
+		"YARDLOCK_DATABASE_DSN_MIGRATE": dsn, "YARDLOCK_DATABASE_DSN_GATEWAY": withUser(t, dsn, "yardlock_gateway"),
+		"YARDLOCK_DATABASE_DSN_JOBS": withUser(t, dsn, "yardlock_jobs"), "YARDLOCK_DATABASE_DSN_SCAN": withUser(t, dsn, "yardlock_scan"),
+		"YARDLOCK_DATABASE_DSN_AUDIT":    withUser(t, dsn, "yardlock_audit"),
+		"YARDLOCK_AUDIT_ANCHOR_KEY_FILE": anchorKeyFile, "YARDLOCK_AUDIT_ANCHOR_TRUSTED_KEYS": hex.EncodeToString(anchorPub),
+		"YARDLOCK_PUBLIC_URL": publicURL, "YARDLOCK_POLICY_FILE": policyFile,
 		"YARDLOCK_BLOB_BACKEND": "s3", "YARDLOCK_S3_BUCKET": "yardlock", "YARDLOCK_S3_ENDPOINT": endpoint,
 		"YARDLOCK_OCI_TOKEN_KEY":      base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32)),
 		"YARDLOCK_OCI_ENDPOINTS":      ociLogical + "=" + ociUp.Host,
@@ -263,6 +272,25 @@ func TestSmoke(t *testing.T) {
 	if desc.Digest.String() != versions[core.FormatOCI].Name {
 		t.Fatalf("oci digest %s, want %s", desc.Digest, versions[core.FormatOCI].Name)
 	}
+
+	a, wrote, err := app.AuditAnchor(ctx, cfg, time.Now())
+	must(t, err)
+	if !wrote || a.Seq == 0 {
+		t.Fatalf("anchor = %+v wrote=%v", a, wrote)
+	}
+	rep, err := app.AuditVerify(ctx, cfg, 1, 0, true)
+	must(t, err)
+	if rep.Anchors != 1 || rep.AnchoredTo != a.Seq {
+		t.Fatalf("verify against anchors = %+v", rep)
+	}
+}
+
+// withUser returns dsn connecting as role with password role+"-pw".
+func withUser(t *testing.T, dsn, role string) string {
+	u, err := url.Parse(dsn)
+	must(t, err)
+	u.User = url.UserPassword(role, role+"-pw")
+	return u.String()
 }
 
 func waitFor(t *testing.T, what string, ok func() bool) {
