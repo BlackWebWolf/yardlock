@@ -41,3 +41,20 @@ ui-build: ui-install
 
 ui-test: ui-install
 	cd web && npm test && npx playwright install chromium && npm run e2e
+
+.PHONY: image image-scanner helm-lint helm-template
+
+IMAGE ?= yardlock
+image:
+	docker build --target gateway --build-arg VERSION=$(VERSION) -t $(IMAGE):$(VERSION) .
+
+image-scanner:
+	docker build --target scanner --build-arg VERSION=$(VERSION) -t $(IMAGE)-scanner:$(VERSION) .
+
+helm-lint:
+	helm lint deploy/helm/yardlock
+	helm lint deploy/helm/yardlock -f deploy/helm/yardlock/ci/full-values.yaml
+
+helm-template:
+	helm template yardlock deploy/helm/yardlock
+	helm template yardlock deploy/helm/yardlock -f deploy/helm/yardlock/ci/full-values.yaml

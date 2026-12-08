@@ -1,0 +1,27 @@
+image:
+  gateway: {digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"}
+  scanner: {tag: "0.1.0"}
+  vulnDb: {digest: "sha256:1111111111111111111111111111111111111111111111111111111111111111"}
+imagePullSecrets: [{name: ghcr}]
+config:
+  s3: {bucket: yardlock-approved, quarantineBucket: yardlock-quarantine, endpoint: "https://s3.internal"}
+  oidc: {issuer: "https://idp.example.com", clientId: yardlock}
+  ciJwt: {issuer: "https://ci.example.com", audience: yardlock}
+  extraEnv: [{name: FOO, value: bar}]
+gateway:
+  autoscaling: {enabled: true}
+  serviceAccount: {annotations: {eks.amazonaws.com/role-arn: "arn:aws:iam::123456789012:role/yardlock-gateway"}}
+  ingress:
+    enabled: true
+    className: nginx
+    tls: [{secretName: yardlock-tls, hosts: [yardlock.example.com]}]
+worker:
+  serviceAccount: {annotations: {eks.amazonaws.com/role-arn: "arn:aws:iam::123456789012:role/yardlock-scan"}}
+  keda: {enabled: true}
+metrics:
+  serviceMonitor: {enabled: true}
+networkPolicy:
+  postgresCIDRs: [10.0.1.0/24]
+  s3CIDRs: [10.0.2.0/24]
+  upstreamRegistryCIDRs: [0.0.0.0/0]
+  vulnDbMirrorCIDRs: [10.0.3.0/24]
