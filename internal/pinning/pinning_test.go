@@ -1,0 +1,240 @@
+package pinning_test
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
+
+	blobfs "github.com/BlackWebWolf/yardlock/internal/blob/fs"
+	"github.com/BlackWebWolf/yardlock/internal/core"
+	"github.com/BlackWebWolf/yardlock/internal/pinning"
+)
+
+type fakeCatalog struct {
+	core.Catalog
+	mu    sync.Mutex
+	v     core.Version
+	files map[string]core.VersionFile
+}
+
+func (c *fakeCatalog) GetVersionByID(context.Context, core.ID) (core.Version, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.v, nil
+}
+
+func (c *fakeCatalog) ListFiles(context.Context, core.ID) ([]core.VersionFile, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []core.VersionFile
+	for _, f := range c.files {
+		out = append(out, f)
+	}
+	return out, nil
+}
+
+func (c *fakeCatalog) PinDigest(_ context.Context, _ core.ID, d core.Digest, size int64) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.v.Digest != "" && c.v.Digest != d {
+		return core.ErrDigestMismatch
+	}
+	c.v.Digest, c.v.Size = d, size
+	return nil
+}
+
+func (c *fakeCatalog) PutFiles(_ context.Context, _ core.ID, fs []core.VersionFile) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, f := range fs {
+		if have, ok := c.files[f.Path]; ok && have.Digest != f.Digest {
+			return core.ErrDigestMismatch
+		}
+		c.files[f.Path] = f
+	}
+	return nil
+}
+
+type fakeAudit struct {
+	core.AuditLog
+	mu      sync.Mutex
+	actions []string
+	last    core.AuditEvent
+}
+
+func (a *fakeAudit) Append(_ context.Context, e core.AuditEvent) (core.AuditEvent, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.actions = append(a.actions, e.Action)
+	a.last = e
+	return e, nil
+}
+
+type fakeAlerter struct {
+	mu sync.Mutex
+	ms []pinning.Mismatch
+}
+
+func (a *fakeAlerter) Alert(_ context.Context, m pinning.Mismatch) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.ms = append(a.ms, m)
+	return nil
+}
+
+func sum(b string) core.Digest {
+	h := sha256.Sum256([]byte(b))
+	return core.Digest("sha256:" + hex.EncodeToString(h[:]))
+}
+
+type env struct {
+	f     *pinning.Fetcher
+	cat   *fakeCatalog
+	audit *fakeAudit
+	alert *fakeAlerter
+	blobs core.BlobStore
+	body  atomic.Value
+	url   string
+}
+
+func setup(t *testing.T, maxSize int64) *env {
+	t.Helper()
+	e := &env{}
+	e.body.Store("original bytes")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/gone" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(e.body.Load().(string)))
+	}))
+	t.Cleanup(srv.Close)
+	blobs, err := blobfs.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.cat = &fakeCatalog{
+		v:     core.Version{ID: 1, Name: "1.0.0", Ref: core.PackageRef{Format: core.FormatNPM, Name: "lodash"}},
+		files: map[string]core.VersionFile{},
+	}
+	e.audit, e.alert, e.blobs, e.url = &fakeAudit{}, &fakeAlerter{}, blobs, srv.URL+"/f"
+	e.f, err = pinning.New(pinning.Config{
+		Catalog: e.cat, Blobs: blobs, Audit: e.audit, Alerter: e.alert,
+		Registerer: prometheus.NewRegistry(), MaxSize: maxSize, HTTP: srv.Client(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+func (e *env) req() pinning.Request {
+	return pinning.Request{VersionID: 1, Path: "lodash-1.0.0.tgz", URL: e.url, Primary: true}
+}
+
+func TestFirstFetchPins(t *testing.T) {
+	e := setup(t, 0)
+	res, err := e.f.Fetch(context.Background(), e.req())
+	if err != nil || !res.Pinned || res.Info.Digest != sum("original bytes") {
+		t.Fatalf("res=%+v err=%v", res, err)
+	}
+	if e.cat.v.Digest != res.Info.Digest || e.cat.files["lodash-1.0.0.tgz"].Size != int64(len("original bytes")) {
+		t.Fatalf("not pinned: %+v %+v", e.cat.v, e.cat.files)
+	}
+	if len(e.audit.actions) != 1 || e.audit.actions[0] != "version.pinned" {
+		t.Fatalf("audit %v", e.audit.actions)
+	}
+	res, err = e.f.Fetch(context.Background(), e.req())
+	if err != nil || res.Pinned {
+		t.Fatalf("refetch res=%+v err=%v", res, err)
+	}
+}
+
+func TestTamperedRefetch(t *testing.T) {
+	e := setup(t, 0)
+	if _, err := e.f.Fetch(context.Background(), e.req()); err != nil {
+		t.Fatal(err)
+	}
+	e.body.Store("tampered bytes!")
+	_, err := e.f.Fetch(context.Background(), e.req())
+	if !errors.Is(err, core.ErrDigestMismatch) {
+		t.Fatalf("err=%v", err)
+	}
+	if _, err := e.blobs.Stat(context.Background(), sum("tampered bytes!")); !errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("tampered blob stored: %v", err)
+	}
+	if e.cat.v.Digest != sum("original bytes") {
+		t.Fatal("pin changed")
+	}
+	if len(e.alert.ms) != 1 {
+		t.Fatalf("alerts %d", len(e.alert.ms))
+	}
+	m := e.alert.ms[0]
+	if m.Expected != sum("original bytes") || m.Actual != sum("tampered bytes!") || m.Size != 15 || m.URL != e.url {
+		t.Fatalf("mismatch %+v", m)
+	}
+	if e.audit.last.Action != "version.digest_mismatch" || e.audit.last.Data["expected"] == nil {
+		t.Fatalf("audit %+v", e.audit.last)
+	}
+	if n := testutil.CollectAndCount(e.f.Collector()); n != 1 {
+		t.Fatalf("metric series %d", n)
+	}
+}
+
+func TestSizeLimit(t *testing.T) {
+	e := setup(t, 5)
+	if _, err := e.f.Fetch(context.Background(), e.req()); !errors.Is(err, pinning.ErrTooLarge) {
+		t.Fatalf("err=%v", err)
+	}
+	if e.cat.v.Digest != "" || len(e.audit.actions) != 0 {
+		t.Fatal("pinned oversize file")
+	}
+}
+
+func TestUpstreamError(t *testing.T) {
+	e := setup(t, 0)
+	r := e.req()
+	r.URL = strings.TrimSuffix(e.url, "/f") + "/gone"
+	if _, err := e.f.Fetch(context.Background(), r); !errors.Is(err, core.ErrUpstream) {
+		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestSecondaryFileAndVerifyServe(t *testing.T) {
+	e := setup(t, 0)
+	r := e.req()
+	r.Primary = false
+	if _, err := e.f.Fetch(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+	if e.cat.v.Digest != "" {
+		t.Fatal("non-primary pinned version digest")
+	}
+	ctx := context.Background()
+	if err := e.f.VerifyServe(ctx, 1, sum("original bytes")); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.f.VerifyServe(ctx, 1, sum("other")); !errors.Is(err, core.ErrDigestMismatch) {
+		t.Fatalf("err=%v", err)
+	}
+	if err := e.f.VerifyServe(ctx, 1, ""); !errors.Is(err, core.ErrDigestMismatch) {
+		t.Fatalf("empty digest err=%v", err)
+	}
+}
+
+func TestVerifyServeUnpinned(t *testing.T) {
+	e := setup(t, 0)
+	if err := e.f.VerifyServe(context.Background(), 1, sum("x")); !errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("err=%v", err)
+	}
+}
