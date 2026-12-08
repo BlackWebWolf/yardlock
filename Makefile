@@ -8,11 +8,17 @@ build:
 test:
 	go test ./...
 
+COLIMA_SOCK := $(HOME)/.colima/default/docker.sock
+
 test-integration:
+ifeq ($(origin DOCKER_HOST)$(wildcard $(COLIMA_SOCK)),undefined$(COLIMA_SOCK))
+	DOCKER_HOST=unix://$(COLIMA_SOCK) TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock go test -tags integration ./...
+else
 	go test -tags integration ./...
+endif
 
 lint:
-	go tool golangci-lint run
+	go tool golangci-lint run --build-tags integration
 
 fmt:
 	go tool golangci-lint fmt
