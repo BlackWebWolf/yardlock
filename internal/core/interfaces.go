@@ -1,0 +1,297 @@
+package core
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"time"
+)
+
+// Zone is the blob prefix: quarantine/ until approved, approved/ after.
+type Zone string
+
+const (
+	ZoneQuarantine Zone = "quarantine"
+	ZoneApproved   Zone = "approved"
+)
+
+type BlobInfo struct {
+	Digest Digest
+	Size   int64
+	Zone   Zone
+}
+
+// BlobStore is content-addressed: keys are "<zone>/<algo>/<hex>".
+type BlobStore interface {
+	// Put streams r into quarantine, computing the digest while writing. If want
+	// is non-empty and the computed digest differs, nothing is stored and
+	// ErrDigestMismatch is returned. Putting an existing digest is a no-op.
+	Put(ctx context.Context, want Digest, r io.Reader) (BlobInfo, error)
+	Get(ctx context.Context, zone Zone, d Digest) (io.ReadCloser, BlobInfo, error)
+	// Stat looks in approved first, then quarantine. ErrNotFound if in neither.
+	Stat(ctx context.Context, d Digest) (BlobInfo, error)
+	// Promote copies quarantine -> approved and is idempotent. The quarantine copy
+	// is kept for rescans; garbage collection is out of scope.
+	Promote(ctx context.Context, d Digest) error
+	// PresignGet returns a time-limited URL for an approved blob only.
+	PresignGet(ctx context.Context, d Digest, ttl time.Duration) (string, error)
+}
+
+type Page struct {
+	Limit  int
+	Cursor string // opaque; empty = first page
+}
+
+type PackageFilter struct {
+	Format Format // empty = all
+	Query  string // substring on name
+	Page   Page
+}
+
+type VersionFilter struct {
+	PackageID ID
+	States    []VersionState // empty = all
+	Feed      string         // non-empty = only versions with an active approval in this feed
+	Page      Page
+}
+
+type RequestFilter struct {
+	Requester string // Principal.Subject
+	Statuses  []RequestStatus
+	Page      Page
+}
+
+type PullRecord struct {
+	At        time.Time
+	Feed      string
+	VersionID ID
+	Digest    Digest
+	Client    string // Principal.Subject, or empty for anonymous
+	Served    bool   // false = refused (not approved)
+}
+
+// TransitionInput carries the expected current state so concurrent
+// transitions fail with ErrConflict instead of racing.
+type TransitionInput struct {
+	VersionID ID
+	From, To  VersionState
+	Actor     Principal
+	Reason    string
+}
+
+// Catalog is the PostgreSQL-backed metadata store. Every mutating method that
+// matters for compliance also appends an AuditEvent in the same transaction.
+type Catalog interface {
+	UpsertPackage(ctx context.Context, ref PackageRef, upstream string) (Package, error)
+	GetPackage(ctx context.Context, ref PackageRef) (Package, error)
+	SearchPackages(ctx context.Context, f PackageFilter) ([]Package, string, error)
+
+	// DiscoverVersion records a version seen upstream (StateDiscovered); idempotent.
+	DiscoverVersion(ctx context.Context, v Version) (Version, error)
+	GetVersion(ctx context.Context, k VersionKey) (Version, error)
+	GetVersionByID(ctx context.Context, id ID) (Version, error)
+	ListVersions(ctx context.Context, f VersionFilter) ([]Version, string, error)
+	// PinDigest sets the version digest if unset; returns ErrDigestMismatch if a different one is pinned.
+	PinDigest(ctx context.Context, versionID ID, d Digest, size int64) error
+	PutFiles(ctx context.Context, versionID ID, files []VersionFile) error
+	ListFiles(ctx context.Context, versionID ID) ([]VersionFile, error)
+	SetAlias(ctx context.Context, a VersionAlias) error
+	ResolveAlias(ctx context.Context, packageID ID, alias string) (Version, error)
+	Transition(ctx context.Context, in TransitionInput) (Version, error)
+
+	ListFeeds(ctx context.Context) ([]Feed, error)
+	GetFeed(ctx context.Context, name string) (Feed, error)
+	ApproveInFeed(ctx context.Context, a FeedApproval) error
+	RevokeInFeed(ctx context.Context, feedID, versionID ID, at time.Time) error
+	// ApprovedVersions returns the versions of a package servable in a feed at now;
+	// format adapters filter upstream metadata with this set.
+	ApprovedVersions(ctx context.Context, feed string, packageID ID, now time.Time) ([]Version, error)
+	// IsServable answers the hot-path blob question: is any version owning this
+	// digest approved in feed at now?
+	IsServable(ctx context.Context, feed string, d Digest, now time.Time) (bool, error)
+	// ExpireApprovals marks lapsed feed approvals and returns affected version ids.
+	ExpireApprovals(ctx context.Context, now time.Time) ([]ID, error)
+
+	CreateRequest(ctx context.Context, r Request) (Request, error)
+	GetRequest(ctx context.Context, id ID) (Request, error)
+	ListRequests(ctx context.Context, f RequestFilter) ([]Request, string, error)
+	SetRequestStatus(ctx context.Context, id ID, s RequestStatus) error
+	SetItemOutcome(ctx context.Context, itemID ID, o Outcome) error
+	AddComment(ctx context.Context, c Comment) (Comment, error)
+	ListComments(ctx context.Context, requestID ID) ([]Comment, error)
+	// RecordDecision returns ErrSelfApproval when Decider is the requester.
+	RecordDecision(ctx context.Context, d Decision) (Decision, error)
+	ListDecisions(ctx context.Context, versionID ID) ([]Decision, error)
+
+	SaveScan(ctx context.Context, versionID ID, v ScanVerdict) error
+	ListScans(ctx context.Context, versionID ID) ([]ScanVerdict, error)
+
+	LogPull(ctx context.Context, p PullRecord) error
+}
+
+type OutcomeKind string
+
+const (
+	OutcomeAutoApprove OutcomeKind = "auto_approve"
+	OutcomeNeedsReview OutcomeKind = "needs_review"
+	OutcomeReject      OutcomeKind = "reject"
+	OutcomeHold        OutcomeKind = "hold"
+)
+
+type Outcome struct {
+	Kind OutcomeKind
+	// Until is set for Hold (e.g. publish time + release-age gate); re-evaluate then.
+	Until *time.Time
+	// ExpiresAt is the approval expiry the policy assigns on AutoApprove.
+	ExpiresAt *time.Time
+	Reasons   []string // human-readable rule hits
+	RuleIDs   []string
+}
+
+type PolicyInput struct {
+	Version   Version
+	Feed      Feed
+	Requester Principal
+	Scans     []ScanVerdict
+	Now       time.Time
+}
+
+// PolicyEngine is pure: no I/O beyond its loaded rules, so it is trivially testable.
+type PolicyEngine interface {
+	Evaluate(ctx context.Context, in PolicyInput) (Outcome, error)
+}
+
+// Artifact is what a scanner sees: the pinned files of one version, readable
+// from quarantine. Scanners receive no gateway or upstream credentials.
+type Artifact struct {
+	Version Version
+	Files   []VersionFile
+	Open    func(ctx context.Context, f VersionFile) (io.ReadCloser, error)
+}
+
+type Scanner interface {
+	Name() string
+	Applies(f Format) bool
+	// Scan returns a verdict; an infrastructure failure is a VerdictError, not a Go error,
+	// unless ctx is cancelled.
+	Scan(ctx context.Context, a Artifact) (ScanVerdict, error)
+}
+
+// UpstreamVersion is what an adapter learned about a version from upstream.
+type UpstreamVersion struct {
+	Name        string
+	PublishedAt *time.Time
+	Files       []VersionFile // Digest may be empty if upstream does not publish one
+	Aliases     []string
+}
+
+// FeedView is the per-request context the gateway hands a FormatAdapter.
+type FeedView struct {
+	Feed     Feed
+	Caller   Principal
+	Approved func(ctx context.Context, packageID ID) ([]Version, error)
+}
+
+// FormatAdapter implements one client protocol. Adapters never decide
+// approval themselves: they ask FeedView/Catalog and render.
+type FormatAdapter interface {
+	Format() Format
+	// Mount registers protocol routes on r, which is already scoped to one feed
+	// (e.g. "/feeds/{feed}/npm"); the feed name is read from the path.
+	// Adapters are constructed with AdapterDeps.
+	Mount(r Router)
+	// FetchUpstream resolves a version and streams its files into the BlobStore
+	// (quarantine), verifying publisher checksums/signatures where the format has them.
+	FetchUpstream(ctx context.Context, k VersionKey) (UpstreamVersion, error)
+	// FilterMetadata rewrites raw upstream metadata so only approved versions remain.
+	FilterMetadata(ctx context.Context, ref PackageRef, upstream []byte, approved []Version) ([]byte, error)
+	// NotFound writes the format's native not-found response plus the
+	// X-Yardlock-Request-URL header pointing at requestURL.
+	NotFound(w http.ResponseWriter, r *http.Request, k VersionKey, requestURL string)
+}
+
+// Router is satisfied by chi.Router and *http.ServeMux.
+type Router interface {
+	Handle(pattern string, h http.Handler)
+}
+
+// AdapterDeps is everything an adapter's handlers may use.
+type AdapterDeps struct {
+	Catalog Catalog
+	Blobs   BlobStore
+	Queue   Queue
+	Audit   AuditLog
+	// RequestURL builds the UI link for requesting k in feed.
+	RequestURL func(feed string, k VersionKey) string
+	Now        func() time.Time
+}
+
+type JobKind string
+
+const (
+	JobFetch       JobKind = "fetch"    // pull bytes from upstream into quarantine
+	JobScan        JobKind = "scan"     // run one scanner on a version
+	JobEvaluate    JobKind = "evaluate" // run policy for a request item
+	JobPromote     JobKind = "promote"  // copy blobs quarantine -> approved
+	JobExpire      JobKind = "expire"   // periodic approval expiry
+	JobNotify      JobKind = "notify"
+	JobRecheckHold JobKind = "recheck_hold" // re-evaluate after Outcome.Until
+)
+
+type Job struct {
+	Kind          JobKind
+	VersionID     ID
+	RequestItemID ID
+	Scanner       string // JobScan only
+	Notification  *Notification
+}
+
+type EnqueueOpts struct {
+	RunAt     *time.Time
+	UniqueKey string // dedupe identical pending jobs
+}
+
+// Queue is backed by River on PostgreSQL. EnqueueTx must join the caller's
+// transaction so state change + job are atomic; tx is the pgx.Tx as any to keep
+// core free of driver imports.
+type Queue interface {
+	Enqueue(ctx context.Context, j Job, o EnqueueOpts) error
+	EnqueueTx(ctx context.Context, tx any, j Job, o EnqueueOpts) error
+}
+
+type AuditLog interface {
+	Append(ctx context.Context, e AuditEvent) (AuditEvent, error)
+	// Verify recomputes the chain over [fromSeq, toSeq] (toSeq 0 = head) and
+	// returns the first bad Seq wrapped in ErrAuditChainBroken.
+	Verify(ctx context.Context, fromSeq, toSeq int64) error
+	Export(ctx context.Context, fromSeq, toSeq int64, w io.Writer) error
+}
+
+type NotificationKind string
+
+const (
+	NotifyRequestCreated  NotificationKind = "request.created"
+	NotifyNeedsReview     NotificationKind = "request.needs_review"
+	NotifyDecided         NotificationKind = "request.decided"
+	NotifyDigestMismatch  NotificationKind = "blob.digest_mismatch"
+	NotifyApprovalExpired NotificationKind = "approval.expired"
+	NotifyRevoked         NotificationKind = "version.revoked"
+)
+
+type Notification struct {
+	Kind      NotificationKind
+	Subject   string
+	Body      string
+	URL       string
+	RequestID ID
+	VersionID ID
+}
+
+type Notifier interface {
+	Notify(ctx context.Context, n Notification) error
+}
+
+// Authenticator resolves the caller of an HTTP request (T14).
+type Authenticator interface {
+	Authenticate(r *http.Request) (Principal, error)
+}

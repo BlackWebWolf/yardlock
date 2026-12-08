@@ -1,0 +1,513 @@
+openapi: 3.1.0
+info:
+  title: Yardlock management API
+  version: 0.1.0
+  license:
+    name: Apache-2.0
+    identifier: Apache-2.0
+  description: |
+    Management API for packages, approval requests, feeds and audit. Format protocols
+    (npm, Terraform network mirror, OCI distribution, raw) are served under /feeds/{feed}/{format}
+    and are not described here.
+servers:
+  - url: /api/v1
+security:
+  - bearer: []
+tags:
+  - name: packages
+  - name: requests
+  - name: feeds
+  - name: audit
+
+paths:
+  /packages:
+    get:
+      tags: [packages]
+      operationId: searchPackages
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: format, in: query, schema: { $ref: '#/components/schemas/Format' } }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Matching packages
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Package' } }
+                  next_cursor: { type: string }
+        default: { $ref: '#/components/responses/Error' }
+
+  /packages/{format}/{name}/versions:
+    get:
+      tags: [packages]
+      operationId: listPackageVersions
+      parameters:
+        - { name: format, in: path, required: true, schema: { $ref: '#/components/schemas/Format' } }
+        - name: name
+          in: path
+          required: true
+          description: URL-encoded package name (e.g. hashicorp%2Faws, %40scope%2Fpkg).
+          schema: { type: string }
+        - name: state
+          in: query
+          schema: { type: array, items: { $ref: '#/components/schemas/VersionState' } }
+          style: form
+          explode: false
+        - { name: feed, in: query, description: Only versions active in this feed., schema: { type: string } }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Versions with per-feed approvals and latest scan summary
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Version' } }
+                  next_cursor: { type: string }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /requests:
+    get:
+      tags: [requests]
+      operationId: listRequests
+      parameters:
+        - { name: requester, in: query, description: Subject; "me" for the caller., schema: { type: string } }
+        - name: status
+          in: query
+          schema: { type: array, items: { $ref: '#/components/schemas/RequestStatus' } }
+          style: form
+          explode: false
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Requests, newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Request' } }
+                  next_cursor: { type: string }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      tags: [requests]
+      operationId: createRequest
+      description: Request approval of one version or a batch into one or more feeds.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateRequest' }
+      responses:
+        '201':
+          description: Created; scans are enqueued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Request' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /requests/{id}:
+    parameters:
+      - $ref: '#/components/parameters/RequestID'
+    get:
+      tags: [requests]
+      operationId: getRequest
+      responses:
+        '200':
+          description: Request with items, scans, decisions and comments
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RequestDetail' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /requests/{id}/decision:
+    parameters:
+      - $ref: '#/components/parameters/RequestID'
+    post:
+      tags: [requests]
+      operationId: decideRequest
+      description: Approve or reject items. The requester cannot decide their own request (403, code self_approval).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DecideRequest' }
+      responses:
+        '200':
+          description: Decisions recorded
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RequestDetail' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /requests/{id}/comments:
+    parameters:
+      - $ref: '#/components/parameters/RequestID'
+    post:
+      tags: [requests]
+      operationId: addComment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties:
+                body: { type: string, minLength: 1, maxLength: 10000 }
+      responses:
+        '201':
+          description: Comment added
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Comment' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /versions/{id}/revoke:
+    post:
+      tags: [packages]
+      operationId: revokeVersion
+      description: Revoke an approved version in all feeds (e.g. after an advisory). Terminal.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 1 }
+      responses:
+        '200':
+          description: Revoked
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Version' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /feeds:
+    get:
+      tags: [feeds]
+      operationId: listFeeds
+      responses:
+        '200':
+          description: All feeds
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Feed' } }
+        default: { $ref: '#/components/responses/Error' }
+
+  /feeds/{feed}:
+    get:
+      tags: [feeds]
+      operationId: getFeed
+      parameters:
+        - { name: feed, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Feed
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Feed' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /audit/export:
+    get:
+      tags: [audit]
+      operationId: exportAudit
+      description: Stream audit events as JSON lines, with hashes for offline chain verification.
+      parameters:
+        - { name: from_seq, in: query, schema: { type: integer, format: int64, minimum: 1 } }
+        - { name: to_seq, in: query, schema: { type: integer, format: int64, minimum: 1 } }
+      responses:
+        '200':
+          description: One AuditEvent per line
+          content:
+            application/x-ndjson:
+              schema: { $ref: '#/components/schemas/AuditEvent' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /audit/verify:
+    get:
+      tags: [audit]
+      operationId: verifyAudit
+      responses:
+        '200':
+          description: Chain verification result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, head_seq]
+                properties:
+                  ok: { type: boolean }
+                  head_seq: { type: integer, format: int64 }
+                  head_hash: { type: string, description: hex }
+                  first_bad_seq: { type: integer, format: int64 }
+        default: { $ref: '#/components/responses/Error' }
+
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      description: OIDC access token, GitLab CI job JWT, or static API token.
+
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 500, default: 50 }
+    Cursor:
+      name: cursor
+      in: query
+      schema: { type: string }
+    RequestID:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer, format: int64 }
+
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
+  schemas:
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          description: Stable machine code mapped from core sentinel errors.
+          enum: [not_found, already_exists, invalid, invalid_transition, not_approved,
+                 digest_mismatch, self_approval, unauthenticated, forbidden, conflict, upstream, internal]
+        message: { type: string }
+
+    Format:
+      type: string
+      enum: [terraform, npm, oci, raw]
+    VersionState:
+      type: string
+      enum: [discovered, requested, quarantined, needs_review, approved, rejected, expired, revoked]
+    RequestStatus:
+      type: string
+      enum: [open, scanning, needs_review, decided, cancelled]
+    OutcomeKind:
+      type: string
+      enum: [auto_approve, needs_review, reject, hold]
+    Severity:
+      type: string
+      enum: [unknown, info, low, medium, high, critical]
+
+    Principal:
+      type: object
+      required: [subject, kind]
+      properties:
+        subject: { type: string }
+        display: { type: string }
+        kind: { type: string, enum: [user, pipeline, token, system] }
+
+    Package:
+      type: object
+      required: [id, format, name, upstream]
+      properties:
+        id: { type: integer, format: int64 }
+        format: { $ref: '#/components/schemas/Format' }
+        name: { type: string }
+        upstream: { type: string }
+        created_at: { type: string, format: date-time }
+
+    FeedApproval:
+      type: object
+      required: [feed, approved_at, active]
+      properties:
+        feed: { type: string }
+        approved_at: { type: string, format: date-time }
+        expires_at: { type: [string, 'null'], format: date-time }
+        revoked_at: { type: [string, 'null'], format: date-time }
+        active: { type: boolean }
+
+    Version:
+      type: object
+      required: [id, format, package, version, state]
+      properties:
+        id: { type: integer, format: int64 }
+        format: { $ref: '#/components/schemas/Format' }
+        package: { type: string }
+        version: { type: string }
+        digest: { type: [string, 'null'], examples: ['sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08'] }
+        size: { type: [integer, 'null'], format: int64 }
+        upstream_published_at: { type: [string, 'null'], format: date-time }
+        state: { $ref: '#/components/schemas/VersionState' }
+        state_changed_at: { type: string, format: date-time }
+        feeds: { type: array, items: { $ref: '#/components/schemas/FeedApproval' } }
+        aliases: { type: array, items: { type: string } }
+
+    VersionRef:
+      type: object
+      required: [format, package, version]
+      properties:
+        format: { $ref: '#/components/schemas/Format' }
+        package: { type: string }
+        version: { type: string, description: Version string, OCI digest or tag (tags resolve to a digest). }
+
+    CreateRequest:
+      type: object
+      required: [items, feeds]
+      properties:
+        items: { type: array, minItems: 1, maxItems: 500, items: { $ref: '#/components/schemas/VersionRef' } }
+        feeds: { type: array, minItems: 1, items: { type: string } }
+        reason: { type: string, maxLength: 4000 }
+
+    Outcome:
+      type: object
+      required: [kind]
+      properties:
+        kind: { $ref: '#/components/schemas/OutcomeKind' }
+        until: { type: [string, 'null'], format: date-time }
+        expires_at: { type: [string, 'null'], format: date-time }
+        reasons: { type: array, items: { type: string } }
+
+    RequestItem:
+      type: object
+      required: [id, version]
+      properties:
+        id: { type: integer, format: int64 }
+        version: { $ref: '#/components/schemas/Version' }
+        outcome: { oneOf: [ { $ref: '#/components/schemas/Outcome' }, { type: 'null' } ] }
+
+    Request:
+      type: object
+      required: [id, requester, feeds, status, items, created_at]
+      properties:
+        id: { type: integer, format: int64 }
+        requester: { $ref: '#/components/schemas/Principal' }
+        reason: { type: string }
+        feeds: { type: array, items: { type: string } }
+        status: { $ref: '#/components/schemas/RequestStatus' }
+        items: { type: array, items: { $ref: '#/components/schemas/RequestItem' } }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    Finding:
+      type: object
+      required: [id, severity]
+      properties:
+        id: { type: string }
+        severity: { $ref: '#/components/schemas/Severity' }
+        title: { type: string }
+        description: { type: string }
+        location: { type: string }
+        fixed_in: { type: string }
+        url: { type: string }
+
+    ScanVerdict:
+      type: object
+      required: [version_id, scanner, status, started_at, finished_at]
+      properties:
+        version_id: { type: integer, format: int64 }
+        scanner: { type: string }
+        status: { type: string, enum: [pass, warn, fail, error] }
+        summary: { type: string }
+        findings: { type: array, items: { $ref: '#/components/schemas/Finding' } }
+        started_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
+
+    Decision:
+      type: object
+      required: [id, version_id, kind, decider, decided_at]
+      properties:
+        id: { type: integer, format: int64 }
+        request_item_id: { type: [integer, 'null'], format: int64 }
+        version_id: { type: integer, format: int64 }
+        kind: { type: string, enum: [approve, reject, revoke] }
+        decider: { $ref: '#/components/schemas/Principal' }
+        feeds: { type: array, items: { type: string } }
+        reason: { type: string }
+        expires_at: { type: [string, 'null'], format: date-time }
+        decided_at: { type: string, format: date-time }
+
+    Comment:
+      type: object
+      required: [id, author, body, created_at]
+      properties:
+        id: { type: integer, format: int64 }
+        author: { $ref: '#/components/schemas/Principal' }
+        body: { type: string }
+        created_at: { type: string, format: date-time }
+
+    RequestDetail:
+      allOf:
+        - $ref: '#/components/schemas/Request'
+        - type: object
+          properties:
+            scans: { type: array, items: { $ref: '#/components/schemas/ScanVerdict' } }
+            decisions: { type: array, items: { $ref: '#/components/schemas/Decision' } }
+            comments: { type: array, items: { $ref: '#/components/schemas/Comment' } }
+
+    DecideRequest:
+      type: object
+      required: [kind, reason]
+      properties:
+        kind: { type: string, enum: [approve, reject] }
+        item_ids:
+          type: array
+          items: { type: integer, format: int64 }
+          description: Items to decide; omitted = all undecided items.
+        feeds:
+          type: array
+          items: { type: string }
+          description: Subset of the request's feeds; omitted = all.
+        expires_at: { type: [string, 'null'], format: date-time, description: Overrides the feed default TTL. }
+        reason: { type: string, minLength: 1 }
+
+    Feed:
+      type: object
+      required: [id, name, min_release_age_seconds]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        min_release_age_seconds: { type: integer, format: int64 }
+        default_approval_ttl_seconds: { type: [integer, 'null'], format: int64 }
+        created_at: { type: string, format: date-time }
+
+    AuditEvent:
+      type: object
+      required: [seq, at, actor, action, prev_hash, hash]
+      properties:
+        seq: { type: integer, format: int64 }
+        at: { type: string, format: date-time }
+        actor: { type: string }
+        action: { type: string }
+        subject: { type: string }
+        data: { type: object, additionalProperties: true }
+        prev_hash: { type: string, description: hex SHA-256 }
+        hash: { type: string, description: hex SHA-256 }
