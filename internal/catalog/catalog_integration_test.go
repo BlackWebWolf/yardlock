@@ -157,6 +157,9 @@ func TestCatalog(t *testing.T) {
 		"blocked fetches":             testBlockedFetches,
 		"list audit events":           testListAuditEvents,
 		"expiring and recent scans":   testExpiringAndRecentScans,
+		"approval queue":              testApprovalQueue,
+		"promotable versions":         testPromotable,
+		"requests by feed":            testListRequestsByFeed,
 	}
 	for name, fn := range tests {
 		run(t, name, func(t *testing.T) { fn(t, newHarness(t)) })
@@ -657,6 +660,18 @@ func testBatchItems(t *testing.T, h *harness) {
 	got := must(h.cat.GetRequest(ctx, req.ID))
 	if got.Items[0].Status != core.ItemRejected || got.Items[1].Status != core.ItemApproved {
 		t.Fatalf("items = %+v", got.Items)
+	}
+	// a decided item is final: a late (e.g. policy) decision neither overwrites it nor is recorded
+	late := core.Decision{RequestItemID: req.Items[0].ID, VersionID: a.ID, Kind: core.DecisionApprove, Decider: core.SystemPrincipal, Feeds: []string{"prod"}}
+	if _, err := h.cat.RecordDecision(ctx, late); !errors.Is(err, core.ErrConflict) {
+		t.Fatalf("decision on a decided item: err = %v", err)
+	}
+	if _, err := h.cat.RecordDecision(ctx, core.Decision{RequestItemID: req.Items[1].ID, VersionID: b.ID, Kind: core.DecisionReject,
+		Decider: reviewer, Reason: "changed my mind"}); !errors.Is(err, core.ErrConflict) {
+		t.Fatalf("reject of an approved item: err = %v", err)
+	}
+	if got := must(h.cat.GetRequest(ctx, req.ID)); got.Items[0].Status != core.ItemRejected || got.Items[1].Status != core.ItemApproved {
+		t.Fatalf("late decisions changed items: %+v", got.Items)
 	}
 	if o := got.Items[0].Outcome; o == nil || o.Kind != core.OutcomeHold || o.Until == nil || !o.Until.Equal(until) || o.Reasons[0] != "too young" {
 		t.Fatalf("outcome = %+v", o)

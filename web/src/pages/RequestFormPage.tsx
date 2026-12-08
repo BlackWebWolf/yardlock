@@ -1,16 +1,37 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { ApiError, createRequest, FORMATS, listFeeds, type Feed, type Format, type VersionRef } from '../api/client'
+import {
+  ApiError,
+  createRequest,
+  FORMATS,
+  listFeeds,
+  parseLockfile,
+  type Feed,
+  type Format,
+  type ParseResult,
+  type VersionRef,
+} from '../api/client'
 import { parseBatch } from '../lib/requests'
 
 /** Splits on commas and whitespace; one request item per version. */
 const splitVersions = (s: string) => s.split(/[\s,]+/).filter(Boolean)
 
+/** createRequest accepts at most this many items. */
+export const MAX_ITEMS = 500
+const MAX_FILE_BYTES = 5 << 20
+const PREVIEW_ROWS = 200
+
+type Mode = 'single' | 'batch' | 'file'
+const chunk = <T,>(all: T[], n: number): T[][] => Array.from({ length: Math.ceil(all.length / n) }, (_, i) => all.slice(i * n, (i + 1) * n))
+
 export function RequestFormPage() {
   const [params] = useSearchParams()
   const navigate = useNavigate()
   const initialFormat = FORMATS.find((f) => f === params.get('format')) ?? 'terraform'
-  const [batch, setBatch] = useState(false)
+  const [mode, setMode] = useState<Mode>('single')
+  const [parsed, setParsed] = useState<ParseResult | null>(null)
+  const [parsing, setParsing] = useState(false)
+  const [breakGlass, setBreakGlass] = useState(false)
   const [format, setFormat] = useState<Format>(initialFormat)
   const [pkg, setPkg] = useState(params.get('name') ?? '')
   const [versions, setVersions] = useState(params.get('version') ?? '')
@@ -37,11 +58,14 @@ export function RequestFormPage() {
     e.preventDefault()
     const problems: string[] = []
     let items: VersionRef[] = []
-    if (batch) {
-      const parsed = parseBatch(lines)
-      problems.push(...parsed.errors)
-      items = parsed.items
-      if (items.length === 0 && parsed.errors.length === 0) problems.push('Add at least one "format package version" line.')
+    if (mode === 'file') {
+      items = parsed?.items ?? []
+      if (items.length === 0) problems.push('Upload a lock file that lists at least one item.')
+    } else if (mode === 'batch') {
+      const lined = parseBatch(lines)
+      problems.push(...lined.errors)
+      items = lined.items
+      if (items.length === 0 && lined.errors.length === 0) problems.push('Add at least one "format package version" line.')
     } else {
       if (!pkg.trim()) problems.push('Package is required.')
       const vs = splitVersions(versions)
@@ -53,12 +77,47 @@ export function RequestFormPage() {
     setErrors(problems)
     if (problems.length) return
     setBusy(true)
+    const kind = breakGlass ? 'break_glass' : undefined
+    const groups = chunk(items, MAX_ITEMS)
+    const created: number[] = []
     try {
-      const r = await createRequest(items, chosen, reason.trim())
-      navigate(`/requests/${r.id}`)
+      for (const group of groups) {
+        const r = await createRequest(group, chosen, reason.trim(), kind)
+        created.push(r.id)
+      }
+      navigate(created.length === 1 ? `/requests/${created[0]}` : '/requests')
     } catch (err) {
-      setErrors([err instanceof ApiError ? err.message : 'Could not create the request.'])
+      const message = err instanceof ApiError ? err.message : 'Could not create the request.'
+      if (created.length === 0) {
+        setErrors([message])
+      } else {
+        // Keep only what is not filed yet so that submitting again cannot duplicate requests.
+        const left = items.slice(created.length * MAX_ITEMS)
+        if (mode === 'file') setParsed((p) => (p ? { ...p, items: left } : p))
+        setErrors([
+          message,
+          `${created.length} of ${groups.length} requests were created (${created.map((id) => `#${id}`).join(', ')}). The remaining ${left.length} items are still listed; submit again to file them.`,
+        ])
+      }
       setBusy(false)
+    }
+  }
+
+  const upload = async (file: File | undefined) => {
+    setParsed(null)
+    if (!file) return
+    if (file.size > MAX_FILE_BYTES) {
+      setErrors(['The file is larger than 5 MiB.'])
+      return
+    }
+    setErrors([])
+    setParsing(true)
+    try {
+      setParsed(await parseLockfile(file))
+    } catch (err) {
+      setErrors([err instanceof ApiError ? err.message : 'Could not read the file.'])
+    } finally {
+      setParsing(false)
     }
   }
 
@@ -82,14 +141,33 @@ export function RequestFormPage() {
         <fieldset>
           <legend>Mode</legend>
           <label>
-            <input type="radio" name="mode" checked={!batch} onChange={() => setBatch(false)} /> One package
+            <input type="radio" name="mode" checked={mode === 'single'} onChange={() => setMode('single')} /> One package
           </label>{' '}
           <label>
-            <input type="radio" name="mode" checked={batch} onChange={() => setBatch(true)} /> Batch list
+            <input type="radio" name="mode" checked={mode === 'batch'} onChange={() => setMode('batch')} /> Batch list
+          </label>{' '}
+          <label>
+            <input type="radio" name="mode" checked={mode === 'file'} onChange={() => setMode('file')} /> Lock file
           </label>
         </fieldset>
 
-        {batch ? (
+        {mode === 'file' ? (
+          <div>
+            <label htmlFor="rq-file">Lock file or manifest (up to 5 MiB)</label>
+            <input
+              id="rq-file"
+              type="file"
+              aria-describedby="rq-file-help"
+              onChange={(e) => void upload(e.target.files?.[0])}
+            />
+            <p id="rq-file-help" className="muted">
+              package-lock.json, npm-shrinkwrap.json, .terraform.lock.hcl, yardlock-tools.yaml, Dockerfile or an image YAML.
+              The server reads the file and shows what it found; nothing is requested until you submit.
+            </p>
+            {parsing && <p role="status">Reading the file…</p>}
+            {parsed && <ParsePreview result={parsed} />}
+          </div>
+        ) : mode === 'batch' ? (
           <div>
             <label htmlFor="rq-lines">Items, one per line: format package version</label>
             <textarea
@@ -101,8 +179,7 @@ export function RequestFormPage() {
               placeholder="npm lodash 4.17.22"
             />
             <p id="rq-lines-help" className="muted">
-              Formats: {FORMATS.join(', ')}. Lines starting with # are ignored. Lock-file upload is not supported by the
-              server yet.
+              Formats: {FORMATS.join(', ')}. Lines starting with # are ignored.
             </p>
           </div>
         ) : (
@@ -140,6 +217,16 @@ export function RequestFormPage() {
           ))}
         </fieldset>
 
+        <label className="check">
+          <input type="checkbox" checked={breakGlass} onChange={(e) => setBreakGlass(e.target.checked)} /> Break-glass request
+        </label>
+        {breakGlass && (
+          <p role="note" className="warning">
+            Break-glass is for emergencies. The justification is required and must name the incident. The request is
+            flagged in the audit log and approvers are alerted. Another approver must still approve it.
+          </p>
+        )}
+
         <label htmlFor="rq-reason">Justification (required)</label>
         <textarea id="rq-reason" rows={4} value={reason} required onChange={(e) => setReason(e.target.value)} />
 
@@ -151,5 +238,57 @@ export function RequestFormPage() {
         </div>
       </form>
     </section>
+  )
+}
+
+function ParsePreview({ result }: { result: ParseResult }) {
+  const n = result.items.length
+  const requests = Math.ceil(n / MAX_ITEMS)
+  return (
+    <div>
+      <p role="status">
+        {n === 0 ? `No items found in ${result.filename}.` : `${n} item${n === 1 ? '' : 's'} found in ${result.filename}.`}
+      </p>
+      {requests > 1 && (
+        <p className="warning">
+          A request holds at most {MAX_ITEMS} items, so these will be submitted as {requests} requests.
+        </p>
+      )}
+      {result.warnings.length > 0 && (
+        <div>
+          <p>Warnings from the parser:</p>
+          <ul aria-label="Parser warnings">
+            {result.warnings.map((w, i) => (
+              <li key={`${i}-${w.message}`}>
+                {w.source ? `${w.source}: ` : ''}
+                {w.message}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {n > 0 && (
+        <table>
+          <caption>Items to request</caption>
+          <thead>
+            <tr>
+              <th scope="col">Format</th>
+              <th scope="col">Package</th>
+              <th scope="col">Version</th>
+            </tr>
+          </thead>
+          <tbody>
+            {result.items.slice(0, PREVIEW_ROWS).map((it) => (
+              <tr key={`${it.format}\0${it.package}\0${it.version}`}>
+                <td>{it.format}</td>
+                <th scope="row">{it.package}</th>
+                <td>{it.version}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {n > PREVIEW_ROWS && <p className="muted">…and {n - PREVIEW_ROWS} more.</p>}
+    </div>
   )
 }

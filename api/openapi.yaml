@@ -18,6 +18,7 @@ tags:
   - name: session
   - name: packages
   - name: requests
+  - name: approvals
   - name: feeds
   - name: audit
   - name: stats
@@ -179,6 +180,7 @@ paths:
       operationId: listRequests
       parameters:
         - { name: requester, in: query, description: 'Subject; "me" for the caller.', schema: { type: string } }
+        - { name: feed, in: query, description: 'Only requests that target this feed (404 if the feed does not exist).', schema: { type: string } }
         - name: status
           in: query
           schema: { type: array, items: { $ref: '#/components/schemas/RequestStatus' } }
@@ -220,6 +222,40 @@ paths:
               schema: { $ref: '#/components/schemas/Request' }
         '400': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /requests/parse:
+    post:
+      tags: [requests]
+      operationId: parseLockfile
+      description: >-
+        Parses a dependency manifest (package-lock.json, npm-shrinkwrap.json, .terraform.lock.hcl,
+        yardlock-tools.yaml, Dockerfile or image YAML) with the same parser as the CLI and returns the
+        distinct items and parser warnings. Nothing is created; submit the items with createRequest
+        (at most 500 per request). The file is at most 5 MiB (413 above). Send multipart/form-data with a
+        `file` part (its filename selects the format), or the raw bytes with `filename` in the query.
+      parameters:
+        - { name: filename, in: query, description: 'Required for a raw body; fallback for a multipart file part without a filename.', schema: { type: string } }
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        '200':
+          description: Parsed items
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ParseResult' }
+        '400': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
 
   /requests/{id}:
@@ -341,6 +377,57 @@ paths:
               schema: { $ref: '#/components/schemas/Decision' }
         '403': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /approvals/queue:
+    get:
+      tags: [approvals]
+      operationId: approvalQueue
+      description: >-
+        Undecided items of requests in needs_review whose every target feed the caller approves
+        (Me.approver_feeds), oldest item first. The caller's own requests are never listed. Callers who
+        approve no feed, and pipelines, get an empty list.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Queue
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/QueueItem' } }
+                  next_cursor: { type: string }
+        '400': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /approvals/promotable:
+    get:
+      tags: [approvals]
+      operationId: promotableVersions
+      description: >-
+        Approved, unexpired versions that hold an active approval in the `promotes_from` feed of `feed`
+        and none in `feed` itself, longest in the source feed first. 403 unless the caller approves `feed`;
+        400 if `feed` has no promotes_from.
+      parameters:
+        - { name: feed, in: query, required: true, description: Target feed., schema: { type: string } }
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Promotable versions
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/PromotableVersion' } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
 
   /feeds:
@@ -647,7 +734,7 @@ components:
           description: Most recent served pull from any feed; null if never pulled.
           oneOf: [ { $ref: '#/components/schemas/PullSummary' }, { type: 'null' } ]
         scan:
-          description: Latest finished scan (listPackageVersions only); null if never scanned.
+          description: Latest finished scan (listPackageVersions, approvalQueue and promotableVersions only); null if never scanned.
           oneOf: [ { $ref: '#/components/schemas/ScanSummary' }, { type: 'null' } ]
 
     PullSummary:
@@ -754,6 +841,46 @@ components:
         items: { type: array, items: { $ref: '#/components/schemas/RequestItem' } }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+
+    ParseWarning:
+      type: object
+      required: [message]
+      properties:
+        source: { type: string, description: 'Entry the warning is about, when known.' }
+        message: { type: string }
+
+    ParseResult:
+      type: object
+      required: [filename, items, warnings]
+      properties:
+        filename: { type: string }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/VersionRef' }
+          description: Distinct items; may exceed the 500-item limit of createRequest, so split before submitting.
+        warnings: { type: array, items: { $ref: '#/components/schemas/ParseWarning' } }
+
+    QueueItem:
+      type: object
+      description: One undecided request item with its request context; item.version.scan and item.outcome hold the evidence.
+      required: [request_id, requester, kind, feeds, created_at, item]
+      properties:
+        request_id: { type: integer, format: int64 }
+        requester: { $ref: '#/components/schemas/Principal' }
+        kind: { $ref: '#/components/schemas/RequestKind' }
+        reason: { type: string }
+        feeds: { type: array, items: { type: string } }
+        expires_at: { type: [string, 'null'], format: date-time }
+        created_at: { type: string, format: date-time }
+        item: { $ref: '#/components/schemas/RequestItem' }
+
+    PromotableVersion:
+      type: object
+      required: [version, source_feed, in_source_since]
+      properties:
+        version: { $ref: '#/components/schemas/Version' }
+        source_feed: { type: string }
+        in_source_since: { type: string, format: date-time, description: When the version was approved in the source feed. }
 
     Finding:
       type: object

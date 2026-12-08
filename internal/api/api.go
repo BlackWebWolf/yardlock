@@ -60,6 +60,8 @@ type Options struct {
 	AuditGroups []string
 	// Notifier receives break-glass alerts; nil = Hooks when it implements core.Notifier.
 	Notifier core.Notifier
+	// Queries backs /requests?feed=, /approvals/queue and /approvals/promotable; nil = Catalog when it implements Queries.
+	Queries Queries
 }
 
 type API struct {
@@ -73,12 +75,16 @@ type API struct {
 	audit       core.AuditLog
 	auditGroups []string
 	notifier    core.Notifier
+	queries     Queries
 }
 
 func New(o Options) *API {
-	a := &API{cat: o.Catalog, flow: o.Flow, hooks: o.Hooks, log: o.Logger, now: o.Now, verify: o.VerifyScan, audit: o.Audit, auditGroups: o.AuditGroups, notifier: o.Notifier}
+	a := &API{cat: o.Catalog, flow: o.Flow, hooks: o.Hooks, log: o.Logger, now: o.Now, verify: o.VerifyScan, audit: o.Audit, auditGroups: o.AuditGroups, notifier: o.Notifier, queries: o.Queries}
 	if a.flow == nil {
 		a.flow, _ = o.Catalog.(core.ApprovalFlow)
+	}
+	if a.queries == nil {
+		a.queries, _ = o.Catalog.(Queries)
 	}
 	if len(a.auditGroups) == 0 {
 		a.auditGroups = defaultAuditGroups
@@ -116,6 +122,9 @@ func (a *API) Mount(r chi.Router) {
 		r.Get("/stats/scans", a.scanStats)
 		r.Get("/requests", a.listRequests)
 		r.Post("/requests", a.createRequest)
+		r.Post("/requests/parse", a.parseLockfile)
+		r.Get("/approvals/queue", a.approvalQueue)
+		r.Get("/approvals/promotable", a.promotable)
 		r.Get("/requests/{id}", a.getRequest)
 		r.Post("/requests/{id}/decision", a.decide)
 		r.Post("/requests/{id}/comments", a.addComment)

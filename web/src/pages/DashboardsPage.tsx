@@ -1,11 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { getRequest, listRequests, type Request, type RequestDetail, type Version } from '../api/client'
+import { blockedStats, expiringStats, failedScans, listRequests, type Version } from '../api/client'
+import { KindBadge } from '../components/KindBadge'
 import { packagePath } from '../components/PackageSearch'
 import { daysUntil, fmtDate } from '../lib/time'
 
 const EXPIRY_WINDOW_DAYS = 14
-const SCAN_DETAIL_LIMIT = 25
+const STATS_WINDOW_DAYS = 30
 
 type Load<T> = { state: 'loading' } | { state: 'error' } | { state: 'ok'; data: T }
 
@@ -52,35 +53,15 @@ const pkgLink = (v: Pick<Version, 'format' | 'package'>) => (
 
 const loadPending = (signal: AbortSignal) => listRequests(['open', 'scanning', 'needs_review'], signal)
 
-async function loadFailedScans(signal: AbortSignal) {
-  const pending = (await loadPending(signal)).slice(0, SCAN_DETAIL_LIMIT)
-  const details: RequestDetail[] = await Promise.all(pending.map((r) => getRequest(r.id, signal)))
-  return details.flatMap((d) =>
-    (d.scans ?? [])
-      .filter((s) => s.status === 'fail' || s.status === 'error')
-      .map((s) => ({ request: d, scan: s, version: d.items.find((i) => i.version.id === s.version_id)?.version })),
-  )
-}
-
-async function loadExpiring(signal: AbortSignal) {
-  const decided = await listRequests(['decided'], signal)
-  const now = Date.now()
-  const seen = new Map<number, Version>()
-  for (const r of decided as Request[]) {
-    for (const it of r.items) {
-      const v = it.version
-      if (it.status !== 'approved' || v.state !== 'approved' || !v.expires_at) continue
-      const d = daysUntil(now, v.expires_at)
-      if (d >= 0 && d <= EXPIRY_WINDOW_DAYS) seen.set(v.id, v)
-    }
-  }
-  return [...seen.values()].sort((a, b) => (a.expires_at ?? '').localeCompare(b.expires_at ?? ''))
-}
+const loadFailedScans = (signal: AbortSignal) => failedScans(STATS_WINDOW_DAYS, signal)
+const loadExpiring = (signal: AbortSignal) => expiringStats(EXPIRY_WINDOW_DAYS, signal)
+const loadBlocked = (signal: AbortSignal) => blockedStats(STATS_WINDOW_DAYS, signal)
 
 export function DashboardsPage() {
   const pending = useLoad(loadPending)
   const failed = useLoad(loadFailedScans)
   const expiring = useLoad(loadExpiring)
+  const blocked = useLoad(loadBlocked)
   const [now] = useState(() => Date.now())
 
   return (
@@ -104,7 +85,9 @@ export function DashboardsPage() {
             <tbody>
               {rows.map((r) => (
                 <tr key={r.id}>
-                  <th scope="row">#{r.id}</th>
+                  <th scope="row">
+                    #{r.id} <KindBadge kind={r.kind} />
+                  </th>
                   <td>{r.requester.display ?? r.requester.subject}</td>
                   <td>{r.status.replace('_', ' ')}</td>
                   <td>{r.feeds.join(', ')}</td>
@@ -119,36 +102,33 @@ export function DashboardsPage() {
 
       <Panel id="p-failed" title="Failed or errored scans" load={failed} empty={(d) => d.length === 0}>
         {(rows) => (
-          <>
-            <table>
-              <caption className="sr-only">Scans with a fail or error verdict on pending requests</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Package</th>
-                  <th scope="col">Version</th>
-                  <th scope="col">Scanner</th>
-                  <th scope="col">Verdict</th>
-                  <th scope="col">Summary</th>
-                  <th scope="col">Request</th>
+          <table>
+            <caption className="sr-only">Scans with a fail or error verdict in the last {STATS_WINDOW_DAYS} days</caption>
+            <thead>
+              <tr>
+                <th scope="col">Package</th>
+                <th scope="col">Version</th>
+                <th scope="col">Scanner</th>
+                <th scope="col">Verdict</th>
+                <th scope="col">Summary</th>
+                <th scope="col">Finished</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((s) => (
+                <tr key={`${s.version_id}-${s.scanner}-${s.finished_at}`}>
+                  <th scope="row">{pkgLink(s)}</th>
+                  <td>{s.version}</td>
+                  <td>{s.scanner}</td>
+                  <td>
+                    <span className={`badge verdict-${s.status}`}>{s.status}</span>
+                  </td>
+                  <td>{s.summary ?? '—'}</td>
+                  <td>{fmtDate(s.finished_at)}</td>
                 </tr>
-              </thead>
-              <tbody>
-                {rows.map(({ request, scan, version }) => (
-                  <tr key={`${request.id}-${scan.version_id}-${scan.scanner}`}>
-                    <th scope="row">{version ? pkgLink(version) : '—'}</th>
-                    <td>{version?.version ?? `#${scan.version_id}`}</td>
-                    <td>{scan.scanner}</td>
-                    <td>
-                      <span className={`badge verdict-${scan.status}`}>{scan.status}</span>
-                    </td>
-                    <td>{scan.summary ?? '—'}</td>
-                    <td>#{request.id}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <p className="muted">Covers pending requests only (first {SCAN_DETAIL_LIMIT}).</p>
-          </>
+              ))}
+            </tbody>
+          </table>
         )}
       </Panel>
 
@@ -183,12 +163,35 @@ export function DashboardsPage() {
         )}
       </Panel>
 
-      <section aria-labelledby="p-blocked" className="panel">
-        <h2 id="p-blocked">Most-blocked packages</h2>
-        <p role="status" data-testid="blocked-unavailable">
-          Not available yet. No API endpoint provides block counts per package.
-        </p>
-      </section>
+      <Panel id="p-blocked" title="Most-blocked packages" load={blocked} empty={(d) => d.length === 0}>
+        {(rows) => (
+          <table>
+            <caption className="sr-only">Versions refused most often in the last {STATS_WINDOW_DAYS} days</caption>
+            <thead>
+              <tr>
+                <th scope="col">Package</th>
+                <th scope="col">Version</th>
+                <th scope="col">Feed</th>
+                <th scope="col">Blocked</th>
+                <th scope="col">Callers</th>
+                <th scope="col">Last</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((b) => (
+                <tr key={`${b.feed}-${b.format}-${b.package}-${b.version}`}>
+                  <th scope="row">{pkgLink(b)}</th>
+                  <td>{b.version || '—'}</td>
+                  <td>{b.feed}</td>
+                  <td>{b.count}</td>
+                  <td>{b.principals}</td>
+                  <td>{fmtDate(b.last_at)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Panel>
     </section>
   )
 }

@@ -20,6 +20,20 @@
           - cell "prod"
           - cell "2"
           - cell /\d+-\d+-\d+/
+        - row /#\d+ break-glass Carol Ops needs review prod 1 \d+-\d+-\d+/:
+          - rowheader /#\d+ break-glass/
+          - cell "Carol Ops"
+          - cell "needs review"
+          - cell "prod"
+          - cell "1"
+          - cell /\d+-\d+-\d+/
+        - row /#\d+ seed Bob Builder needs review dev 1 \d+-\d+-\d+/:
+          - rowheader /#\d+ seed/
+          - cell "Bob Builder"
+          - cell "needs review"
+          - cell "dev"
+          - cell "1"
+          - cell /\d+-\d+-\d+/
         - row /#\d+ Carol Ops scanning dev 1 \d+-\d+-\d+/:
           - rowheader /#\d+/
           - cell "Carol Ops"
@@ -36,27 +50,18 @@
           - cell /\d+-\d+-\d+/
   - region "Failed or errored scans":
     - heading "Failed or errored scans" [level=2]
-    - table "Scans with a fail or error verdict on pending requests":
-      - caption: Scans with a fail or error verdict on pending requests
+    - table /Scans with a fail or error verdict in the last \d+ days/:
+      - caption: /Scans with a fail or error verdict in the last \d+ days/
       - rowgroup:
-        - row "Package Version Scanner Verdict Summary Request":
+        - row "Package Version Scanner Verdict Summary Finished":
           - columnheader "Package"
           - columnheader "Version"
           - columnheader "Scanner"
           - columnheader "Verdict"
           - columnheader "Summary"
-          - columnheader "Request"
+          - columnheader "Finished"
       - rowgroup:
-        - 'row /hashicorp\/aws \d+\.\d+\.0 trivy fail 1 critical, 2 high findings #\d+/':
-          - rowheader "hashicorp/aws":
-            - link "hashicorp/aws":
-              - /url: /packages/terraform/hashicorp%2Faws
-          - cell /\d+\.\d+\.0/
-          - cell "trivy"
-          - cell "fail"
-          - cell "1 critical, 2 high findings"
-          - cell /#\d+/
-        - 'row /lodash \d+\.\d+\.\d+ trivy error scanner timed out #\d+/':
+        - row /lodash \d+\.\d+\.\d+ trivy error scanner timed out \d+-\d+-\d+/:
           - rowheader "lodash":
             - link "lodash":
               - /url: /packages/npm/lodash
@@ -64,8 +69,25 @@
           - cell "trivy"
           - cell "error"
           - cell "scanner timed out"
-          - cell /#\d+/
-    - paragraph: /Covers pending requests only \(first \d+\)\./
+          - cell /\d+-\d+-\d+/
+        - row /hashicorp\/aws \d+\.\d+\.0 trivy fail advisory GHSA-xxxx \d+-\d+-\d+/:
+          - rowheader "hashicorp/aws":
+            - link "hashicorp/aws":
+              - /url: /packages/terraform/hashicorp%2Faws
+          - cell /\d+\.\d+\.0/
+          - cell "trivy"
+          - cell "fail"
+          - cell "advisory GHSA-xxxx"
+          - cell /\d+-\d+-\d+/
+        - row /hashicorp\/aws \d+\.\d+\.0 trivy fail 1 critical, 2 high findings \d+-\d+-\d+/:
+          - rowheader "hashicorp/aws":
+            - link "hashicorp/aws":
+              - /url: /packages/terraform/hashicorp%2Faws
+          - cell /\d+\.\d+\.0/
+          - cell "trivy"
+          - cell "fail"
+          - cell "1 critical, 2 high findings"
+          - cell /\d+-\d+-\d+/
   - region /Approvals expiring in \d+ days/:
     - heading /Approvals expiring in \d+ days/ [level=2]
     - table /Approved versions whose approval expires within \d+ days/:
@@ -93,4 +115,41 @@
           - cell /\d+/
   - region "Most-blocked packages":
     - heading "Most-blocked packages" [level=2]
-    - status: Not available yet. No API endpoint provides block counts per package.
+    - table /Versions refused most often in the last \d+ days/:
+      - caption: /Versions refused most often in the last \d+ days/
+      - rowgroup:
+        - row "Package Version Feed Blocked Callers Last":
+          - columnheader "Package"
+          - columnheader "Version"
+          - columnheader "Feed"
+          - columnheader "Blocked"
+          - columnheader "Callers"
+          - columnheader "Last"
+      - rowgroup:
+        - row /lodash \d+\.\d+\.\d+ prod \d+ 6 \d+-\d+-\d+/:
+          - rowheader "lodash":
+            - link "lodash":
+              - /url: /packages/npm/lodash
+          - cell /\d+\.\d+\.\d+/
+          - cell "prod"
+          - cell /\d+/
+          - cell "6"
+          - cell /\d+-\d+-\d+/
+        - row /hashicorp\/aws \d+\.\d+\.0 dev 9 2 \d+-\d+-\d+/:
+          - rowheader "hashicorp/aws":
+            - link "hashicorp/aws":
+              - /url: /packages/terraform/hashicorp%2Faws
+          - cell /\d+\.\d+\.0/
+          - cell "dev"
+          - cell "9"
+          - cell "2"
+          - cell /\d+-\d+-\d+/
+        - row /docker\.io\/alpine\/terragrunt — prod 3 1 \d+-\d+-\d+/:
+          - rowheader "docker.io/alpine/terragrunt":
+            - link "docker.io/alpine/terragrunt":
+              - /url: /packages/oci/docker.io%2Falpine%2Fterragrunt
+          - cell "—"
+          - cell "prod"
+          - cell "3"
+          - cell "1"
+          - cell /\d+-\d+-\d+/

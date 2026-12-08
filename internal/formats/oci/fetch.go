@@ -52,6 +52,9 @@ func (a *Adapter) FetchUpstream(ctx context.Context, k core.VersionKey) (core.Up
 		return core.UpstreamVersion{}, fmt.Errorf("%w: invalid repository name %q", core.ErrInvalid, k.Ref.Name)
 	}
 	host, path, _ := strings.Cut(k.Ref.Name, "/")
+	if !a.up.allowedRegistry(host) {
+		return core.UpstreamVersion{}, fmt.Errorf("%w: registry %q is not allowed (add it to the OCI endpoints)", core.ErrInvalid, host)
+	}
 	endpoint := a.up.endpoint(host)
 	repo, err := name.NewRepository(endpoint + "/" + path)
 	if err != nil {
