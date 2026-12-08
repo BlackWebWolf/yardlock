@@ -109,8 +109,15 @@ type Catalog interface {
 	// IsServable answers the hot-path blob question: is any version owning this
 	// digest approved in feed at now?
 	IsServable(ctx context.Context, feed string, d Digest, now time.Time) (bool, error)
-	// ExpireApprovals marks lapsed feed approvals and returns affected version ids.
+	// ExpireApprovals transitions Approved versions whose global ExpiresAt has
+	// passed to Expired (removing them from every feed) and returns their ids.
 	ExpireApprovals(ctx context.Context, now time.Time) ([]ID, error)
+	// Promote approves an Approved version into feed d.Feeds[0] from d.SourceFeed,
+	// which must be the target's PromotesFrom and hold an active approval
+	// (ErrNotApproved otherwise). Records a DecisionPromotion and audit event in
+	// one transaction; no scan, no review. Resets the global ExpiresAt to now + the
+	// target feed's default expiry (ADR 0007). Caller must hold approver rights on the target feed.
+	Promote(ctx context.Context, d Decision) (Decision, error)
 
 	CreateRequest(ctx context.Context, r Request) (Request, error)
 	GetRequest(ctx context.Context, id ID) (Request, error)
@@ -236,6 +243,8 @@ const (
 	JobExpire      JobKind = "expire"   // periodic approval expiry
 	JobNotify      JobKind = "notify"
 	JobRecheckHold JobKind = "recheck_hold" // re-evaluate after Outcome.Until
+	// JobFeedPromote runs auto feed promotion (ADR 0007); unrelated to JobPromote's blob zones.
+	JobFeedPromote JobKind = "feed_promote"
 )
 
 type Job struct {

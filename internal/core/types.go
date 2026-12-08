@@ -60,6 +60,15 @@ type Version struct {
 	State               VersionState
 	DiscoveredAt        time.Time
 	StateChangedAt      time.Time
+	// ExpiresAt is the global approval expiry (ADR 0004); nil = never. At
+	// ExpiresAt the version goes Approved -> Expired and leaves every feed.
+	ExpiresAt *time.Time
+}
+
+// Servable reports whether the version may be served from any feed at now;
+// the feed must additionally hold an active FeedApproval.
+func (v Version) Servable(now time.Time) bool {
+	return v.State.Servable() && (v.ExpiresAt == nil || now.Before(*v.ExpiresAt))
 }
 
 // VersionFile is one blob belonging to a version (tarball, provider zip,
@@ -90,28 +99,54 @@ type Feed struct {
 	Name string // "prod", "staging", "sandbox"
 	// MinReleaseAge is the release-age gate; versions published more recently are held.
 	MinReleaseAge time.Duration
-	// DefaultApprovalTTL is how long an approval lasts; zero means no expiry.
+	// DefaultApprovalTTL feeds the global expiry (ADR 0004); zero means no expiry.
 	DefaultApprovalTTL time.Duration
-	CreatedAt          time.Time
+	// PromotesFrom is the source feed for one-action promotion (ADR 0007); nil = none.
+	PromotesFrom  *ID
+	PromotionMode PromotionMode
+	// PromotionMinAge: with PromotionAuto, promote after this long in the source
+	// feed with no new findings.
+	PromotionMinAge time.Duration
+	CreatedAt       time.Time
+}
+
+type PromotionMode string
+
+const (
+	PromotionManual PromotionMode = "manual"
+	PromotionAuto   PromotionMode = "auto"
+)
+
+// DefaultExpiry returns the global expiry for an approval at approvedAt into
+// feeds: the earliest feed default wins; nil if no feed has a TTL.
+func DefaultExpiry(approvedAt time.Time, feeds []Feed) *time.Time {
+	var out *time.Time
+	for _, f := range feeds {
+		if f.DefaultApprovalTTL <= 0 {
+			continue
+		}
+		t := approvedAt.Add(f.DefaultApprovalTTL)
+		if out == nil || t.Before(*out) {
+			out = &t
+		}
+	}
+	return out
 }
 
 // FeedApproval makes an Approved version visible in one feed. A feed serves a
-// version only if Version.State == StateApproved and its FeedApproval is Active.
+// version only if Version.Servable and its FeedApproval is Active. There is no
+// per-feed expiry: expiry is global (Version.ExpiresAt).
 type FeedApproval struct {
 	FeedID     ID
 	VersionID  ID
 	DecisionID ID
 	ApprovedAt time.Time
-	ExpiresAt  *time.Time
-	RevokedAt  *time.Time
+	// PromotedFrom is the source feed when this row came from a promotion.
+	PromotedFrom *ID
+	RevokedAt    *time.Time
 }
 
-func (a FeedApproval) Active(now time.Time) bool {
-	if a.RevokedAt != nil {
-		return false
-	}
-	return a.ExpiresAt == nil || now.Before(*a.ExpiresAt)
-}
+func (a FeedApproval) Active() bool { return a.RevokedAt == nil }
 
 // Principal is an authenticated caller (person via OIDC, pipeline via CI JWT, or API token).
 type Principal struct {
@@ -156,13 +191,23 @@ type Request struct {
 	UpdatedAt time.Time
 }
 
+// RequestItem is decided individually; rejecting one never blocks the others.
 type RequestItem struct {
 	ID        ID
 	RequestID ID
 	VersionID ID
 	Key       VersionKey
+	Status    ItemStatus
 	Outcome   *Outcome // latest policy outcome; nil until evaluated
 }
+
+type ItemStatus string
+
+const (
+	ItemPending  ItemStatus = "pending"
+	ItemApproved ItemStatus = "approved"
+	ItemRejected ItemStatus = "rejected"
+)
 
 type Comment struct {
 	ID        ID
@@ -178,21 +223,28 @@ const (
 	DecisionApprove DecisionKind = "approve"
 	DecisionReject  DecisionKind = "reject"
 	DecisionRevoke  DecisionKind = "revoke"
+	// DecisionPromotion copies an active approval from SourceFeed into Feeds[0]
+	// without new scan or review (ADR 0007). It has no RequestItemID.
+	DecisionPromotion DecisionKind = "promotion"
 )
 
-// Decision records who decided what on one request item. Decider.Subject must
-// differ from the request's Requester.Subject (ErrSelfApproval); the DB cannot
-// enforce this cheaply, so the approval flow (T31) must.
+// Decision records who decided what on one request item (or, for revoke and
+// promotion, on a version). Decider.Subject must differ from the request's
+// Requester.Subject (ErrSelfApproval); the DB cannot enforce this cheaply, so
+// the approval flow (T31) must. Feeds must be a subset of the request's feeds.
 type Decision struct {
 	ID            ID
-	RequestItemID ID
+	RequestItemID ID // zero for revoke and promotion
 	VersionID     ID
 	Kind          DecisionKind
 	Decider       Principal
 	Feeds         []string
+	SourceFeed    string // promotion only
 	Reason        string
-	ExpiresAt     *time.Time
-	DecidedAt     time.Time
+	// ExpiresAt sets Version.ExpiresAt on approve; ignored for promotion,
+	// which never extends the global expiry.
+	ExpiresAt *time.Time
+	DecidedAt time.Time
 }
 
 type Severity int
@@ -263,7 +315,7 @@ func (v ScanVerdict) MaxSeverity() Severity {
 
 // AuditEvent is one entry of the hash-chained audit log. Seq, PrevHash and Hash
 // are assigned by AuditLog.Append; callers fill the rest.
-// Hash = SHA-256(PrevHash || canonical JSON of {seq, at, actor, action, subject, data}).
+// Hash = SHA-256(PrevHash || JCS(event without prev_hash and hash)), JCS = RFC 8785 (ADR 0005).
 type AuditEvent struct {
 	Seq      int64
 	At       time.Time
