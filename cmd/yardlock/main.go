@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 
+	"github.com/BlackWebWolf/yardlock/internal/auth"
 	"github.com/BlackWebWolf/yardlock/internal/config"
 	"github.com/BlackWebWolf/yardlock/internal/server"
 )
@@ -48,7 +49,12 @@ func serve() error {
 	if err != nil {
 		return fmt.Errorf("tracing: %w", err)
 	}
+	routes, err := buildAuth(ctx, cfg, log, auth.NewMemTokenStore(), nil)
+	if err != nil {
+		return fmt.Errorf("auth: %w", err)
+	}
 	srv := server.New(server.Options{
+		Auth:            routes,
 		Addr:            cfg.ListenAddr,
 		MetricsAddr:     cfg.MetricsAddr,
 		RequestTimeout:  cfg.RequestTimeout,
