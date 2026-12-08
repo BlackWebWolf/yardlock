@@ -10,7 +10,8 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
 
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null
-    ref.current?.querySelector<HTMLElement>(FOCUSABLE)?.focus()
+    const first = ref.current?.querySelector<HTMLElement>(FOCUSABLE)
+    ;(first ?? ref.current)?.focus()
     return () => opener?.focus()
   }, [])
 
@@ -37,7 +38,7 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
   return (
     <div className="modal-backdrop">
       {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- key handling implements the focus trap */}
-      <div ref={ref} role="dialog" aria-modal="true" aria-labelledby={titleId} className="modal" onKeyDown={onKeyDown}>
+      <div ref={ref} role="dialog" aria-modal="true" aria-labelledby={titleId} className="modal" tabIndex={-1} onKeyDown={onKeyDown}>
         <h2 id={titleId}>{title}</h2>
         {children}
       </div>
