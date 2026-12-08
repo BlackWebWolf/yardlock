@@ -25,6 +25,7 @@ import (
 	"github.com/BlackWebWolf/yardlock/internal/config"
 	"github.com/BlackWebWolf/yardlock/internal/core"
 	"github.com/BlackWebWolf/yardlock/internal/notify"
+	"github.com/BlackWebWolf/yardlock/internal/pipeline"
 	"github.com/BlackWebWolf/yardlock/internal/queue"
 	"github.com/BlackWebWolf/yardlock/internal/scan"
 	"github.com/BlackWebWolf/yardlock/internal/scan/integrity"
@@ -53,7 +54,7 @@ func Migrate(ctx context.Context, cfg config.Config) error {
 // WorkerOptions are the worker-role seams.
 type WorkerOptions struct {
 	Options
-	// RegisterJobs adds River workers for further default-queue kinds (fetch, evaluate) in the jobs role.
+	// RegisterJobs adds River workers for further default-queue kinds in the jobs role; fetch and evaluate are built in.
 	RegisterJobs func(w *river.Workers, d *Deps, a Adapters) error
 }
 
@@ -113,7 +114,10 @@ func (w *Worker) buildScan(workers *river.Workers) error {
 	}
 	r := &scan.Runner{
 		Source: w.Catalog, Blobs: w.Blobs, Key: key, Scanners: scanners, Timeout: cfg.ScanTimeout, Log: w.Log,
-		Sink: &failureSink{VerdictSink: w.Catalog, versions: w.Catalog, notifier: w.Notifier, log: w.Log},
+		Sink: pipeline.ScanSink{
+			VerdictSink: &failureSink{VerdictSink: w.Catalog, versions: w.Catalog, notifier: w.Notifier, log: w.Log},
+			Items:       w.Catalog, Queue: w.Queue,
+		},
 	}
 	if err := r.Register(workers); err != nil {
 		return err
@@ -219,6 +223,13 @@ func (w *Worker) buildJobs(workers *river.Workers, o WorkerOptions) error {
 		if err := queue.Register(workers, x.kind, x.h); err != nil {
 			return err
 		}
+	}
+	pl, err := w.newPipeline(pol, w.Adapters)
+	if err != nil {
+		return err
+	}
+	if err := pl.Register(workers); err != nil {
+		return err
 	}
 	if o.RegisterJobs != nil {
 		if err := o.RegisterJobs(workers, w.Deps, w.Adapters); err != nil {

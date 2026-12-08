@@ -381,6 +381,8 @@ const (
 	NotifyDigestMismatch  NotificationKind = "blob.digest_mismatch"
 	NotifyApprovalExpired NotificationKind = "approval.expired"
 	NotifyRevoked         NotificationKind = "version.revoked"
+	// NotifyFetchRejected reports a request item rejected because upstream verification failed.
+	NotifyFetchRejected NotificationKind = "version.fetch_rejected"
 )
 
 type Notification struct {

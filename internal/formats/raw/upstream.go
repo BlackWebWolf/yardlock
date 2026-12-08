@@ -34,8 +34,12 @@ func (a *Adapter) FetchUpstream(ctx context.Context, k core.VersionKey) (core.Up
 	if err != nil {
 		return uv, err
 	}
+	primary, err := primaryPlatform(art, v.Name)
+	if err != nil {
+		return uv, err
+	}
 	for _, p := range art.Platforms {
-		f, err := a.fetchFile(ctx, art, v, p)
+		f, err := a.fetchFile(ctx, art, v, p, p == primary)
 		if err != nil {
 			return uv, err
 		}
@@ -44,7 +48,23 @@ func (a *Adapter) FetchUpstream(ctx context.Context, k core.VersionKey) (core.Up
 	return uv, nil
 }
 
-func (a *Adapter) fetchFile(ctx context.Context, art *Artifact, v core.Version, p Platform) (core.VersionFile, error) {
+// primaryPlatform picks the platform whose file name sorts first; its digest is versions.digest.
+func primaryPlatform(art *Artifact, version string) (Platform, error) {
+	var best Platform
+	bestName := ""
+	for _, p := range art.Platforms {
+		n, err := fileName(expand(art.URL, version, p))
+		if err != nil {
+			return Platform{}, err
+		}
+		if bestName == "" || n < bestName {
+			best, bestName = p, n
+		}
+	}
+	return best, nil
+}
+
+func (a *Adapter) fetchFile(ctx context.Context, art *Artifact, v core.Version, p Platform, primary bool) (core.VersionFile, error) {
 	fileURL := expand(art.URL, v.Name, p)
 	name, err := fileName(fileURL)
 	if err != nil {
@@ -75,7 +95,7 @@ func (a *Adapter) fetchFile(ctx context.Context, art *Artifact, v core.Version, 
 		}
 	}
 
-	req := pinning.Request{VersionID: v.ID, Path: name, URL: fileURL, MediaType: "application/octet-stream"}
+	req := pinning.Request{VersionID: v.ID, Path: name, URL: fileURL, MediaType: "application/octet-stream", Primary: primary}
 	var opts []pinning.Option
 	switch {
 	case len(want) == 64:

@@ -21,6 +21,7 @@ import (
 	"github.com/BlackWebWolf/yardlock/internal/config"
 	"github.com/BlackWebWolf/yardlock/internal/core"
 	"github.com/BlackWebWolf/yardlock/internal/formats/oci"
+	"github.com/BlackWebWolf/yardlock/internal/pipeline"
 	"github.com/BlackWebWolf/yardlock/internal/policy"
 	"github.com/BlackWebWolf/yardlock/internal/scan"
 	"github.com/BlackWebWolf/yardlock/internal/server"
@@ -96,7 +97,7 @@ func (g *Gateway) build(ctx context.Context, o GatewayOptions) error {
 		return err
 	}
 	a := api.New(api.Options{
-		Catalog: g.Catalog, Flow: g.Catalog, Hooks: multiHooks(append([]api.Hooks{g.Notifier}, o.Hooks...)),
+		Catalog: g.Catalog, Flow: g.Catalog, Hooks: multiHooks(append([]api.Hooks{g.Notifier, pipeline.RequestHook{Queue: g.Queue}}, o.Hooks...)),
 		Logger: log, Now: g.Now, VerifyScan: verifier(trusted), Audit: g.Audit, AuditGroups: cfg.AuditGroups, Notifier: g.Notifier,
 	})
 	var spa http.Handler
