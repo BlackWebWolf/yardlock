@@ -58,6 +58,8 @@ type Options struct {
 	Audit core.AuditLog
 	// AuditGroups may read the audit log; empty = "auditor" and "admin".
 	AuditGroups []string
+	// Notifier receives break-glass alerts; nil = Hooks when it implements core.Notifier.
+	Notifier core.Notifier
 }
 
 type API struct {
@@ -70,10 +72,11 @@ type API struct {
 
 	audit       core.AuditLog
 	auditGroups []string
+	notifier    core.Notifier
 }
 
 func New(o Options) *API {
-	a := &API{cat: o.Catalog, flow: o.Flow, hooks: o.Hooks, log: o.Logger, now: o.Now, verify: o.VerifyScan, audit: o.Audit, auditGroups: o.AuditGroups}
+	a := &API{cat: o.Catalog, flow: o.Flow, hooks: o.Hooks, log: o.Logger, now: o.Now, verify: o.VerifyScan, audit: o.Audit, auditGroups: o.AuditGroups, notifier: o.Notifier}
 	if a.flow == nil {
 		a.flow, _ = o.Catalog.(core.ApprovalFlow)
 	}
@@ -82,6 +85,9 @@ func New(o Options) *API {
 	}
 	if a.hooks == nil {
 		a.hooks = noHooks{}
+	}
+	if a.notifier == nil {
+		a.notifier, _ = a.hooks.(core.Notifier)
 	}
 	if a.log == nil {
 		a.log = slog.Default()
@@ -97,12 +103,17 @@ func (a *API) Mount(r chi.Router) {
 	r.Route(prefix, func(r chi.Router) {
 		r.Use(csrf)
 		r.Get("/packages", a.searchPackages)
+		r.Get("/packages/{format}/{name}", a.getPackage)
 		r.Get("/packages/{format}/{name}/versions", a.listPackageVersions)
 		r.Get("/feeds", a.listFeeds)
 		r.Get("/feeds/{feed}", a.getFeed)
 		r.Post("/versions/{id}/revoke", a.revoke)
 		r.Get("/audit/export", a.exportAudit)
 		r.Get("/audit/verify", a.verifyAudit)
+		r.Get("/audit/events", a.listAuditEvents)
+		r.Get("/stats/blocked", a.blockedStats)
+		r.Get("/stats/expiring", a.expiringStats)
+		r.Get("/stats/scans", a.scanStats)
 		r.Get("/requests", a.listRequests)
 		r.Post("/requests", a.createRequest)
 		r.Get("/requests/{id}", a.getRequest)

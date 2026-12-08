@@ -20,6 +20,7 @@ tags:
   - name: requests
   - name: feeds
   - name: audit
+  - name: stats
 
 paths:
   /me:
@@ -118,6 +119,27 @@ paths:
                   next_cursor: { type: string }
         default: { $ref: '#/components/responses/Error' }
 
+  /packages/{format}/{name}:
+    get:
+      tags: [packages]
+      operationId: getPackage
+      parameters:
+        - { name: format, in: path, required: true, schema: { $ref: '#/components/schemas/Format' } }
+        - name: name
+          in: path
+          required: true
+          description: URL-encoded package name (e.g. hashicorp%2Faws, %40scope%2Fpkg).
+          schema: { type: string }
+      responses:
+        '200':
+          description: Package
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Package' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
   /packages/{format}/{name}/versions:
     get:
       tags: [packages]
@@ -179,7 +201,12 @@ paths:
     post:
       tags: [requests]
       operationId: createRequest
-      description: Request approval of one version or a batch into one or more feeds.
+      description: >-
+        Request approval of one version or a batch into one or more feeds. kind break_glass needs a
+        non-empty reason and is flagged in audit (request.break_glass) and notifications; it still needs an
+        approver other than the requester.
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
       requestBody:
         required: true
         content:
@@ -217,6 +244,8 @@ paths:
       tags: [requests]
       operationId: decideRequest
       description: Approve or reject items. The requester cannot decide their own request (403, code self_approval).
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
       requestBody:
         required: true
         content:
@@ -238,6 +267,8 @@ paths:
     post:
       tags: [requests]
       operationId: addComment
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
       requestBody:
         required: true
         content:
@@ -262,6 +293,7 @@ paths:
       description: Revoke an approved version in all feeds (e.g. after an advisory). Terminal.
       parameters:
         - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+        - $ref: '#/components/parameters/CSRF'
       requestBody:
         required: true
         content:
@@ -290,6 +322,7 @@ paths:
         Does not extend the version's global expiry. 409 code not_approved if the source approval is missing.
       parameters:
         - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+        - $ref: '#/components/parameters/CSRF'
       requestBody:
         required: true
         content:
@@ -374,6 +407,110 @@ paths:
                   head_seq: { type: integer, format: int64 }
                   head_hash: { type: string, description: hex }
                   first_bad_seq: { type: integer, format: int64 }
+        default: { $ref: '#/components/responses/Error' }
+
+  /audit/events:
+    get:
+      tags: [audit]
+      operationId: listAuditEvents
+      description: Audit events newest first, filtered; same group restriction as /audit/export.
+      parameters:
+        - { name: type, in: query, description: 'Action, e.g. request.break_glass.', schema: { type: string } }
+        - { name: actor, in: query, description: Principal subject., schema: { type: string } }
+        - { name: version_id, in: query, description: Events whose subject is this version., schema: { type: integer, format: int64, minimum: 1 } }
+        - { name: request_id, in: query, description: Events whose subject is this request., schema: { type: integer, format: int64, minimum: 1 } }
+        - { name: from, in: query, description: Inclusive lower bound on at., schema: { type: string, format: date-time } }
+        - { name: to, in: query, description: Exclusive upper bound on at., schema: { type: string, format: date-time } }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Matching events
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/AuditEvent' } }
+                  next_cursor: { type: string }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /stats/blocked:
+    get:
+      tags: [stats]
+      operationId: blockedStats
+      description: Most-blocked package versions ("not approved" responses from format adapters), most first.
+      parameters:
+        - { name: feed, in: query, schema: { type: string } }
+        - { name: since, in: query, schema: { type: string, format: date-time } }
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Aggregated blocked fetches
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/BlockedStat' } }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /stats/expiring:
+    get:
+      tags: [stats]
+      operationId: expiringStats
+      description: Approved versions whose global expiry falls within `within` from now, soonest first.
+      parameters:
+        - name: within
+          in: query
+          description: '"<n>d" or a Go duration such as "36h"; default 14d, at most 3650d.'
+          schema: { type: string, default: 14d }
+        - { name: feed, in: query, description: Only versions active in this feed., schema: { type: string } }
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Expiring versions
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Version' } }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /stats/scans:
+    get:
+      tags: [stats]
+      operationId: scanStats
+      description: Recent scan runs across all packages, newest first.
+      parameters:
+        - name: status
+          in: query
+          schema: { type: array, items: { type: string, enum: [pass, warn, fail, error] } }
+          style: form
+          explode: false
+        - { name: since, in: query, description: Lower bound on finished_at., schema: { type: string, format: date-time } }
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Scan runs
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/ScanRunSummary' } }
+        '400': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
 
 components:
@@ -506,6 +643,59 @@ components:
           description: Global approval expiry; at this time the version becomes expired and leaves every feed.
         feeds: { type: array, items: { $ref: '#/components/schemas/FeedApproval' } }
         aliases: { type: array, items: { type: string } }
+        last_pulled:
+          description: Most recent served pull from any feed; null if never pulled.
+          oneOf: [ { $ref: '#/components/schemas/PullSummary' }, { type: 'null' } ]
+        scan:
+          description: Latest finished scan (listPackageVersions only); null if never scanned.
+          oneOf: [ { $ref: '#/components/schemas/ScanSummary' }, { type: 'null' } ]
+
+    PullSummary:
+      type: object
+      required: [at, feed, principal]
+      properties:
+        at: { type: string, format: date-time }
+        feed: { type: string }
+        principal: { type: [string, 'null'], description: Subject of the puller; null for anonymous. }
+
+    ScanSummary:
+      type: object
+      required: [scanner, status, findings, max_severity, finished_at]
+      properties:
+        scanner: { type: string }
+        status: { type: string, enum: [pass, warn, fail, error] }
+        summary: { type: string }
+        findings: { type: integer, description: Number of findings. }
+        max_severity: { $ref: '#/components/schemas/Severity' }
+        finished_at: { type: string, format: date-time }
+
+    ScanRunSummary:
+      allOf:
+        - $ref: '#/components/schemas/ScanSummary'
+        - type: object
+          required: [version_id, format, package, version]
+          properties:
+            version_id: { type: integer, format: int64 }
+            format: { $ref: '#/components/schemas/Format' }
+            package: { type: string }
+            version: { type: string }
+
+    BlockedStat:
+      type: object
+      required: [feed, format, package, version, count, principals, first_at, last_at]
+      properties:
+        feed: { type: string }
+        format: { $ref: '#/components/schemas/Format' }
+        package: { type: string }
+        version: { type: string, description: As requested; empty for metadata requests. }
+        count: { type: integer, format: int64 }
+        principals: { type: integer, format: int64, description: Distinct authenticated callers. }
+        first_at: { type: string, format: date-time }
+        last_at: { type: string, format: date-time }
+
+    RequestKind:
+      type: string
+      enum: [normal, seed, break_glass]
 
     VersionRef:
       type: object
@@ -521,7 +711,14 @@ components:
       properties:
         items: { type: array, minItems: 1, maxItems: 500, items: { $ref: '#/components/schemas/VersionRef' } }
         feeds: { type: array, minItems: 1, items: { type: string }, description: Target feeds shared by all items. }
-        reason: { type: string, maxLength: 4000 }
+        reason: { type: string, maxLength: 4000, description: Required (non-blank) for kind break_glass. }
+        kind: { $ref: '#/components/schemas/RequestKind' }
+        expires_at:
+          type: [string, 'null']
+          format: date-time
+          description: >-
+            Upper bound for the global expiry of approvals from this request (seed plans set it); the
+            earliest target-feed default still wins when sooner. Must be in the future.
 
     Outcome:
       type: object
@@ -552,6 +749,8 @@ components:
         reason: { type: string }
         feeds: { type: array, items: { type: string }, description: Target feeds shared by all items. }
         status: { $ref: '#/components/schemas/RequestStatus' }
+        kind: { $ref: '#/components/schemas/RequestKind' }
+        expires_at: { type: [string, 'null'], format: date-time, description: See CreateRequest.expires_at. }
         items: { type: array, items: { $ref: '#/components/schemas/RequestItem' } }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }

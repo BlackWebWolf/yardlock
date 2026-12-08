@@ -125,6 +125,13 @@ func (a *API) requestView(r *http.Request, req core.Request, detail bool) (map[s
 		itemIDs[it.ID] = true
 	}
 	en := a.enricher(ctx)
+	vids := make([]core.ID, len(req.Items))
+	for i, it := range req.Items {
+		vids[i] = it.VersionID
+	}
+	if err := en.preloadPulls(vids); err != nil {
+		return nil, err
+	}
 	for _, it := range req.Items {
 		v, err := a.cat.GetVersionByID(ctx, it.VersionID)
 		if err != nil {
@@ -162,6 +169,11 @@ func (a *API) requestView(r *http.Request, req core.Request, detail bool) (map[s
 	if req.Reason != "" {
 		out["reason"] = req.Reason
 	}
+	kind := req.Kind
+	if kind == "" {
+		kind = core.RequestNormal
+	}
+	out["kind"], out["expires_at"] = string(kind), nullTime(req.ExpiresAt)
 	if detail {
 		cs, err := a.cat.ListComments(ctx, req.ID)
 		if err != nil {

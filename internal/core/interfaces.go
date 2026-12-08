@@ -72,6 +72,68 @@ type PullRecord struct {
 	Served    bool   // false = refused (not approved)
 }
 
+// PullSummary is the most recent served pull of a version.
+type PullSummary struct {
+	At        time.Time
+	Principal string // PullRecord.Client; empty for anonymous
+	Feed      string
+}
+
+// BlockedRecord is one "not approved" response from a format adapter.
+type BlockedRecord struct {
+	At      time.Time
+	Feed    string
+	Ref     PackageRef
+	Version string // as the client asked for it; may be empty for metadata requests
+	Client  string // Principal.Subject, or empty for anonymous
+}
+
+type BlockedFilter struct {
+	Feed  string    // empty = all feeds
+	Since time.Time // zero = all time
+	Limit int
+}
+
+// BlockedStat aggregates BlockedRecords per feed and package version, most blocked first.
+type BlockedStat struct {
+	Feed       string
+	Ref        PackageRef
+	Version    string
+	Count      int64
+	Principals int64 // distinct non-empty clients
+	FirstAt    time.Time
+	LastAt     time.Time
+}
+
+// ScanFilter selects recent scan runs, newest first.
+type ScanFilter struct {
+	Statuses []VerdictStatus // empty = all
+	Since    time.Time       // zero = all time
+	Limit    int
+}
+
+// ScanSummary is one scan run without its findings.
+type ScanSummary struct {
+	VersionID   ID
+	Key         VersionKey
+	Scanner     string
+	Status      VerdictStatus
+	Summary     string
+	Findings    int
+	MaxSeverity Severity
+	FinishedAt  time.Time
+}
+
+// AuditFilter selects audit events, newest first; zero fields do not filter.
+type AuditFilter struct {
+	Action    string
+	Actor     string
+	VersionID ID // events whose subject is this version
+	RequestID ID // events whose subject is this request
+	From, To  time.Time
+	Page      Page
+}
+
 // TransitionInput carries the expected current state so concurrent
 // transitions fail with ErrConflict instead of racing.
 type TransitionInput struct {
@@ -151,6 +213,16 @@ type Catalog interface {
 	ListScans(ctx context.Context, versionID ID) ([]ScanVerdict, error)
 
 	LogPull(ctx context.Context, p PullRecord) error
+	// LastPulled returns the latest served pull per version; versions never pulled are absent.
+	LastPulled(ctx context.Context, versionIDs []ID) (map[ID]PullSummary, error)
+	// LogBlocked records a "not approved" response; adapters call it on refusal.
+	LogBlocked(ctx context.Context, b BlockedRecord) error
+	MostBlocked(ctx context.Context, f BlockedFilter) ([]BlockedStat, error)
+	ListAuditEvents(ctx context.Context, f AuditFilter) ([]AuditEvent, string, error)
+	// ExpiringVersions lists approved versions whose global expiry is before `before`, soonest first;
+	// feed non-empty = only versions active there.
+	ExpiringVersions(ctx context.Context, feed string, before time.Time, limit int) ([]Version, error)
+	RecentScans(ctx context.Context, f ScanFilter) ([]ScanSummary, error)
 }
 
 type OutcomeKind string
@@ -303,6 +375,7 @@ type NotificationKind string
 
 const (
 	NotifyRequestCreated  NotificationKind = "request.created"
+	NotifyBreakGlass      NotificationKind = "request.break_glass"
 	NotifyNeedsReview     NotificationKind = "request.needs_review"
 	NotifyDecided         NotificationKind = "request.decided"
 	NotifyDigestMismatch  NotificationKind = "blob.digest_mismatch"

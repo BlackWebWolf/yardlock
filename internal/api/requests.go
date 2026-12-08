@@ -17,8 +17,10 @@ type createBody struct {
 		Package string      `json:"package"`
 		Version string      `json:"version"`
 	} `json:"items"`
-	Feeds  []string `json:"feeds"`
-	Reason string   `json:"reason"`
+	Feeds     []string         `json:"feeds"`
+	Reason    string           `json:"reason"`
+	Kind      core.RequestKind `json:"kind"`
+	ExpiresAt *time.Time       `json:"expires_at"`
 }
 
 func (a *API) createRequest(w http.ResponseWriter, r *http.Request) {
@@ -44,6 +46,21 @@ func (a *API) createRequest(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, badRequest("reason is longer than 4000 characters"))
 		return
 	}
+	if b.Kind == "" {
+		b.Kind = core.RequestNormal
+	}
+	if !b.Kind.Valid() {
+		a.fail(w, r, badRequest("kind must be normal, seed or break_glass"))
+		return
+	}
+	if b.Kind == core.RequestBreakGlass && strings.TrimSpace(b.Reason) == "" {
+		a.fail(w, r, badRequest("break_glass requests need a reason"))
+		return
+	}
+	if b.ExpiresAt != nil && !b.ExpiresAt.After(a.now()) {
+		a.fail(w, r, badRequest("expires_at must be in the future"))
+		return
+	}
 	feeds, err := a.cat.ListFeeds(r.Context())
 	if err != nil {
 		a.fail(w, r, err)
@@ -56,7 +73,7 @@ func (a *API) createRequest(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	req := core.Request{Requester: core.Principal{Subject: p.Subject, Display: p.Display, Kind: p.Kind},
-		Reason: b.Reason, Feeds: slices.Compact(slices.Sorted(slices.Values(b.Feeds)))}
+		Reason: b.Reason, Feeds: slices.Compact(slices.Sorted(slices.Values(b.Feeds))), Kind: b.Kind, ExpiresAt: utcPtr(b.ExpiresAt)}
 	seen := map[core.ID]bool{}
 	for i, it := range b.Items {
 		if !it.Format.Valid() || it.Package == "" || it.Version == "" {
@@ -83,7 +100,32 @@ func (a *API) createRequest(w http.ResponseWriter, r *http.Request) {
 	if err := a.hooks.OnRequestCreated(r.Context(), created); err != nil {
 		a.log.ErrorContext(r.Context(), "OnRequestCreated hook", "request", created.ID, "err", err)
 	}
+	if created.Kind == core.RequestBreakGlass {
+		a.notifyBreakGlass(r, created)
+	}
 	a.respondRequest(w, r, http.StatusCreated, created, false)
+}
+
+func utcPtr(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	u := t.UTC()
+	return &u
+}
+
+func (a *API) notifyBreakGlass(r *http.Request, req core.Request) {
+	if a.notifier == nil {
+		return
+	}
+	n := core.Notification{Kind: core.NotifyBreakGlass, Subject: fmt.Sprintf("Break-glass request %d by %s", req.ID, req.Requester.Subject),
+		Body: req.Reason, RequestID: req.ID}
+	if len(req.Items) == 1 {
+		n.VersionID = req.Items[0].VersionID
+	}
+	if err := a.notifier.Notify(r.Context(), n); err != nil {
+		a.log.ErrorContext(r.Context(), "break-glass notification", "request", req.ID, "err", err)
+	}
 }
 
 // resolve finds a version by name; for OCI a tag alias is accepted.

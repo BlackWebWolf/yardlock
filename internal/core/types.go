@@ -197,6 +197,24 @@ const (
 	RequestCancelled RequestStatus = "cancelled"
 )
 
+// RequestKind: break_glass still needs an approver other than the requester; it is only flagged in
+// audit and notifications. Empty means normal.
+type RequestKind string
+
+const (
+	RequestNormal     RequestKind = "normal"
+	RequestSeed       RequestKind = "seed"
+	RequestBreakGlass RequestKind = "break_glass"
+)
+
+func (k RequestKind) Valid() bool {
+	switch k {
+	case RequestNormal, RequestSeed, RequestBreakGlass:
+		return true
+	}
+	return false
+}
+
 // Request asks for one version or a batch to be approved into Feeds. All items
 // share the same target feeds; a mixed-feed batch is two requests.
 type Request struct {
@@ -206,6 +224,11 @@ type Request struct {
 	Feeds     []string
 	Items     []RequestItem
 	Status    RequestStatus
+	// Kind is RequestNormal when empty.
+	Kind RequestKind
+	// ExpiresAt caps the global expiry of approvals from this request; the target
+	// feeds' default still wins when earlier. nil = feed default.
+	ExpiresAt *time.Time
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
