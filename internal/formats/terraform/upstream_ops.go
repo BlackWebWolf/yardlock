@@ -1,0 +1,104 @@
+package terraform
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/BlackWebWolf/yardlock/internal/core"
+	"github.com/BlackWebWolf/yardlock/internal/formats/terraform/upstream"
+)
+
+// FetchUpstream streams every platform archive of k into quarantine, verifying signatures via the upstream client.
+func (a *Adapter) FetchUpstream(ctx context.Context, k core.VersionKey) (core.UpstreamVersion, error) {
+	uv := core.UpstreamVersion{Name: k.Version}
+	if a.cfg.Upstream == nil {
+		return uv, fmt.Errorf("%w: no upstream configured", core.ErrUpstream)
+	}
+	ns, typ, ok := strings.Cut(k.Ref.Name, "/")
+	if !ok {
+		return uv, fmt.Errorf("%w: provider name %q", core.ErrInvalid, k.Ref.Name)
+	}
+	versions, err := a.cfg.Upstream.ListVersions(ctx, ns, typ)
+	if err != nil {
+		return uv, err
+	}
+	for _, v := range versions {
+		if v.Version != k.Version {
+			continue
+		}
+		for _, p := range v.Platforms {
+			f, err := a.fetchPlatform(ctx, ns, typ, k.Version, p)
+			if err != nil {
+				return uv, err
+			}
+			uv.Files = append(uv.Files, f)
+		}
+		return uv, nil
+	}
+	return uv, fmt.Errorf("%w: %s", core.ErrNotFound, k)
+}
+
+func (a *Adapter) fetchPlatform(ctx context.Context, ns, typ, version string, p upstream.Platform) (core.VersionFile, error) {
+	pr, pw := io.Pipe()
+	type putResult struct {
+		info core.BlobInfo
+		err  error
+	}
+	done := make(chan putResult, 1)
+	go func() {
+		info, err := a.deps.Blobs.Put(ctx, "", pr)
+		_, _ = io.Copy(io.Discard, pr)
+		done <- putResult{info, err}
+	}()
+	dl, err := a.cfg.Upstream.Fetch(ctx, ns, typ, version, p, pw)
+	_ = pw.CloseWithError(err)
+	res := <-done
+	if err != nil {
+		return core.VersionFile{}, err
+	}
+	if res.err != nil {
+		return core.VersionFile{}, res.err
+	}
+	d := core.Digest("sha256:" + dl.SHA256)
+	if res.info.Digest != d {
+		return core.VersionFile{}, fmt.Errorf("%w: stored %s, verified %s", core.ErrDigestMismatch, res.info.Digest, d)
+	}
+	return core.VersionFile{Path: dl.Filename, Digest: d, Size: dl.Size, MediaType: "application/zip"}, nil
+}
+
+// FilterMetadata keeps only approved versions in a registry "versions" document.
+func (a *Adapter) FilterMetadata(_ context.Context, _ core.PackageRef, raw []byte, approved []core.Version) ([]byte, error) {
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil, fmt.Errorf("%w: terraform metadata: %v", core.ErrInvalid, err)
+	}
+	var all []json.RawMessage
+	if err := json.Unmarshal(doc["versions"], &all); err != nil {
+		return nil, fmt.Errorf("%w: terraform versions: %v", core.ErrInvalid, err)
+	}
+	ok := map[string]bool{}
+	for _, v := range approved {
+		ok[v.Name] = true
+	}
+	kept := make([]json.RawMessage, 0, len(all))
+	for _, e := range all {
+		var one struct {
+			Version string `json:"version"`
+		}
+		if err := json.Unmarshal(e, &one); err != nil {
+			return nil, fmt.Errorf("%w: terraform version entry: %v", core.ErrInvalid, err)
+		}
+		if ok[one.Version] {
+			kept = append(kept, e)
+		}
+	}
+	b, err := json.Marshal(kept)
+	if err != nil {
+		return nil, err
+	}
+	doc["versions"] = b
+	return json.Marshal(doc)
+}

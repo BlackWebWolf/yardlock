@@ -1,0 +1,295 @@
+// Package terraform serves approved Terraform providers over the provider network mirror protocol.
+package terraform
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/BlackWebWolf/yardlock/internal/auth"
+	"github.com/BlackWebWolf/yardlock/internal/core"
+	"github.com/BlackWebWolf/yardlock/internal/formats/terraform/upstream"
+)
+
+const (
+	DefaultHostname = "registry.terraform.io"
+	presignTTL      = 5 * time.Minute
+)
+
+type Config struct {
+	// Hostname is the only provider registry hostname this mirror answers for.
+	Hostname string
+	// BaseURL builds request_url when AdapterDeps.RequestURL is nil.
+	BaseURL string
+	// Upstream is used by FetchUpstream only; the mirror routes never touch it.
+	Upstream *upstream.Client
+}
+
+type Adapter struct {
+	cfg  Config
+	deps core.AdapterDeps
+	h1   sync.Map // core.Digest -> string
+}
+
+var _ core.FormatAdapter = (*Adapter)(nil)
+
+func New(cfg Config, deps core.AdapterDeps) *Adapter {
+	if cfg.Hostname == "" {
+		cfg.Hostname = DefaultHostname
+	}
+	if deps.Now == nil {
+		deps.Now = time.Now
+	}
+	return &Adapter{cfg: cfg, deps: deps}
+}
+
+func (a *Adapter) Format() core.Format { return core.FormatTerraform }
+
+func (a *Adapter) Mount(r core.Router) {
+	base := "/{feed}/terraform/providers/{hostname}/{namespace}/{type}"
+	r.Handle(base+"/{file}", http.HandlerFunc(a.metadata))
+	r.Handle(base+"/archives/{filename}", http.HandlerFunc(a.archive))
+}
+
+func param(r *http.Request, name string) string {
+	if v := r.PathValue(name); v != "" {
+		return v
+	}
+	return chi.URLParam(r, name)
+}
+
+type target struct {
+	feed string
+	ref  core.PackageRef
+}
+
+func (a *Adapter) target(r *http.Request) (target, bool) {
+	return target{
+		feed: param(r, "feed"),
+		ref:  core.PackageRef{Format: core.FormatTerraform, Name: param(r, "namespace") + "/" + param(r, "type")},
+	}, param(r, "hostname") == a.cfg.Hostname
+}
+
+func (a *Adapter) approved(ctx context.Context, t target) ([]core.Version, error) {
+	pkg, err := a.deps.Catalog.GetPackage(ctx, t.ref)
+	if err != nil {
+		return nil, err
+	}
+	return a.deps.Catalog.ApprovedVersions(ctx, t.feed, pkg.ID, a.deps.Now())
+}
+
+func (a *Adapter) metadata(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	t, ok := a.target(r)
+	file := param(r, "file")
+	if !ok || !strings.HasSuffix(file, ".json") {
+		a.NotFound(w, r, core.VersionKey{Ref: t.ref}, a.requestURL(t, ""))
+		return
+	}
+	versions, err := a.approved(r.Context(), t)
+	if err != nil && !errors.Is(err, core.ErrNotFound) {
+		a.fail(w, err)
+		return
+	}
+	name := strings.TrimSuffix(file, ".json")
+	if name == "index" {
+		if len(versions) == 0 {
+			a.NotFound(w, r, core.VersionKey{Ref: t.ref}, a.requestURL(t, ""))
+			return
+		}
+		out := make(map[string]struct{}, len(versions))
+		for _, v := range versions {
+			out[v.Name] = struct{}{}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"versions": out})
+		return
+	}
+	for _, v := range versions {
+		if v.Name == name {
+			a.versionJSON(w, r, t, v)
+			return
+		}
+	}
+	a.NotFound(w, r, core.VersionKey{Ref: t.ref, Version: name}, a.requestURL(t, name))
+}
+
+type archiveEntry struct {
+	URL    string   `json:"url"`
+	Hashes []string `json:"hashes"`
+}
+
+func (a *Adapter) versionJSON(w http.ResponseWriter, r *http.Request, t target, v core.Version) {
+	ctx := r.Context()
+	files, err := a.deps.Catalog.ListFiles(ctx, v.ID)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	archives := map[string]archiveEntry{}
+	for _, f := range files {
+		platform, ok := platformOf(f.Path, v.Name)
+		zh, isSHA := strings.CutPrefix(string(f.Digest), "sha256:")
+		if !ok || !isSHA {
+			continue
+		}
+		servable, err := a.deps.Catalog.IsServable(ctx, t.feed, f.Digest, a.deps.Now())
+		if err != nil {
+			a.fail(w, err)
+			return
+		}
+		if !servable {
+			continue
+		}
+		h1, err := a.h1Of(ctx, f.Digest)
+		if err != nil {
+			a.fail(w, err)
+			return
+		}
+		archives[platform] = archiveEntry{URL: "archives/" + url.PathEscape(f.Path), Hashes: []string{"zh:" + zh, h1}}
+	}
+	if len(archives) == 0 {
+		a.NotFound(w, r, core.VersionKey{Ref: t.ref, Version: v.Name}, a.requestURL(t, v.Name))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"archives": archives})
+}
+
+func (a *Adapter) archive(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	ctx := r.Context()
+	t, ok := a.target(r)
+	filename := param(r, "filename")
+	ver, vok := versionOf(filename)
+	if !ok || !vok {
+		a.NotFound(w, r, core.VersionKey{Ref: t.ref, Version: ver}, a.requestURL(t, ver))
+		return
+	}
+	versions, err := a.approved(ctx, t)
+	if err != nil && !errors.Is(err, core.ErrNotFound) {
+		a.fail(w, err)
+		return
+	}
+	for _, v := range versions {
+		if v.Name != ver {
+			continue
+		}
+		files, err := a.deps.Catalog.ListFiles(ctx, v.ID)
+		if err != nil {
+			a.fail(w, err)
+			return
+		}
+		for _, f := range files {
+			if f.Path == filename {
+				a.serve(w, r, t, v, f)
+				return
+			}
+		}
+	}
+	a.NotFound(w, r, core.VersionKey{Ref: t.ref, Version: ver}, a.requestURL(t, ver))
+}
+
+func (a *Adapter) serve(w http.ResponseWriter, r *http.Request, t target, v core.Version, f core.VersionFile) {
+	ctx := r.Context()
+	rec := core.PullRecord{At: a.deps.Now(), Feed: t.feed, VersionID: v.ID, Digest: f.Digest}
+	if p, ok := auth.PrincipalFrom(ctx); ok {
+		rec.Client = p.Subject
+	}
+	servable, err := a.deps.Catalog.IsServable(ctx, t.feed, f.Digest, a.deps.Now())
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	if !servable {
+		_ = a.deps.Catalog.LogPull(ctx, rec)
+		a.NotFound(w, r, core.VersionKey{Ref: t.ref, Version: v.Name}, a.requestURL(t, v.Name))
+		return
+	}
+	rec.Served = true
+	if u, err := a.deps.Blobs.PresignGet(ctx, f.Digest, presignTTL); err == nil {
+		_ = a.deps.Catalog.LogPull(ctx, rec)
+		http.Redirect(w, r, u, http.StatusFound)
+		return
+	}
+	rc, info, err := a.deps.Blobs.Get(ctx, core.ZoneApproved, f.Digest)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	defer func() { _ = rc.Close() }()
+	_ = a.deps.Catalog.LogPull(ctx, rec)
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Length", fmt.Sprint(info.Size))
+	if r.Method == http.MethodHead {
+		return
+	}
+	_, _ = io.Copy(w, rc)
+}
+
+func (a *Adapter) requestURL(t target, version string) string {
+	k := core.VersionKey{Ref: t.ref, Version: version}
+	if a.deps.RequestURL != nil {
+		return a.deps.RequestURL(t.feed, k)
+	}
+	q := url.Values{"feed": {t.feed}, "format": {string(core.FormatTerraform)}, "name": {t.ref.Name}}
+	if version != "" {
+		q.Set("version", version)
+	}
+	return strings.TrimRight(a.cfg.BaseURL, "/") + "/requests/new?" + q.Encode()
+}
+
+// NotFound answers with a JSON error that carries request_url; the mirror protocol only specifies the 404 status.
+func (a *Adapter) NotFound(w http.ResponseWriter, _ *http.Request, k core.VersionKey, requestURL string) {
+	w.Header().Set("X-Yardlock-Request-URL", requestURL)
+	writeJSON(w, http.StatusNotFound, map[string]string{
+		"error":       "not approved in this feed: " + k.String(),
+		"request_url": requestURL,
+	})
+}
+
+func (a *Adapter) fail(w http.ResponseWriter, err error) {
+	if errors.Is(err, core.ErrNotFound) {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	http.Error(w, "internal server error", http.StatusInternalServerError)
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// platformOf extracts "os_arch" from terraform-provider-<type>_<version>_<os>_<arch>.zip.
+func platformOf(path, version string) (string, bool) {
+	ver, ok := versionOf(path)
+	if !ok || ver != version {
+		return "", false
+	}
+	parts := strings.Split(strings.TrimSuffix(path, ".zip"), "_")
+	return parts[len(parts)-2] + "_" + parts[len(parts)-1], true
+}
+
+func versionOf(path string) (string, bool) {
+	parts := strings.Split(strings.TrimSuffix(path, ".zip"), "_")
+	if len(parts) < 4 || !strings.HasSuffix(path, ".zip") {
+		return "", false
+	}
+	return parts[len(parts)-3], true
+}
