@@ -120,6 +120,11 @@ func (c *Catalog) GetRequestByItem(ctx context.Context, itemID core.ID) (core.Re
 }
 
 func (c *Catalog) ListRequests(ctx context.Context, f core.RequestFilter) ([]core.Request, string, error) {
+	return c.listRequests(ctx, f, "")
+}
+
+// listRequests pages requests newest first; feed non-empty keeps only requests targeting that feed.
+func (c *Catalog) listRequests(ctx context.Context, f core.RequestFilter, feed string) ([]core.Request, string, error) {
 	before, hasBefore, err := decodeCursor(f.Page.Cursor)
 	if err != nil {
 		return nil, "", err
@@ -131,8 +136,8 @@ func (c *Catalog) ListRequests(ctx context.Context, f core.RequestFilter) ([]cor
 	}
 	rows, err := c.pool.Query(ctx, `SELECT id FROM requests
 		WHERE ($1 = '' OR requester = $1) AND (cardinality($2::text[]) = 0 OR status = ANY($2))
-		  AND (NOT $3 OR id < $4)
-		ORDER BY id DESC LIMIT $5`, f.Requester, statuses, hasBefore, before, limit+1)
+		  AND (NOT $3 OR id < $4) AND ($6 = '' OR $6 = ANY(feeds))
+		ORDER BY id DESC LIMIT $5`, f.Requester, statuses, hasBefore, before, limit+1, feed)
 	if err != nil {
 		return nil, "", mapErr(err)
 	}

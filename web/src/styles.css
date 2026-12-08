@@ -38,3 +38,6 @@ form[role="search"] label { display: inline; margin: 0; }
 fieldset { margin-top: 0.75rem; }
 .evidence { margin-bottom: 1rem; }
 .modal { max-height: 90vh; overflow: auto; width: min(40rem, 90vw); }
+.kind-break-glass { background: #fee2e2; color: #7f1d1d; font-weight: 600; }
+.kind-seed { background: #dbeafe; color: #1e3a8a; }
+.warning { border-left: 4px solid #b45309; background: #fffbeb; padding: 0.5rem 0.75rem; }

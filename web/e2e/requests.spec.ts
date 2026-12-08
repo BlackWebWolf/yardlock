@@ -81,7 +81,8 @@ test('self-approval is hidden for the requester', async ({ page }) => {
   await expect(page.getByRole('button', { name: /^Decide/ })).toHaveCount(0)
 
   await page.getByRole('link', { name: 'Approvals' }).click()
-  await expect(page.getByText('Your request: someone else must decide')).toBeVisible()
+  // The server's queue leaves out the caller's own requests, so the row is not there at all.
+  await expect(page.getByRole('button', { name: /^Review hashicorp\/aws 5\.82\.0/ })).toBeVisible()
   await expect(page.getByRole('button', { name: /^Review hashicorp\/aws 5\.60\.0/ })).toHaveCount(0)
 })
 
@@ -137,4 +138,78 @@ test('requests list filters by status, mine and feed', async ({ page }) => {
   await page.getByLabel('Feed').selectOption('prod')
   await expect(page.getByRole('link', { name: '#101' })).toBeVisible()
   await expect(page.getByRole('link', { name: '#102' })).toHaveCount(0)
+})
+
+const LOCK = JSON.stringify({
+  lockfileVersion: 3,
+  packages: {
+    '': { name: 'app' },
+    'node_modules/lodash': { version: '4.17.22', integrity: 'sha512-a' },
+    'node_modules/@types/node': { version: '22.10.0' },
+  },
+})
+
+test('upload a lock file, preview what the server found, submit it as a request', async ({ page }) => {
+  await signInAs(page, 'bob', '/requests/new')
+  await page.getByRole('radio', { name: 'Lock file' }).check()
+  await page.getByLabel(/Lock file or manifest/).setInputFiles({
+    name: 'package-lock.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(LOCK),
+  })
+  await expect(page.getByText('2 items found in package-lock.json.')).toBeVisible()
+  const preview = page.getByRole('table', { name: 'Items to request' })
+  await expect(preview.getByRole('row', { name: /npm lodash 4\.17\.22/ })).toBeVisible()
+  await expect(preview.getByRole('row', { name: /npm @types\/node 22\.10\.0/ })).toBeVisible()
+  await expect(page.getByRole('list', { name: 'Parser warnings' })).toContainText('no integrity hash recorded')
+
+  await page.getByRole('checkbox', { name: 'dev', exact: true }).check()
+  await page.getByLabel('Justification (required)').fill('Bump from the lock file')
+  await page.getByRole('button', { name: 'Submit request' }).click()
+  await expect(page).toHaveURL(/\/requests\/\d+$/)
+  await expect(page.getByRole('row', { name: /lodash.*4\.17\.22.*pending/ })).toBeVisible()
+  await expect(page.getByRole('row', { name: /@types\/node.*22\.10\.0.*pending/ })).toBeVisible()
+})
+
+test('an unsupported upload shows the server message and files nothing', async ({ page }) => {
+  await signInAs(page, 'bob', '/requests/new')
+  await page.getByRole('radio', { name: 'Lock file' }).check()
+  await page.getByLabel(/Lock file or manifest/).setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('x') })
+  await expect(page.getByRole('alert')).toContainText('unsupported file name')
+  await expect(page.getByRole('table', { name: 'Items to request' })).toHaveCount(0)
+})
+
+test('break-glass: warning in the form, badge on the request and in the approver queue', async ({ page }) => {
+  await signInAs(page, 'bob', '/requests/new?format=npm&name=lodash&version=4.17.22')
+  await page.getByRole('checkbox', { name: 'Break-glass request' }).check()
+  await expect(page.getByRole('note')).toContainText('Break-glass is for emergencies')
+  await page.getByRole('checkbox', { name: /^prod/ }).check()
+  await page.getByRole('button', { name: 'Submit request' }).click()
+  await expect(page.getByRole('alert')).toContainText('Justification is required.')
+  await page.getByLabel('Justification (required)').fill('INC-12 prod is down')
+  await page.getByRole('button', { name: 'Submit request' }).click()
+  await expect(page).toHaveURL(/\/requests\/\d+$/)
+  const requestPath = new URL(page.url()).pathname
+  await expect(page.getByRole('definition').filter({ hasText: 'break-glass' })).toBeVisible()
+
+  await signInAs(page, 'alice', '/approvals')
+  const id = requestPath.split('/').pop()
+  const row = page.getByRole('row').filter({ has: page.getByRole('button', { name: new RegExp(`in request ${id}$`) }) })
+  await expect(row.getByText('break-glass')).toBeVisible()
+  await row.getByRole('button', { name: /^Review/ }).click()
+  await expect(page.getByRole('dialog').getByText(/Emergency request/)).toContainText('INC-12 prod is down')
+})
+
+test('the approver queue and promotable list come from the dedicated endpoints', async ({ page }) => {
+  const calls: string[] = []
+  page.on('request', (r) => {
+    const u = new URL(r.url())
+    if (u.pathname.startsWith('/api/v1/')) calls.push(u.pathname)
+  })
+  await signInAs(page, 'alice', '/approvals')
+  await expect(page.getByRole('button', { name: 'Review hashicorp/aws 5.82.0 in request 101' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Promote hashicorp/aws 5.81.0 to prod' })).toBeVisible()
+  expect(calls).toContain('/api/v1/approvals/queue')
+  expect(calls).toContain('/api/v1/approvals/promotable')
+  expect(calls).not.toContain('/api/v1/requests')
 })

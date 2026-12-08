@@ -13,16 +13,14 @@ export type Request = Schemas['Request']
 export type RequestDetail = Schemas['RequestDetail']
 export type RequestStatus = Schemas['RequestStatus']
 
-// The server adds `scan` to listPackageVersions items but the spec does not describe it yet (API gap).
-export type ScanSummary = {
-  scanner: string
-  status: 'pass' | 'warn' | 'fail' | 'error'
-  summary?: string
-  findings: number
-  max_severity: string
-  finished_at: string
-}
-export type VersionRow = Version & { scan?: ScanSummary | null }
+export type ScanSummary = Schemas['ScanSummary']
+export type VersionRow = Version
+export type RequestKind = Schemas['RequestKind']
+export type QueueItem = Schemas['QueueItem']
+export type PromotableVersion = Schemas['PromotableVersion']
+export type ParseResult = Schemas['ParseResult']
+export type ScanRunSummary = Schemas['ScanRunSummary']
+export type BlockedStat = Schemas['BlockedStat']
 
 export const FORMATS: readonly Format[] = ['terraform', 'npm', 'oci', 'raw']
 
@@ -81,7 +79,7 @@ export async function listAllPackageVersions(format: Format, name: string, signa
         signal,
       }),
     )
-    items.push(...(r.items as VersionRow[]))
+    items.push(...r.items)
     cursor = r.next_cursor
   } while (cursor)
   return items
@@ -104,9 +102,6 @@ export type Comment = Schemas['Comment']
 export type VersionRef = Schemas['VersionRef']
 export type DecideRequest = Schemas['DecideRequest']
 
-// Optional fields another spec change may add; read defensively.
-export type RequestExtras = { kind?: string; expires_at?: string | null }
-
 const CSRF = { 'X-Yardlock-CSRF': '1' }
 
 export async function listRequests(status: RequestStatus[], signal?: AbortSignal) {
@@ -114,12 +109,13 @@ export async function listRequests(status: RequestStatus[], signal?: AbortSignal
 }
 
 export async function queryRequests(
-  opts: { status?: RequestStatus[]; mine?: boolean } = {},
+  opts: { status?: RequestStatus[]; mine?: boolean; feed?: string } = {},
   signal?: AbortSignal,
 ): Promise<Request[]> {
-  const query: { status?: RequestStatus[]; requester?: string; limit: number } = { limit: 200 }
+  const query: { status?: RequestStatus[]; requester?: string; feed?: string; limit: number } = { limit: 200 }
   if (opts.status?.length) query.status = opts.status
   if (opts.mine) query.requester = 'me'
+  if (opts.feed) query.feed = opts.feed
   return unwrap(await client.GET('/requests', { params: { query }, signal })).items
 }
 
@@ -127,8 +123,61 @@ export async function getRequest(id: number, signal?: AbortSignal) {
   return unwrap(await client.GET('/requests/{id}', { params: { path: { id } }, signal }))
 }
 
-export async function createRequest(items: VersionRef[], feeds: string[], reason: string) {
-  return unwrap(await client.POST('/requests', { body: { items, feeds, reason }, headers: CSRF }))
+export async function createRequest(items: VersionRef[], feeds: string[], reason: string, kind?: RequestKind) {
+  return unwrap(await client.POST('/requests', { body: { items, feeds, reason, ...(kind ? { kind } : {}) }, headers: CSRF }))
+}
+
+// FileReader rather than Blob.arrayBuffer(): the latter is missing in jsdom.
+const readBytes = (file: Blob) =>
+  new Promise<ArrayBuffer>((resolve, reject) => {
+    const r = new FileReader()
+    r.onload = () => resolve(r.result as ArrayBuffer)
+    r.onerror = () => reject(r.error)
+    r.readAsArrayBuffer(file)
+  })
+
+/** Server-side parse of a lock file or manifest; creates nothing. Sends the raw bytes with the file name in the query. */
+export async function parseLockfile(file: File, signal?: AbortSignal): Promise<ParseResult> {
+  const bytes = await readBytes(file)
+  return unwrap(
+    await client.POST('/requests/parse', {
+      params: { query: { filename: file.name } },
+      // The generated body type is the binary placeholder `string`; the serializer passes the bytes through.
+      body: bytes as unknown as string,
+      bodySerializer: (b) => b,
+      headers: { ...CSRF, 'Content-Type': 'application/octet-stream' },
+      signal,
+    }),
+  )
+}
+
+export async function approvalQueue(signal?: AbortSignal): Promise<QueueItem[]> {
+  const items: QueueItem[] = []
+  let cursor: string | undefined
+  do {
+    const r = unwrap(await client.GET('/approvals/queue', { params: { query: { limit: 500, cursor } }, signal }))
+    items.push(...r.items)
+    cursor = r.next_cursor
+  } while (cursor)
+  return items
+}
+
+export async function promotableVersions(feed: string, signal?: AbortSignal): Promise<PromotableVersion[]> {
+  return unwrap(await client.GET('/approvals/promotable', { params: { query: { feed, limit: 500 } }, signal })).items
+}
+
+export async function expiringStats(withinDays: number, signal?: AbortSignal): Promise<Version[]> {
+  return unwrap(await client.GET('/stats/expiring', { params: { query: { within: `${withinDays}d`, limit: 100 } }, signal })).items
+}
+
+export async function failedScans(sinceDays: number, signal?: AbortSignal): Promise<ScanRunSummary[]> {
+  const since = new Date(Date.now() - sinceDays * 86_400_000).toISOString()
+  return unwrap(await client.GET('/stats/scans', { params: { query: { status: ['fail', 'error'], since, limit: 50 } }, signal })).items
+}
+
+export async function blockedStats(sinceDays: number, signal?: AbortSignal): Promise<BlockedStat[]> {
+  const since = new Date(Date.now() - sinceDays * 86_400_000).toISOString()
+  return unwrap(await client.GET('/stats/blocked', { params: { query: { since, limit: 20 } }, signal })).items
 }
 
 export async function decideRequest(id: number, body: DecideRequest) {
