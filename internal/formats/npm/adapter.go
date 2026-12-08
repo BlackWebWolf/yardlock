@@ -1,0 +1,262 @@
+package npm
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/BlackWebWolf/yardlock/internal/core"
+)
+
+const (
+	abbreviatedType = "application/vnd.npm.install-v1+json"
+	headerRequest   = "X-Yardlock-Request-URL"
+)
+
+var errNotImplemented = errors.New("not implemented")
+
+type Config struct {
+	// Upstream is the registry base URL; empty means registry.npmjs.org.
+	Upstream string
+	// BaseURL is Yardlock's public URL, used for rewritten tarball URLs and request hints.
+	BaseURL string
+	Client  *Client
+	Logger  *slog.Logger
+}
+
+// Adapter serves filtered npm metadata. Tarball routes belong to T24.
+type Adapter struct {
+	deps core.AdapterDeps
+	cfg  Config
+	cl   *Client
+	log  *slog.Logger
+
+	mu         sync.Mutex
+	discovered map[string]string // package -> upstream ETag already recorded
+}
+
+var _ core.FormatAdapter = (*Adapter)(nil)
+
+func New(deps core.AdapterDeps, cfg Config) *Adapter {
+	cl := cfg.Client
+	if cl == nil {
+		cl = NewClient(cfg.Upstream)
+	}
+	if deps.Now == nil {
+		deps.Now = time.Now
+	}
+	log := cfg.Logger
+	if log == nil {
+		log = slog.Default()
+	}
+	return &Adapter{deps: deps, cfg: cfg, cl: cl, log: log, discovered: map[string]string{}}
+}
+
+func (a *Adapter) Format() core.Format { return core.FormatNPM }
+
+// Mount registers "/{feed}/npm/..." routes; scoped names arrive as "@scope/name" or "@scope%2fname".
+func (a *Adapter) Mount(r core.Router) {
+	r.Handle("/{feed}/npm/{package}", http.HandlerFunc(a.servePackage))
+	r.Handle("/{feed}/npm/{scope}/{name}", http.HandlerFunc(a.servePackage))
+}
+
+type feedKey struct{}
+
+// WithFeed tells FilterMetadata which feed's tarball routes to emit.
+func WithFeed(ctx context.Context, feed string) context.Context {
+	return context.WithValue(ctx, feedKey{}, feed)
+}
+
+func (a *Adapter) FilterMetadata(ctx context.Context, ref core.PackageRef, upstream []byte, approved []core.Version) ([]byte, error) {
+	feed, _ := ctx.Value(feedKey{}).(string)
+	if feed == "" {
+		return nil, fmt.Errorf("%w: npm FilterMetadata needs npm.WithFeed", core.ErrInvalid)
+	}
+	return Filter(a.cfg.BaseURL, feed, ref.Name, upstream, approved)
+}
+
+// FetchUpstream is T24 (tarball fetch into quarantine).
+func (a *Adapter) FetchUpstream(context.Context, core.VersionKey) (core.UpstreamVersion, error) {
+	return core.UpstreamVersion{}, fmt.Errorf("npm FetchUpstream: %w", errNotImplemented)
+}
+
+func (a *Adapter) NotFound(w http.ResponseWriter, r *http.Request, k core.VersionKey, requestURL string) {
+	msg := "Not found"
+	if k.Version != "" {
+		msg = fmt.Sprintf("version %s of %s is not approved in this feed", k.Version, k.Ref.Name)
+	} else if k.Ref.Name != "" {
+		msg = fmt.Sprintf("no approved version of %s in this feed", k.Ref.Name)
+	}
+	body := map[string]string{"error": msg}
+	if requestURL != "" {
+		body["request_url"] = requestURL
+		w.Header().Set(headerRequest, requestURL)
+	}
+	writeJSON(w, http.StatusNotFound, "application/json", mustJSON(body))
+}
+
+func (a *Adapter) requestURL(feed string, k core.VersionKey) string {
+	if a.deps.RequestURL != nil {
+		return a.deps.RequestURL(feed, k)
+	}
+	q := url.Values{"feed": {feed}, "format": {"npm"}, "package": {k.Ref.Name}}
+	if k.Version != "" {
+		q.Set("version", k.Version)
+	}
+	return strings.TrimRight(a.cfg.BaseURL, "/") + "/requests/new?" + q.Encode()
+}
+
+func (a *Adapter) servePackage(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	feed := r.PathValue("feed")
+	name, ok := packageName(r)
+	if !ok {
+		a.NotFound(w, r, core.VersionKey{}, "")
+		return
+	}
+	ref := core.PackageRef{Format: core.FormatNPM, Name: name}
+	k := core.VersionKey{Ref: ref}
+	ctx := r.Context()
+
+	if _, err := a.deps.Catalog.GetFeed(ctx, feed); err != nil {
+		if errors.Is(err, core.ErrNotFound) {
+			a.NotFound(w, r, core.VersionKey{}, "")
+			return
+		}
+		a.fail(w, err)
+		return
+	}
+	body, etag, err := a.cl.Packument(ctx, name)
+	if err != nil {
+		if errors.Is(err, core.ErrNotFound) {
+			a.NotFound(w, r, k, a.requestURL(feed, k))
+			return
+		}
+		a.fail(w, err)
+		return
+	}
+	pkg, err := a.record(ctx, ref, body, etag)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	approved, err := a.deps.Catalog.ApprovedVersions(ctx, feed, pkg.ID, a.deps.Now())
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	if len(approved) == 0 {
+		a.NotFound(w, r, k, a.requestURL(feed, k))
+		return
+	}
+	out, err := a.FilterMetadata(WithFeed(ctx, feed), ref, body, approved)
+	if err == nil && acceptsAbbreviated(r) {
+		out, err = Abbreviate(out)
+	}
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	ct := "application/json"
+	if acceptsAbbreviated(r) {
+		ct = abbreviatedType
+	}
+	sum := sha256.Sum256(out)
+	tag := `"` + hex.EncodeToString(sum[:16]) + `"`
+	w.Header().Set("ETag", tag)
+	w.Header().Set("Vary", "Accept")
+	w.Header().Set("Cache-Control", "private, no-cache")
+	if r.Header.Get("If-None-Match") == tag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	writeJSON(w, http.StatusOK, ct, out)
+}
+
+func acceptsAbbreviated(r *http.Request) bool {
+	return strings.Contains(r.Header.Get("Accept"), abbreviatedType)
+}
+
+func packageName(r *http.Request) (string, bool) {
+	name := r.PathValue("package")
+	if scope := r.PathValue("scope"); scope != "" {
+		name = scope + "/" + r.PathValue("name")
+	}
+	if u, err := url.PathUnescape(name); err == nil {
+		name = u
+	}
+	if strings.Contains(name, "/") && !strings.HasPrefix(name, "@") {
+		return "", false
+	}
+	return name, ValidName(name)
+}
+
+// record registers the package and its upstream versions as discovered; it never approves anything.
+func (a *Adapter) record(ctx context.Context, ref core.PackageRef, body []byte, etag string) (core.Package, error) {
+	upstream := a.cl.Base
+	pkg, err := a.deps.Catalog.UpsertPackage(ctx, ref, upstream)
+	if err != nil {
+		return pkg, err
+	}
+	a.mu.Lock()
+	done := etag != "" && a.discovered[ref.Name] == etag
+	a.mu.Unlock()
+	if done {
+		return pkg, nil
+	}
+	var doc struct {
+		Versions map[string]json.RawMessage `json:"versions"`
+		Time     map[string]string          `json:"time"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return pkg, fmt.Errorf("%w: packument: %v", core.ErrUpstream, err)
+	}
+	for v := range doc.Versions {
+		cv := core.Version{PackageID: pkg.ID, Ref: ref, Name: v}
+		if t, err := time.Parse(time.RFC3339, doc.Time[v]); err == nil {
+			cv.UpstreamPublishedAt = &t
+		}
+		if _, err := a.deps.Catalog.DiscoverVersion(ctx, cv); err != nil {
+			return pkg, err
+		}
+	}
+	if etag != "" {
+		a.mu.Lock()
+		a.discovered[ref.Name] = etag
+		a.mu.Unlock()
+	}
+	return pkg, nil
+}
+
+func (a *Adapter) fail(w http.ResponseWriter, err error) {
+	a.log.Error("npm metadata", "err", err)
+	status := http.StatusInternalServerError
+	if errors.Is(err, core.ErrUpstream) || errors.Is(err, ErrTooLarge) {
+		status = http.StatusBadGateway
+	}
+	writeJSON(w, status, "application/json", mustJSON(map[string]string{"error": http.StatusText(status)}))
+}
+
+func mustJSON(v any) []byte {
+	b, _ := json.Marshal(v)
+	return b
+}
+
+func writeJSON(w http.ResponseWriter, status int, ct string, body []byte) {
+	w.Header().Set("Content-Type", ct)
+	w.WriteHeader(status)
+	_, _ = w.Write(body)
+}
