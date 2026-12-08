@@ -1,0 +1,38 @@
+{
+  "apiVersion": "v1",
+  "kind": "List",
+  "items": [
+    {
+      "metadata": {"name": "web-1", "namespace": "shop"},
+      "spec": {
+        "initContainers": [{"name": "init", "image": "busybox:1.36"}],
+        "containers": [
+          {"name": "web", "image": "ghcr.io/acme/app:v1.2.3"},
+          {"name": "proxy", "image": "docker.io/library/nginx:1.27"}
+        ]
+      },
+      "status": {
+        "initContainerStatuses": [{"name": "init", "imageID": "docker.io/library/busybox@sha256:1111111111111111111111111111111111111111111111111111111111111111"}],
+        "containerStatuses": [
+          {"name": "web", "imageID": "ghcr.io/acme/app@sha256:2222222222222222222222222222222222222222222222222222222222222222"},
+          {"name": "proxy", "imageID": "docker-pullable://nginx@sha256:3333333333333333333333333333333333333333333333333333333333333333"}
+        ]
+      }
+    },
+    {
+      "metadata": {"name": "web-2", "namespace": "shop"},
+      "spec": {"containers": [{"name": "web", "image": "ghcr.io/acme/app:v1.2.3"}]},
+      "status": {"containerStatuses": [{"name": "web", "imageID": "ghcr.io/acme/app@sha256:2222222222222222222222222222222222222222222222222222222222222222"}]}
+    },
+    {
+      "metadata": {"name": "tool-1", "namespace": "tools"},
+      "spec": {"containers": [{"name": "t", "image": "redis:7"}]},
+      "status": {}
+    },
+    {
+      "metadata": {"name": "pin-1", "namespace": "shop"},
+      "spec": {"containers": [{"name": "p", "image": "gcr.io/distroless/static-debian12@sha256:6ec5aa99dc335666e79dc64e4a6c8b89c33a543a1967f5e46e4a0a2d1fd4d4f1"}]},
+      "status": {}
+    }
+  ]
+}
