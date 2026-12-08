@@ -229,11 +229,11 @@ type AdapterDeps struct {
 type JobKind string
 
 const (
-	JobFetch       JobKind = "fetch"        // pull bytes from upstream into quarantine
-	JobScan        JobKind = "scan"         // run one scanner on a version
-	JobEvaluate    JobKind = "evaluate"     // run policy for a request item
-	JobPromote     JobKind = "promote"      // copy blobs quarantine -> approved
-	JobExpire      JobKind = "expire"       // periodic approval expiry
+	JobFetch       JobKind = "fetch"    // pull bytes from upstream into quarantine
+	JobScan        JobKind = "scan"     // run one scanner on a version
+	JobEvaluate    JobKind = "evaluate" // run policy for a request item
+	JobPromote     JobKind = "promote"  // copy blobs quarantine -> approved
+	JobExpire      JobKind = "expire"   // periodic approval expiry
 	JobNotify      JobKind = "notify"
 	JobRecheckHold JobKind = "recheck_hold" // re-evaluate after Outcome.Until
 )
