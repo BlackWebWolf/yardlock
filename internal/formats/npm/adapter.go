@@ -36,6 +36,8 @@ type Config struct {
 	AllowUnsigned bool
 	// Pinning overrides the pinning.Fetcher config; Catalog, Blobs and Audit default to the adapter deps.
 	Pinning pinning.Config
+	// Provenance, when set, stores the verified packument version entry and registry keys of each fetched version.
+	Provenance core.ProvenanceRecorder
 }
 
 // Adapter serves filtered npm metadata and approved tarballs.

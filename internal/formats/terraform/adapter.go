@@ -32,6 +32,8 @@ type Config struct {
 	BaseURL string
 	// Upstream is used by FetchUpstream only; the mirror routes never touch it.
 	Upstream *upstream.Client
+	// Provenance, when set, stores the verified SHA256SUMS, signature and signing keys of each fetched version.
+	Provenance core.ProvenanceRecorder
 }
 
 type Adapter struct {

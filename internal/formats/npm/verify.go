@@ -48,6 +48,16 @@ func ParseKeys(body []byte) ([]RegistryKey, error) {
 	return doc.Keys, nil
 }
 
+// VerifySignatures checks every signature over "name@version:integrity" against keys;
+// a key counts as expired when its expiry is not after at.
+func VerifySignatures(keys []RegistryKey, name, version, integrity string, sigs []Signature, at time.Time) error {
+	kr, err := newKeyring(keys)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrSignature, err)
+	}
+	return kr.verify(name, version, integrity, sigs, at)
+}
+
 type keyring map[string]parsedKey
 
 type parsedKey struct {
@@ -98,8 +108,8 @@ func (kr keyring) verify(name, version, integrity string, sigs []Signature, at t
 	return nil
 }
 
-// sha512FromSRI returns the sha512 digest an SRI string asserts.
-func sha512FromSRI(sri string) ([]byte, error) {
+// SHA512FromSRI returns the sha512 digest an SRI string asserts.
+func SHA512FromSRI(sri string) ([]byte, error) {
 	for _, f := range strings.Fields(sri) {
 		enc, ok := strings.CutPrefix(f, "sha512-")
 		if !ok {
