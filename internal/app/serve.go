@@ -183,8 +183,12 @@ func (g *Gateway) approverFeeds(ctx context.Context, p core.Principal) ([]string
 }
 
 func openPolicy(d *Deps) (*policy.Engine, error) {
+	trusted, err := trustedKeys(d.Config.ScanTrustedKeys)
+	if err != nil {
+		return nil, err
+	}
 	e, err := policy.Open(d.Config.PolicyFile, policy.Options{
-		Logger: d.Log, PollInterval: d.Config.PolicyPollInterval,
+		Logger: d.Log, PollInterval: d.Config.PolicyPollInterval, VerifyScan: verifier(trusted),
 		Baseline: func(ctx context.Context, feed core.Feed, ref core.PackageRef) ([]string, error) {
 			pkg, err := d.Catalog.GetPackage(ctx, ref)
 			if isNotFound(err) {

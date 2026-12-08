@@ -51,7 +51,8 @@ config:
     allowUnsigned: false
   oci:
     anonymousPull: false  # true serves pulls without credentials (explicit opt-out of auth)
-    endpoints: {}         # logical registry host -> dialled host (mirrors)
+    endpoints: {}         # logical registry host -> dialled host (mirrors); keys are also the registries allowed besides
+                          # docker.io, ghcr.io, quay.io, registry.k8s.io, gcr.io, public.ecr.aws, mcr.microsoft.com ("host=host" admits one)
     platforms: []         # os/arch[/variant] allow-list for image indexes
   scan:
     scanners: [integrity, npm-heuristics, trivy, osv]

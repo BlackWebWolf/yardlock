@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,7 +35,11 @@ type UpstreamConfig struct {
 	// Transport is the base round tripper; nil = http.DefaultTransport.
 	Transport http.RoundTripper
 	// Endpoints maps a logical registry host (as in package names) to the host actually dialled.
+	// Every key is also an allowed registry (an identity entry "host=host" admits a private registry).
 	Endpoints map[string]string
+	// Registries are the registry hosts FetchUpstream may pull from besides the Endpoints keys;
+	// nil = DefaultRegistries. Image names are client input, so any other host is refused.
+	Registries []string
 	// Platforms is an allow-list of "os/arch[/variant]" for image indexes; empty = every manifest.
 	Platforms []string
 	// MaxBlobSize caps one blob (default pinning.DefaultMaxSize); MaxImageSize caps the sum of
@@ -111,6 +116,22 @@ func NewUpstream(cfg UpstreamConfig) (*Upstream, error) {
 
 // Client authenticates registry API requests per repository; hand it to pinning.Config.HTTP.
 func (u *Upstream) Client() *http.Client { return &http.Client{Transport: &authRT{u: u}} }
+
+// DefaultRegistries are the public registries allowed without configuration.
+var DefaultRegistries = []string{defaultRegistry, "ghcr.io", "quay.io", "registry.k8s.io", "gcr.io", "public.ecr.aws", "mcr.microsoft.com"}
+
+// allowedRegistry keeps client-chosen image names from steering upstream requests (and the
+// per-host credentials of EnvKeychain) to arbitrary or internal hosts.
+func (u *Upstream) allowedRegistry(host string) bool {
+	if _, ok := u.cfg.Endpoints[host]; ok {
+		return true
+	}
+	regs := u.cfg.Registries
+	if regs == nil {
+		regs = DefaultRegistries
+	}
+	return slices.Contains(regs, host)
+}
 
 func (u *Upstream) endpoint(host string) string {
 	if e, ok := u.cfg.Endpoints[host]; ok {

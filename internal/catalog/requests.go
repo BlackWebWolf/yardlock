@@ -284,13 +284,18 @@ func (c *Catalog) checkItemDecision(ctx context.Context, tx pgx.Tx, d *core.Deci
 	var reqFeeds []string
 	var itemVersion core.ID
 	var reqExpires *time.Time
-	err := tx.QueryRow(ctx, `SELECT r.requester, r.feeds, i.version_id, r.expires_at FROM request_items i
-		JOIN requests r ON r.id = i.request_id WHERE i.id = $1 FOR UPDATE OF i`, d.RequestItemID).Scan(&requester, &reqFeeds, &itemVersion, &reqExpires)
+	var status string
+	err := tx.QueryRow(ctx, `SELECT r.requester, r.feeds, i.version_id, r.expires_at, i.status FROM request_items i
+		JOIN requests r ON r.id = i.request_id WHERE i.id = $1 FOR UPDATE OF i`, d.RequestItemID).Scan(&requester, &reqFeeds, &itemVersion, &reqExpires, &status)
 	if err != nil {
 		return err
 	}
 	if requester == d.Decider.Subject {
 		return core.ErrSelfApproval
+	}
+	// A decided item is final: a late policy job must not overwrite a person's decision (or vice versa).
+	if status != string(core.ItemPending) {
+		return fmt.Errorf("%w: request item %d is already %s", core.ErrConflict, d.RequestItemID, status)
 	}
 	if itemVersion != d.VersionID {
 		return invalid("item belongs to another version")

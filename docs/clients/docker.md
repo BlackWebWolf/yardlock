@@ -22,6 +22,8 @@ The name is `<feed>/<repository>`; the repository part maps to the upstream:
 
 `index.docker.io` and `registry-1.docker.io` are treated as `docker.io`. An unknown feed answers `NAME_UNKNOWN`. `GET /v2/_catalog` lists the `<feed>/<repository>` names that have approved images.
 
+Yardlock only pulls from `docker.io`, `ghcr.io`, `quay.io`, `registry.k8s.io`, `gcr.io`, `public.ecr.aws`, `mcr.microsoft.com` and the hosts named in `YARDLOCK_OCI_ENDPOINTS` (add `registry.corp.example=registry.corp.example` to admit a private registry). Image names are client input; other hosts are refused so a name cannot point the gateway at internal addresses.
+
 ## BuildKit / Dockerfile
 
 ```dockerfile

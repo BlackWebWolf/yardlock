@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"slices"
 
 	"github.com/BlackWebWolf/yardlock/internal/core"
@@ -14,12 +15,19 @@ import (
 
 const maxSmall = 1 << 20
 
+// versionRe keeps the version, which is substituted verbatim into the artifact, checksum and signature
+// URL templates, from adding path segments, dot-segments, queries or fragments ("1.0/../../evil").
+var versionRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_+~-]*(\.[A-Za-z0-9_+~-]+)*$`)
+
 // FetchUpstream pins every platform file of k through the pinning fetcher. A
 // sha256 publisher checksum (signature-checked when one is configured) is
 // recorded as the expected digest before any artifact byte is stored, so
 // mismatching bytes never enter the blob store.
 func (a *Adapter) FetchUpstream(ctx context.Context, k core.VersionKey) (core.UpstreamVersion, error) {
 	uv := core.UpstreamVersion{Name: k.Version}
+	if !versionRe.MatchString(k.Version) {
+		return uv, fmt.Errorf("%w: raw version %q", core.ErrInvalid, k.Version)
+	}
 	art, ok := a.artifacts[k.Ref.Name]
 	if !ok {
 		return uv, fmt.Errorf("%w: raw package %s not configured", core.ErrNotFound, k.Ref.Name)

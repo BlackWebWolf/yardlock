@@ -84,7 +84,7 @@ func New(opts Options) *Server {
 	r := s.router
 	r.Use(middleware.RequestID)
 	r.Use(func(next http.Handler) http.Handler { return otelhttp.NewHandler(next, "yardlock") })
-	r.Use(s.metrics, s.accessLog, s.recoverer)
+	r.Use(s.metrics, s.accessLog, s.recoverer, securityHeaders)
 	r.Use(middleware.Timeout(opts.RequestTimeout))
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("ok\n"))
@@ -179,6 +179,18 @@ func (s *Server) recoverer(next http.Handler) http.Handler {
 				http.Error(w, "internal server error", http.StatusInternalServerError)
 			}
 		}()
+		next.ServeHTTP(w, r)
+	})
+}
+
+// securityHeaders keeps the UI (approve/revoke/promote dialogs) out of frames on other sites.
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Content-Security-Policy", "frame-ancestors 'none'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "same-origin")
 		next.ServeHTTP(w, r)
 	})
 }
