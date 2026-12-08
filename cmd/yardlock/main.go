@@ -28,7 +28,10 @@ func run(args []string) int {
 		}
 		return 0
 	}
-	fmt.Fprintln(os.Stderr, "usage: yardlock version|serve")
+	if len(args) >= 1 && args[0] == "audit" {
+		return auditCmd(args[1:], os.Stdout, os.Stderr)
+	}
+	fmt.Fprintln(os.Stderr, "usage: yardlock version|serve|audit")
 	return 2
 }
 
