@@ -17,4 +17,4 @@ Compute the hash once from a trusted source and keep it in your repo next to the
 
 Unapproved or unknown files return 404 as plain text, `not approved in this feed: <key>` plus `request it at: <url>`, and the header `X-Yardlock-Request-URL`. A blob whose upstream bytes changed since pinning is also answered 404 and alerts the operator ([runbook](../runbooks/digest-mismatch.md)).
 
-Status: adapter in `internal/formats/raw`; mounting in `yardlock serve` is planned. A `yardlock fetch` command is mentioned in `docs/product.md` and is planned (it does not exist).
+Status: mounted by `yardlock serve` under `/<feed>/raw/`; tools are defined in the JSON file named by `YARDLOCK_RAW_ARTIFACTS_FILE`. A `yardlock fetch` command is mentioned in `docs/product.md` and is planned (it does not exist).

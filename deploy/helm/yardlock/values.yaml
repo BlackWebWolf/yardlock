@@ -18,33 +18,72 @@ image:
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 
-# Non-secret configuration -> YARDLOCK_* env (internal/config).
+# Non-secret configuration -> YARDLOCK_* env (internal/config). Unknown YARDLOCK_ names fail `make test`.
 config:
   logLevel: info
   listenPort: 8080
   metricsPort: 9090
   requestTimeout: 60s
   shutdownTimeout: 30s
+  publicUrl: ""           # required: external origin, e.g. https://yardlock.example.com
+  webDir: /usr/local/share/yardlock/web
+  formats: [terraform, npm, oci, raw]
+  blobBackend: s3         # s3 or fs; fs only for single-replica test installs
   s3:
-    bucket: ""            # approved/ + quarantine/ bucket used by the gateway
-    quarantineBucket: ""  # bucket the scan worker reads (read-only IAM)
+    bucket: ""            # one bucket holds approved/ and quarantine/; the scan worker's IAM role reads quarantine/ only
     endpoint: ""          # empty = AWS S3
     region: us-east-1
+    pathStyle: ""         # "" = path style when endpoint is set
   oidc:
     issuer: ""
     clientId: ""
+    groupsClaim: groups
   ciJwt:
     issuer: ""
     audience: ""
-  extraEnv: []            # plain name/value pairs for the gateway
+    namespaces: []        # required with issuer: GitLab group/project paths allowed to authenticate
+  auditGroups: []         # empty = API default (auditor, admin)
+  terraform:
+    hostname: registry.terraform.io
+    upstream: https://registry.terraform.io
+  npm:
+    upstream: https://registry.npmjs.org
+    allowUnsigned: false
+  oci:
+    anonymousPull: false  # true serves pulls without credentials (explicit opt-out of auth)
+    endpoints: {}         # logical registry host -> dialled host (mirrors)
+    platforms: []         # os/arch[/variant] allow-list for image indexes
+  scan:
+    scanners: [integrity, npm-heuristics, trivy, osv]
+    trustedKeys: []       # hex Ed25519 public keys of scan workers the gateway trusts
+    timeout: 5m
+    concurrency: 2
+  schedule:
+    expireEvery: 5m
+    promoteEvery: 15m
+    recheckHour: 2
+  extraEnv: []            # plain name/value pairs for gateway and jobs (e.g. YARDLOCK_OCI_DOCKER_IO_USERNAME)
+
+# Policy rules (YAML) from a pre-existing ConfigMap; required, hot-reloaded.
+policy:
+  configMap: {name: yardlock-policy, key: policy.yaml}
+
+# Optional ConfigMaps mounted as files.
+files:
+  rawArtifacts: {name: "", key: artifacts.json}   # raw adapter tool definitions
+  npmKeys: {name: "", key: keys.json}             # pinned /-/npm/v1/keys document
 
 # References to pre-existing Secrets. Secret values never live in this chart.
 secrets:
-  databaseDsn:       {name: yardlock-db, key: dsn}               # gateway DB role
-  scanDatabaseDsn:   {name: yardlock-scan-db, key: dsn}          # scan DB role only (ADR 0006)
-  oidcClientSecret:  {name: yardlock-oidc, key: client-secret}
-  sessionKeys:       {name: yardlock-session, key: keys}
-  scanSigningKey:    {name: yardlock-scan-signing-key, key: key} # Ed25519 seed, mounted as a file on the worker
+  databaseDsn:         {name: yardlock-db, key: dsn}               # gateway/jobs DB role
+  scanDatabaseDsn:     {name: yardlock-scan-db, key: dsn}          # scan DB role only (ADR 0006)
+  oidcClientSecret:    {name: yardlock-oidc, key: client-secret}
+  sessionKey:          {name: yardlock-session, key: key}          # base64, >= 32 bytes
+  sessionKeysPrevious: {name: yardlock-session, key: previous}     # optional, comma-separated
+  ociTokenKey:         {name: yardlock-oci, key: token-key}        # base64, >= 32 bytes; required unless config.oci.anonymousPull
+  apiTokens:           {name: "", key: tokens.json}                # optional: hashed static API tokens
+  notifySinks:         {name: "", key: sinks.json}                 # optional: Slack/webhook sinks incl. secrets
+  scanSigningKey:      {name: yardlock-scan-signing-key, key: key} # Ed25519 seed, mounted as a file on the scan worker
 
 gateway:
   replicas: 2
@@ -86,7 +125,6 @@ worker:
     create: true
     name: ""
     annotations: {}       # IRSA role with read-only access to quarantine/ only
-  # Placeholder: `yardlock worker --role=scan` does not exist in the binary yet.
   args: ["worker", "--role=scan"]
   resources:
     requests: {cpu: 500m, memory: 512Mi, ephemeral-storage: 1Gi}
@@ -106,7 +144,7 @@ worker:
     minReplicaCount: 1
     maxReplicaCount: 10
     pollingInterval: 30
-    # Placeholder trigger: River queue depth via Postgres. Adjust the query to the real job table.
+    # River queue depth of the scan queue.
     postgres:
       query: "SELECT count(*) FROM river_job WHERE state = 'available' AND queue = 'scan'"
       targetQueryValue: "5"
@@ -115,13 +153,25 @@ worker:
 
 migrations:
   enabled: true
-  # Placeholder: `yardlock migrate` does not exist in the binary yet (migrations/ is applied by tests only).
-  command: ["yardlock", "migrate"]
+  args: ["migrate"]
   backoffLimit: 1
   activeDeadlineSeconds: 600
   resources:
     requests: {cpu: 100m, memory: 128Mi}
     limits: {memory: 256Mi}
+
+# Jobs worker: periodic jobs (expiry, hold re-check, auto promotion, advisory re-check), blob promotion
+# and notification delivery. Gateway image and credentials; River leader election makes replicas safe.
+jobs:
+  replicas: 1
+  args: ["worker", "--role=jobs"]
+  resources:
+    requests: {cpu: 100m, memory: 128Mi, ephemeral-storage: 256Mi}
+    limits: {memory: 512Mi, ephemeral-storage: 1Gi}
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
 
 metrics:
   serviceMonitor:
@@ -140,6 +190,7 @@ networkPolicy:
     namespaceLabels: {kubernetes.io/metadata.name: monitoring}
   postgresCIDRs: []
   s3CIDRs: []            # VPC endpoint prefix-list ranges or MinIO
-  upstreamRegistryCIDRs: [] # gateway only: npm/PyPI/... upstreams (use 0.0.0.0/0 only knowingly)
+  upstreamRegistryCIDRs: [] # gateway and jobs: npm/OCI/Terraform upstreams (use 0.0.0.0/0 only knowingly)
   vulnDbMirrorCIDRs: []  # worker only: internal vulnerability DB mirror
+  notifyCIDRs: []        # jobs only: Slack/webhook endpoints
   postgresPort: 5432

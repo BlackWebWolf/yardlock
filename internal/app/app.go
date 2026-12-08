@@ -1,0 +1,158 @@
+// Package app is the composition root: it turns config.Config into running serve, migrate and worker roles.
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"os"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
+
+	"github.com/BlackWebWolf/yardlock/internal/audit"
+	"github.com/BlackWebWolf/yardlock/internal/blob/fs"
+	"github.com/BlackWebWolf/yardlock/internal/blob/s3"
+	"github.com/BlackWebWolf/yardlock/internal/catalog"
+	"github.com/BlackWebWolf/yardlock/internal/config"
+	"github.com/BlackWebWolf/yardlock/internal/core"
+	"github.com/BlackWebWolf/yardlock/internal/notify"
+	"github.com/BlackWebWolf/yardlock/internal/provenance"
+	"github.com/BlackWebWolf/yardlock/internal/queue"
+)
+
+// Deps are the shared components every role builds from config.
+type Deps struct {
+	Config     config.Config
+	Log        *slog.Logger
+	Pool       *pgxpool.Pool
+	Catalog    *catalog.Catalog
+	Audit      *audit.Log
+	Blobs      core.BlobStore
+	Queue      core.Queue
+	Notifier   *notify.Notifier
+	Provenance *provenance.Store
+	Now        func() time.Time
+
+	sinks []notify.SinkConfig
+	def   *queue.Queue
+}
+
+// Options are seams for tests and for later tasks.
+type Options struct {
+	// Workers, when set, makes the default-queue client process jobs (jobs role).
+	Workers  *river.Workers
+	Periodic []*river.PeriodicJob
+	// Blobs overrides the configured blob store.
+	Blobs core.BlobStore
+	Now   func() time.Time
+}
+
+func open(ctx context.Context, cfg config.Config, log *slog.Logger, o Options) (*Deps, error) {
+	d := &Deps{Config: cfg, Log: log, Now: o.Now}
+	if d.Now == nil {
+		d.Now = time.Now
+	}
+	pool, err := pgxpool.New(ctx, cfg.DatabaseDSN)
+	if err != nil {
+		return nil, fmt.Errorf("database: %w", err)
+	}
+	d.Pool = pool
+	fail := func(err error) (*Deps, error) {
+		pool.Close()
+		return nil, err
+	}
+	qopts := []queue.Option{}
+	if o.Workers != nil {
+		qopts = append(qopts, queue.WithWorkers(o.Workers), queue.WithPeriodicJobs(o.Periodic...))
+	}
+	if d.def, err = queue.New(pool, qopts...); err != nil {
+		return fail(err)
+	}
+	rq, err := newRoutedQueue(pool, d.def)
+	if err != nil {
+		return fail(err)
+	}
+	d.Queue = rq
+	d.Catalog = catalog.New(pool, catalog.WithAudit(audit.AppendTx), catalog.WithQueue(rq), catalog.WithClock(d.Now))
+	d.Audit = audit.New(pool)
+	d.Blobs = o.Blobs
+	if d.Blobs == nil {
+		if d.Blobs, err = openBlobs(ctx, cfg); err != nil {
+			return fail(err)
+		}
+	}
+	d.Provenance = provenance.New(d.Catalog, d.Blobs)
+	if d.sinks, err = loadSinks(cfg.NotifySinksFile); err != nil {
+		return fail(err)
+	}
+	if d.Notifier, err = notify.New(notify.Config{Queue: rq, Sinks: d.sinks, BaseURL: cfg.PublicURL, Now: d.Now}); err != nil {
+		return fail(fmt.Errorf("notify: %w", err))
+	}
+	return d, nil
+}
+
+// Close releases the pool.
+func (d *Deps) Close() { d.Pool.Close() }
+
+func openBlobs(ctx context.Context, cfg config.Config) (core.BlobStore, error) {
+	switch cfg.BlobBackend {
+	case "fs":
+		return fs.New(cfg.BlobFSRoot)
+	case "s3":
+		ac, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion(cfg.S3Region))
+		if err != nil {
+			return nil, fmt.Errorf("aws config: %w", err)
+		}
+		client := awss3.NewFromConfig(ac, func(o *awss3.Options) {
+			if cfg.S3Endpoint != "" {
+				o.BaseEndpoint = aws.String(cfg.S3Endpoint)
+			}
+			o.UsePathStyle = cfg.S3PathStyle
+		})
+		return s3.New(client, cfg.S3Bucket), nil
+	}
+	return nil, fmt.Errorf("blob backend %q: must be s3 or fs", cfg.BlobBackend)
+}
+
+func loadSinks(path string) ([]notify.SinkConfig, error) {
+	if path == "" {
+		return nil, nil
+	}
+	var sinks []notify.SinkConfig
+	if err := readJSON(path, &sinks); err != nil {
+		return nil, fmt.Errorf("notify sinks: %w", err)
+	}
+	return sinks, nil
+}
+
+func readJSON(path string, v any) error {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(b, v); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	return nil
+}
+
+// blobProbe is a digest that is never stored; Stat answering ErrNotFound proves the store is reachable.
+const blobProbe = core.Digest("sha256:0000000000000000000000000000000000000000000000000000000000000000")
+
+func (d *Deps) readiness() map[string]func(context.Context) error {
+	return map[string]func(context.Context) error{
+		"database": func(ctx context.Context) error { return d.Pool.Ping(ctx) },
+		"blobs": func(ctx context.Context) error {
+			if _, err := d.Blobs.Stat(ctx, blobProbe); err != nil && !isNotFound(err) {
+				return err
+			}
+			return nil
+		},
+	}
+}

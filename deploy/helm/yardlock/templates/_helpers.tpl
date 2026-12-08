@@ -62,8 +62,80 @@ seccompProfile:
 - {name: YARDLOCK_METRICS_ADDR, value: {{ printf ":%v" .Values.config.metricsPort | quote }}}
 - {name: YARDLOCK_REQUEST_TIMEOUT, value: {{ .Values.config.requestTimeout | quote }}}
 - {name: YARDLOCK_SHUTDOWN_TIMEOUT, value: {{ .Values.config.shutdownTimeout | quote }}}
+- {name: YARDLOCK_BLOB_BACKEND, value: {{ .Values.config.blobBackend | quote }}}
+- {name: YARDLOCK_S3_BUCKET, value: {{ .Values.config.s3.bucket | quote }}}
 - {name: YARDLOCK_S3_REGION, value: {{ .Values.config.s3.region | quote }}}
 {{- with .Values.config.s3.endpoint }}
 - {name: YARDLOCK_S3_ENDPOINT, value: {{ . | quote }}}
 {{- end }}
+{{- with .Values.config.s3.pathStyle | toString }}
+- {name: YARDLOCK_S3_PATH_STYLE, value: {{ . | quote }}}
+{{- end }}
+- {name: YARDLOCK_FORMATS, value: {{ join "," .Values.config.formats | quote }}}
+{{- end -}}
+
+{{/* env of the gateway and the jobs worker (both hold gateway credentials) */}}
+{{- define "yardlock.appEnv" -}}
+- {name: YARDLOCK_PUBLIC_URL, value: {{ .Values.config.publicUrl | quote }}}
+- {name: YARDLOCK_POLICY_FILE, value: /etc/yardlock/policy/policy.yaml}
+- {name: YARDLOCK_TERRAFORM_HOSTNAME, value: {{ .Values.config.terraform.hostname | quote }}}
+- {name: YARDLOCK_TERRAFORM_UPSTREAM, value: {{ .Values.config.terraform.upstream | quote }}}
+- {name: YARDLOCK_NPM_UPSTREAM, value: {{ .Values.config.npm.upstream | quote }}}
+- {name: YARDLOCK_NPM_ALLOW_UNSIGNED, value: {{ .Values.config.npm.allowUnsigned | quote }}}
+{{- with .Values.config.oci.endpoints }}
+- name: YARDLOCK_OCI_ENDPOINTS
+  value: {{ $e := list }}{{ range $k, $v := . }}{{ $e = append $e (printf "%s=%s" $k $v) }}{{ end }}{{ join "," $e | quote }}
+{{- end }}
+{{- with .Values.config.oci.platforms }}
+- {name: YARDLOCK_OCI_PLATFORMS, value: {{ join "," . | quote }}}
+{{- end }}
+{{- with .Values.config.scan.trustedKeys }}
+- {name: YARDLOCK_SCAN_TRUSTED_KEYS, value: {{ join "," . | quote }}}
+{{- end }}
+{{- if .Values.files.rawArtifacts.name }}
+- {name: YARDLOCK_RAW_ARTIFACTS_FILE, value: /etc/yardlock/raw/artifacts.json}
+{{- end }}
+{{- if .Values.files.npmKeys.name }}
+- {name: YARDLOCK_NPM_KEYS_FILE, value: /etc/yardlock/npm/keys.json}
+{{- end }}
+{{- if .Values.secrets.notifySinks.name }}
+- {name: YARDLOCK_NOTIFY_SINKS_FILE, value: /var/run/yardlock/notify/sinks.json}
+{{- end }}
+- name: YARDLOCK_DATABASE_DSN
+  valueFrom: {secretKeyRef: {name: {{ .Values.secrets.databaseDsn.name }}, key: {{ .Values.secrets.databaseDsn.key }}}}
+{{- with .Values.config.extraEnv }}
+{{ toYaml . }}
+{{- end }}
+{{- end -}}
+
+{{- define "yardlock.appVolumeMounts" -}}
+- {name: policy, mountPath: /etc/yardlock/policy, readOnly: true}
+{{- if .Values.files.rawArtifacts.name }}
+- {name: raw-artifacts, mountPath: /etc/yardlock/raw, readOnly: true}
+{{- end }}
+{{- if .Values.files.npmKeys.name }}
+- {name: npm-keys, mountPath: /etc/yardlock/npm, readOnly: true}
+{{- end }}
+{{- if .Values.secrets.notifySinks.name }}
+- {name: notify-sinks, mountPath: /var/run/yardlock/notify, readOnly: true}
+{{- end }}
+{{- end -}}
+
+{{- define "yardlock.appVolumes" -}}
+- name: policy
+  configMap:
+    name: {{ .Values.policy.configMap.name }}
+    items: [{key: {{ .Values.policy.configMap.key }}, path: policy.yaml}]
+{{- with .Values.files.rawArtifacts }}{{ if .name }}
+- name: raw-artifacts
+  configMap: {name: {{ .name }}, items: [{key: {{ .key }}, path: artifacts.json}]}
+{{- end }}{{ end }}
+{{- with .Values.files.npmKeys }}{{ if .name }}
+- name: npm-keys
+  configMap: {name: {{ .name }}, items: [{key: {{ .key }}, path: keys.json}]}
+{{- end }}{{ end }}
+{{- with .Values.secrets.notifySinks }}{{ if .name }}
+- name: notify-sinks
+  secret: {secretName: {{ .name }}, defaultMode: 0400, items: [{key: {{ .key }}, path: sinks.json}]}
+{{- end }}{{ end }}
 {{- end -}}

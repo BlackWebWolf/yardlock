@@ -10,13 +10,13 @@ Variables: `YARDLOCK_SESSION_KEY` (signs new sessions) and `YARDLOCK_SESSION_KEY
 
 To force everyone to log in again (suspected leak), do not keep the old key as previous.
 
-Chart gap: the gateway template injects `secrets.sessionKeys` as `YARDLOCK_SESSION_KEYS`, which `internal/config` does not read. Until the chart is fixed, pass the real variables through `config.extraEnv`.
+The chart reads `secrets.sessionKey` into `YARDLOCK_SESSION_KEY` and `secrets.sessionKeysPrevious` into `YARDLOCK_SESSION_KEYS_PREVIOUS`; every secret variable also accepts a `<NAME>_FILE` form naming a mounted file.
 
 ## Scan signing key
 
 Each scan worker signs verdicts with an Ed25519 key (ADR 0006). The chart mounts it as a file from `secrets.scanSigningKey` and sets `YARDLOCK_SCAN_KEY_FILE` on the worker. The gateway trusts public keys by `key_id = ed25519:` + hex(SHA-256(pub)[:8]). An unsigned, badly signed, or unknown-key verdict counts as `error` and goes to review.
 
-Rotation: add the new public key to the gateway's trusted set, deploy workers with the new private key, then remove the old public key once nothing you need still depends on it (old rows stay verifiable while their key is listed). Planned: the worker command and the gateway's trusted-key setting are not in `internal/config` yet, so no variable is named here.
+Rotation: add the new public key (hex) to `YARDLOCK_SCAN_TRUSTED_KEYS` on the gateway (chart: `config.scan.trustedKeys`), deploy workers (`yardlock worker --role=scan`) with the new private key, then remove the old public key once nothing you need still depends on it (old rows stay verifiable while their key is listed).
 
 ## CI JWT namespaces
 
@@ -25,8 +25,8 @@ Rotation: add the new public key to the gateway's trusted set, deploy workers wi
 - Add a namespace: append it and roll the gateway.
 - Remove one: delete it and roll. The allowlist is checked on every token verification.
 - Change the audience (for example after a token leak): change `YARDLOCK_CI_JWT_AUDIENCE` and `aud` under `id_tokens` in every pipeline in the same change; there is no overlap window.
-- The chart exposes `config.ciJwt.issuer` and `config.ciJwt.audience` but not namespaces. Add `YARDLOCK_CI_JWT_NAMESPACES` via `config.extraEnv`.
+- The chart sets namespaces from `config.ciJwt.namespaces` (required with an issuer).
 
 ## API tokens
 
-Prefix `ylk_`; only the SHA-256 is stored. Rotate by creating a new token, switching clients, then deleting the old one. Planned: token management endpoints and the DB-backed store.
+Prefix `ylk_`; only the SHA-256 is stored. Rotate by creating a new token, switching clients, then deleting the old one. Tokens are listed as `{"sha256", "subject", "display", "groups"}` entries in `YARDLOCK_API_TOKENS_FILE` and loaded at start; roll the gateway after editing. Planned: token management endpoints and a DB-backed store.

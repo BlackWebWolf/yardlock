@@ -28,8 +28,7 @@ spec:
         - name: migrate
           image: {{ include "yardlock.image" (dict "img" .Values.image.gateway "ctx" .) | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          # GAP: no `yardlock migrate` subcommand exists yet; override migrations.command when it lands.
-          command: {{- toYaml .Values.migrations.command | nindent 12 }}
+          args: {{- toYaml .Values.migrations.args | nindent 12 }}
           env:
             - name: YARDLOCK_DATABASE_DSN
               valueFrom: {secretKeyRef: {name: {{ .Values.secrets.databaseDsn.name }}, key: {{ .Values.secrets.databaseDsn.key }}}}

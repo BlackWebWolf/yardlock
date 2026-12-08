@@ -45,8 +45,11 @@ spec:
             # Scan role only: no upstream, OIDC or session credentials (ADR 0006).
             - name: YARDLOCK_DATABASE_DSN
               valueFrom: {secretKeyRef: {name: {{ .Values.secrets.scanDatabaseDsn.name }}, key: {{ .Values.secrets.scanDatabaseDsn.key }}}}
-            - {name: YARDLOCK_S3_BUCKET, value: {{ .Values.config.s3.quarantineBucket | quote }}}
             - {name: YARDLOCK_SCAN_KEY_FILE, value: /var/run/yardlock/scan-key/key}
+            - {name: YARDLOCK_SCANNERS, value: {{ join "," .Values.config.scan.scanners | quote }}}
+            - {name: YARDLOCK_SCAN_TIMEOUT, value: {{ .Values.config.scan.timeout | quote }}}
+            - {name: YARDLOCK_SCAN_CONCURRENCY, value: {{ .Values.config.scan.concurrency | quote }}}
+            - {name: YARDLOCK_VULN_CACHE_DIR, value: /var/cache/yardlock/vuln}
             - {name: TMPDIR, value: /tmp}
           livenessProbe:
             httpGet: {path: /healthz, port: metrics}

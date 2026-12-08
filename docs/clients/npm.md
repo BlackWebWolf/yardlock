@@ -31,4 +31,4 @@ A package or version that is not approved in the feed gives HTTP 404 with:
 
 and the header `X-Yardlock-Request-URL`. npm shows `E404`; open `request_url` to request approval. When no version of the package is approved the message reads `no approved version of <name> in this feed`. Semver ranges resolve only among approved versions, so a range can silently stay on an older version.
 
-Status: adapter in `internal/formats/npm`; mounting in `yardlock serve` is planned.
+Status: mounted by `yardlock serve` under `/<feed>/npm/`. Pin registry keys with `YARDLOCK_NPM_KEYS_FILE` (a `/-/npm/v1/keys` document); `YARDLOCK_NPM_ALLOW_UNSIGNED=true` accepts unsigned versions (integrity is still enforced).

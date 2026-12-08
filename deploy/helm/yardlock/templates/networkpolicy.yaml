@@ -55,6 +55,50 @@ spec:
         - {protocol: TCP, port: 443}
     {{- end }}
 ---
+# Jobs worker: no ingress except Prometheus; egress to DNS, Postgres, S3, upstream registries and notification sinks.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "yardlock.fullname" . }}-jobs
+  labels: {{- include "yardlock.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "yardlock.selector" (dict "ctx" . "component" "jobs") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {{- toYaml $np.prometheus.namespaceLabels | nindent 14 }}
+      ports:
+        - {protocol: TCP, port: {{ .Values.config.metricsPort }}}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {{- toYaml $np.dnsNamespaceLabels | nindent 14 }}
+          podSelector:
+            matchLabels: {{- toYaml $np.dnsPodLabels | nindent 14 }}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    {{- if $np.postgresCIDRs }}
+    - to:
+        {{- range $np.postgresCIDRs }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
+      ports:
+        - {protocol: TCP, port: {{ $np.postgresPort }}}
+    {{- end }}
+    {{- range $cidrs := list $np.s3CIDRs $np.upstreamRegistryCIDRs $np.notifyCIDRs }}
+    {{- if $cidrs }}
+    - to:
+        {{- range $cidrs }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
+      ports:
+        - {protocol: TCP, port: 443}
+    {{- end }}
+    {{- end }}
+---
 # Worker: no ingress except Prometheus; egress only to DNS, Postgres, S3 and the vuln-DB mirror. No internet.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

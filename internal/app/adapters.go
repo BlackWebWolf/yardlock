@@ -1,0 +1,134 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"slices"
+	"strings"
+
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/BlackWebWolf/yardlock/internal/core"
+	"github.com/BlackWebWolf/yardlock/internal/formats/npm"
+	"github.com/BlackWebWolf/yardlock/internal/formats/oci"
+	"github.com/BlackWebWolf/yardlock/internal/formats/raw"
+	"github.com/BlackWebWolf/yardlock/internal/formats/terraform"
+	"github.com/BlackWebWolf/yardlock/internal/formats/terraform/upstream"
+	"github.com/BlackWebWolf/yardlock/internal/pinning"
+	"github.com/BlackWebWolf/yardlock/internal/provenance"
+)
+
+func isNotFound(err error) bool { return errors.Is(err, core.ErrNotFound) }
+
+// Adapters are the enabled format adapters, keyed by format. The jobs role uses them for
+// FetchUpstream, the gateway mounts them.
+type Adapters map[core.Format]core.FormatAdapter
+
+func (d *Deps) requestURL(feed string, k core.VersionKey) string {
+	q := url.Values{"feed": {feed}, "format": {string(k.Ref.Format)}, "package": {k.Ref.Name}}
+	if k.Version != "" {
+		q.Set("version", k.Version)
+	}
+	return d.Config.PublicURL + "/requests/new?" + q.Encode()
+}
+
+func (d *Deps) adapterDeps() core.AdapterDeps {
+	return core.AdapterDeps{Catalog: d.Catalog, Blobs: d.Blobs, Queue: d.Queue, Audit: d.Audit, RequestURL: d.requestURL, Now: d.Now}
+}
+
+func (d *Deps) pinningConfig(reg prometheus.Registerer, format string) pinning.Config {
+	return pinning.Config{
+		Catalog: d.Catalog, Blobs: d.Blobs, Audit: d.Audit, Alerter: d.Notifier, Now: d.Now,
+		Registerer: prometheus.WrapRegistererWith(prometheus.Labels{"fetcher": format}, reg),
+	}
+}
+
+// buildAdapters constructs every enabled adapter; reg receives their metrics.
+func (d *Deps) buildAdapters(reg prometheus.Registerer, ociAuth *oci.AuthConfig) (Adapters, error) {
+	cfg := d.Config
+	deps := d.adapterDeps()
+	out := Adapters{}
+	if cfg.HasFormat("terraform") {
+		keys := &keyAlerter{KeyStore: provenance.NewKeyStore(d.Catalog), notifier: d.Notifier, log: d.Log}
+		out[core.FormatTerraform] = terraform.New(terraform.Config{
+			Hostname: cfg.TerraformHostname, BaseURL: cfg.PublicURL,
+			Upstream: upstream.New(cfg.TerraformUpstream, keys), Provenance: d.Provenance,
+		}, deps)
+	}
+	if cfg.HasFormat("npm") {
+		var keys []npm.RegistryKey
+		if cfg.NPMKeysFile != "" {
+			b, err := os.ReadFile(cfg.NPMKeysFile)
+			if err != nil {
+				return nil, fmt.Errorf("npm keys: %w", err)
+			}
+			if keys, err = npm.ParseKeys(b); err != nil {
+				return nil, fmt.Errorf("npm keys: %w", err)
+			}
+		}
+		out[core.FormatNPM] = npm.New(deps, npm.Config{
+			Upstream: cfg.NPMUpstream, BaseURL: cfg.PublicURL, Logger: d.Log, Keys: keys,
+			AllowUnsigned: cfg.NPMAllowUnsigned, Pinning: d.pinningConfig(reg, "npm"), Provenance: d.Provenance,
+		})
+	}
+	if cfg.HasFormat("oci") {
+		up, err := oci.NewUpstream(oci.UpstreamConfig{Endpoints: cfg.OCIEndpoints, Platforms: cfg.OCIPlatforms, Registerer: reg})
+		if err != nil {
+			return nil, fmt.Errorf("oci upstream: %w", err)
+		}
+		pc := d.pinningConfig(reg, "oci")
+		pc.HTTP = up.Client()
+		f, err := pinning.New(pc)
+		if err != nil {
+			return nil, fmt.Errorf("oci pinning: %w", err)
+		}
+		opts := []oci.Option{oci.WithLogger(d.Log), oci.WithUpstream(up, f)}
+		if ociAuth != nil {
+			opts = append(opts, oci.WithAuth(*ociAuth))
+		}
+		out[core.FormatOCI] = oci.New(deps, d.Catalog, opts...)
+	}
+	if cfg.HasFormat("raw") {
+		var arts []raw.Artifact
+		if cfg.RawArtifactsFile != "" {
+			if err := readJSON(cfg.RawArtifactsFile, &arts); err != nil {
+				return nil, fmt.Errorf("raw artifacts: %w", err)
+			}
+		}
+		f, err := pinning.New(d.pinningConfig(reg, "raw"))
+		if err != nil {
+			return nil, fmt.Errorf("raw pinning: %w", err)
+		}
+		a, err := raw.New(raw.Config{Artifacts: arts, Fetcher: f, BaseURL: cfg.PublicURL, Provenance: d.Provenance}, deps)
+		if err != nil {
+			return nil, fmt.Errorf("raw: %w", err)
+		}
+		out[core.FormatRaw] = a
+	}
+	return out, nil
+}
+
+// keyAlerter notifies when a Terraform namespace is signed by a key other than the pinned ones.
+type keyAlerter struct {
+	*provenance.KeyStore
+	notifier interface {
+		SigningKeyChanged(context.Context, *upstream.ErrSigningKeyChanged) error
+	}
+	log interface {
+		ErrorContext(ctx context.Context, msg string, args ...any)
+	}
+}
+
+func (k *keyAlerter) Observe(ctx context.Context, namespace, fingerprint string) ([]string, bool, error) {
+	known, first, err := k.KeyStore.Observe(ctx, namespace, fingerprint)
+	if err == nil && !first && len(known) > 0 && !slices.ContainsFunc(known, func(s string) bool { return strings.EqualFold(s, fingerprint) }) {
+		ev := &upstream.ErrSigningKeyChanged{Namespace: namespace, Old: known, New: []string{fingerprint}}
+		if nerr := k.notifier.SigningKeyChanged(ctx, ev); nerr != nil {
+			k.log.ErrorContext(ctx, "signing key change notification", "namespace", namespace, "err", nerr)
+		}
+	}
+	return known, first, err
+}

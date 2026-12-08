@@ -1,0 +1,260 @@
+package app
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"slices"
+	"sync"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/BlackWebWolf/yardlock/internal/api"
+	"github.com/BlackWebWolf/yardlock/internal/approval"
+	"github.com/BlackWebWolf/yardlock/internal/auth"
+	"github.com/BlackWebWolf/yardlock/internal/config"
+	"github.com/BlackWebWolf/yardlock/internal/core"
+	"github.com/BlackWebWolf/yardlock/internal/formats/oci"
+	"github.com/BlackWebWolf/yardlock/internal/policy"
+	"github.com/BlackWebWolf/yardlock/internal/scan"
+	"github.com/BlackWebWolf/yardlock/internal/server"
+)
+
+// GatewayOptions are the serve-role seams.
+type GatewayOptions struct {
+	Options
+	// Tokens replaces the store loaded from YARDLOCK_API_TOKENS_FILE.
+	Tokens auth.TokenStore
+	// Hooks run after the notifier on API mutations.
+	Hooks []api.Hooks
+	// Routes mounts extra routes behind authentication.
+	Routes func(r chi.Router)
+}
+
+// Gateway is the wired `yardlock serve` process.
+type Gateway struct {
+	*Deps
+	Server   *server.Server
+	Policy   *policy.Engine
+	Adapters Adapters
+	// Watcher fans out feed changes; adapters that cache feed views subscribe to it.
+	Watcher *approval.Watcher
+
+	wg     sync.WaitGroup
+	cancel context.CancelFunc
+}
+
+func NewGateway(ctx context.Context, cfg config.Config, log *slog.Logger, o GatewayOptions) (*Gateway, error) {
+	if err := cfg.Require(config.RoleServe); err != nil {
+		return nil, err
+	}
+	d, err := open(ctx, cfg, log, o.Options)
+	if err != nil {
+		return nil, err
+	}
+	g := &Gateway{Deps: d}
+	if err := g.build(ctx, o); err != nil {
+		d.Close()
+		return nil, err
+	}
+	return g, nil
+}
+
+func (g *Gateway) build(ctx context.Context, o GatewayOptions) error {
+	cfg, log := g.Config, g.Log
+	var err error
+	if g.Policy, err = openPolicy(g.Deps); err != nil {
+		return err
+	}
+	tokens := o.Tokens
+	if tokens == nil {
+		if tokens, err = loadTokens(ctx, cfg.APITokensFile); err != nil {
+			return err
+		}
+	}
+	routes, err := buildAuth(ctx, cfg, log, tokens, g.approverFeeds)
+	if err != nil {
+		return fmt.Errorf("auth: %w", err)
+	}
+	ociAuth := &oci.AuthConfig{Verifier: routes.Auth, Key: cfg.OCITokenKey, BaseURL: cfg.PublicURL, AllowAnonymous: cfg.OCIAnonymousPull}
+	if cfg.OCITokenKey == nil {
+		// Anonymous-only: the token endpoint still needs a signing key, so use an ephemeral one.
+		ociAuth.Key = ephemeralKey()
+	}
+	reg := prometheus.NewRegistry()
+	if g.Adapters, err = g.buildAdapters(reg, ociAuth); err != nil {
+		return err
+	}
+	trusted, err := trustedKeys(cfg.ScanTrustedKeys)
+	if err != nil {
+		return err
+	}
+	a := api.New(api.Options{
+		Catalog: g.Catalog, Flow: g.Catalog, Hooks: multiHooks(append([]api.Hooks{g.Notifier}, o.Hooks...)),
+		Logger: log, Now: g.Now, VerifyScan: verifier(trusted), Audit: g.Audit, AuditGroups: cfg.AuditGroups, Notifier: g.Notifier,
+	})
+	var spa http.Handler
+	if cfg.WebDir != "" {
+		if spa, err = webHandler(cfg.WebDir); err != nil {
+			return err
+		}
+	}
+	mount := func(r chi.Router) {
+		r.Group(func(r chi.Router) {
+			r.Use(api.JSONErrors, routes.Protect)
+			a.Mount(r)
+			if o.Routes != nil {
+				o.Routes(r)
+			}
+		})
+		r.Group(func(r chi.Router) {
+			r.Use(routes.Auth.Middleware)
+			for _, f := range []core.Format{core.FormatTerraform, core.FormatNPM, core.FormatRaw} {
+				if ad, ok := g.Adapters[f]; ok {
+					ad.Mount(r)
+				}
+			}
+		})
+		if ad, ok := g.Adapters[core.FormatOCI]; ok {
+			ad.Mount(r)
+		}
+	}
+	g.Server = server.New(server.Options{
+		Auth: routes, Addr: cfg.ListenAddr, MetricsAddr: cfg.MetricsAddr,
+		RequestTimeout: cfg.RequestTimeout, ShutdownTimeout: cfg.ShutdownTimeout, Logger: log,
+		Routes: mount, NotFound: spa, Registry: reg,
+	})
+	for name, fn := range g.readiness() {
+		g.Server.AddReadiness(name, fn)
+	}
+	g.Watcher = &approval.Watcher{Pool: g.Pool, Interval: cfg.FeedWatchInterval, Log: log}
+	return nil
+}
+
+// Handler is the main HTTP handler, for in-process use.
+func (g *Gateway) Handler() http.Handler { return g.Server.Handler() }
+
+// Start runs the background loops (policy reload, feed-change watcher) until Close.
+func (g *Gateway) Start(ctx context.Context) {
+	ctx, g.cancel = context.WithCancel(ctx)
+	for _, run := range []func(context.Context) error{g.Policy.Run, g.Watcher.Run} {
+		g.wg.Go(func() {
+			if err := run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+				g.Log.Error("background loop stopped", "err", err)
+			}
+		})
+	}
+}
+
+// Run serves until ctx ends or a signal arrives, then shuts everything down.
+func (g *Gateway) Run(ctx context.Context) error {
+	g.Start(ctx)
+	defer g.Close()
+	return g.Server.Run(ctx)
+}
+
+// Close stops the background loops and releases the pool.
+func (g *Gateway) Close() {
+	if g.cancel != nil {
+		g.cancel()
+	}
+	g.wg.Wait()
+	g.Deps.Close()
+}
+
+func (g *Gateway) approverFeeds(ctx context.Context, p core.Principal) ([]string, error) {
+	feeds, err := g.Catalog.ListFeeds(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, f := range feeds {
+		if slices.ContainsFunc(f.ApproverGroups, func(gr string) bool { return slices.Contains(p.Groups, gr) }) {
+			out = append(out, f.Name)
+		}
+	}
+	return out, nil
+}
+
+func openPolicy(d *Deps) (*policy.Engine, error) {
+	e, err := policy.Open(d.Config.PolicyFile, policy.Options{
+		Logger: d.Log, PollInterval: d.Config.PolicyPollInterval,
+		Baseline: func(ctx context.Context, feed core.Feed, ref core.PackageRef) ([]string, error) {
+			pkg, err := d.Catalog.GetPackage(ctx, ref)
+			if isNotFound(err) {
+				return nil, nil
+			}
+			if err != nil {
+				return nil, err
+			}
+			vs, err := d.Catalog.ApprovedVersions(ctx, feed.Name, pkg.ID, d.Now())
+			if err != nil {
+				return nil, err
+			}
+			names := make([]string, len(vs))
+			for i, v := range vs {
+				names[i] = v.Name
+			}
+			return names, nil
+		},
+		OnReload: func(err error) {
+			if err != nil {
+				d.Log.Error("policy reload failed; keeping previous rules", "err", err)
+			}
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("policy: %w", err)
+	}
+	return e, nil
+}
+
+func ephemeralKey() []byte {
+	b := make([]byte, 32)
+	_, _ = rand.Read(b)
+	return b
+}
+
+func trustedKeys(hexKeys []string) (map[string]ed25519.PublicKey, error) {
+	out := map[string]ed25519.PublicKey{}
+	for _, h := range hexKeys {
+		b, err := hex.DecodeString(h)
+		if err != nil || len(b) != ed25519.PublicKeySize {
+			return nil, fmt.Errorf("scan trusted key %q: not a hex Ed25519 public key", h)
+		}
+		pub := ed25519.PublicKey(b)
+		out[scan.KeyID(pub)] = pub
+	}
+	return out, nil
+}
+
+func verifier(keys map[string]ed25519.PublicKey) func(core.ScanVerdict) bool {
+	return func(v core.ScanVerdict) bool {
+		pub, ok := keys[v.KeyID]
+		return ok && scan.VerifyVerdict(pub, v) == nil
+	}
+}
+
+type multiHooks []api.Hooks
+
+func (m multiHooks) OnRequestCreated(ctx context.Context, r core.Request) error {
+	var errs []error
+	for _, h := range m {
+		errs = append(errs, h.OnRequestCreated(ctx, r))
+	}
+	return errors.Join(errs...)
+}
+
+func (m multiHooks) OnDecision(ctx context.Context, e api.DecisionEvent) error {
+	var errs []error
+	for _, h := range m {
+		errs = append(errs, h.OnDecision(ctx, e))
+	}
+	return errors.Join(errs...)
+}
