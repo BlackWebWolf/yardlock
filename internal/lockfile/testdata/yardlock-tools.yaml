@@ -1,0 +1,8 @@
+tools:
+  - name: hashicorp/terragrunt
+    version: 0.99.4
+    url: https://github.com/gruntwork-io/terragrunt/releases/download/v{version}/terragrunt_{os}_{arch}
+    sha256: 8f0c1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7
+  - name: kubernetes/kubectl
+    version: 1.35.0
+    url: https://dl.k8s.io/release/v{version}/bin/{os}/{arch}/kubectl
