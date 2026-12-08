@@ -33,16 +33,7 @@ func (s *Scheduler) HandleHold(ctx context.Context, j core.Job) error {
 	if err != nil {
 		return err
 	}
-	switch item.Status {
-	case core.ItemApproved:
-		return s.finishApproval(ctx, v, item)
-	case core.ItemRejected:
-		if v.State == core.StateQuarantined {
-			return s.transition(ctx, v, core.StateRejected, "policy reject after hold")
-		}
-		return nil
-	}
-	if v.State != core.StateQuarantined {
+	if item.Status != core.ItemPending || v.State != core.StateQuarantined {
 		return nil
 	}
 
@@ -94,15 +85,14 @@ func (s *Scheduler) HandleHold(ctx context.Context, j core.Job) error {
 			return err
 		}
 		return ScheduleHold(ctx, s.Queue, item.ID, v.ID, *until)
-	case allApprove:
-		return s.approve(ctx, v, item, feeds, outcomes, now)
+	case allApprove && core.AutoApproveAllowed(core.LatestVerdicts(scans)):
+		return s.approve(ctx, req, item, outcomes, now)
 	case allReject:
-		d := core.Decision{RequestItemID: item.ID, VersionID: v.ID, Kind: core.DecisionReject, Decider: core.SystemPrincipal,
-			Reason: strings.Join(mergeReasons(outcomes), "; "), DecidedAt: now}
-		if _, err := s.Catalog.RecordDecision(ctx, d); err != nil {
+		reason := "policy reject after hold: " + strings.Join(mergeReasons(outcomes), "; ")
+		if err := s.Catalog.SetItemOutcome(ctx, item.ID, core.Outcome{Kind: core.OutcomeReject, Reasons: mergeReasons(outcomes), RuleIDs: mergeRules(outcomes)}); err != nil {
 			return err
 		}
-		return s.transition(ctx, v, core.StateRejected, d.Reason)
+		return s.autoDecide(ctx, req, item, core.DecisionReject, nil, reason, now)
 	}
 	review := core.Outcome{Kind: core.OutcomeNeedsReview, Reasons: mergeReasons(outcomes), RuleIDs: mergeRules(outcomes)}
 	if err := s.Catalog.SetItemOutcome(ctx, item.ID, review); err != nil {
@@ -111,64 +101,34 @@ func (s *Scheduler) HandleHold(ctx context.Context, j core.Job) error {
 	return s.transition(ctx, v, core.StateNeedsReview, "policy needs review after hold")
 }
 
-func (s *Scheduler) approve(ctx context.Context, v core.Version, item core.RequestItem, feeds []core.Feed, outcomes []core.Outcome, now time.Time) error {
-	names := make([]string, len(feeds))
+func (s *Scheduler) approve(ctx context.Context, req core.Request, item core.RequestItem, outcomes []core.Outcome, now time.Time) error {
 	var expires *time.Time
-	for i, f := range feeds {
-		names[i] = f.Name
-		if e := outcomes[i].ExpiresAt; e != nil && (expires == nil || e.Before(*expires)) {
+	for _, o := range outcomes {
+		if e := o.ExpiresAt; e != nil && (expires == nil || e.Before(*expires)) {
 			expires = e
 		}
+	}
+	if req.ExpiresAt != nil && (expires == nil || req.ExpiresAt.Before(*expires)) {
+		expires = req.ExpiresAt
 	}
 	approve := core.Outcome{Kind: core.OutcomeAutoApprove, ExpiresAt: expires, Reasons: mergeReasons(outcomes), RuleIDs: mergeRules(outcomes)}
 	if err := s.Catalog.SetItemOutcome(ctx, item.ID, approve); err != nil {
 		return err
 	}
-	d, err := s.Catalog.RecordDecision(ctx, core.Decision{RequestItemID: item.ID, VersionID: v.ID, Kind: core.DecisionApprove,
-		Decider: core.SystemPrincipal, Feeds: names, ExpiresAt: expires, Reason: "release-age gate passed", DecidedAt: now})
-	if err != nil {
-		return err
-	}
-	return s.complete(ctx, v, d, feeds)
+	return s.autoDecide(ctx, req, item, core.DecisionApprove, expires, "release-age gate passed", now)
 }
 
-// finishApproval repairs an approval that stopped between the decision and the feed rows.
-func (s *Scheduler) finishApproval(ctx context.Context, v core.Version, item core.RequestItem) error {
-	if v.State != core.StateQuarantined && v.State != core.StateApproved {
-		return nil
+// autoDecide applies a policy decision through Catalog.AutoDecide: transition, decision, feed rows,
+// promote job and audit commit together; an item someone else already decided is done.
+func (s *Scheduler) autoDecide(ctx context.Context, req core.Request, item core.RequestItem, kind core.DecisionKind, expires *time.Time, reason string, now time.Time) error {
+	ad, ok := s.Catalog.(core.AutoDecider)
+	if !ok {
+		return fmt.Errorf("%w: catalog cannot decide atomically", core.ErrInvalid)
 	}
-	ds, err := s.Catalog.ListDecisions(ctx, v.ID)
-	if err != nil {
+	in := core.DecideInput{RequestID: req.ID, ItemIDs: []core.ID{item.ID}, Kind: kind, Decider: core.SystemPrincipal,
+		Feeds: req.Feeds, ExpiresAt: expires, Reason: reason, At: now}
+	if _, err := ad.AutoDecide(ctx, in); err != nil && !errors.Is(err, core.ErrConflict) {
 		return err
-	}
-	i := slices.IndexFunc(ds, func(d core.Decision) bool {
-		return d.RequestItemID == item.ID && d.Kind == core.DecisionApprove && d.Decider.Subject == core.SystemPrincipal.Subject
-	})
-	if i < 0 {
-		return nil
-	}
-	feeds := make([]core.Feed, 0, len(ds[i].Feeds))
-	for _, name := range ds[i].Feeds {
-		f, err := s.Catalog.GetFeed(ctx, name)
-		if err != nil {
-			return err
-		}
-		feeds = append(feeds, f)
-	}
-	return s.complete(ctx, v, ds[i], feeds)
-}
-
-func (s *Scheduler) complete(ctx context.Context, v core.Version, d core.Decision, feeds []core.Feed) error {
-	if v.State == core.StateQuarantined {
-		if err := s.transition(ctx, v, core.StateApproved, d.Reason); err != nil {
-			return err
-		}
-	}
-	for _, f := range feeds {
-		err := s.Catalog.ApproveInFeed(ctx, core.FeedApproval{FeedID: f.ID, VersionID: v.ID, DecisionID: d.ID, ApprovedAt: d.DecidedAt})
-		if err != nil && !errors.Is(err, core.ErrAlreadyExists) {
-			return err
-		}
 	}
 	return nil
 }

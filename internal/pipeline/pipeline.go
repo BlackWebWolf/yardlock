@@ -31,7 +31,7 @@ type Store interface {
 	ListScans(ctx context.Context, versionID core.ID) ([]core.ScanVerdict, error)
 	GetFeed(ctx context.Context, name string) (core.Feed, error)
 	ApprovedVersions(ctx context.Context, feed string, packageID core.ID, now time.Time) ([]core.Version, error)
-	Decide(ctx context.Context, in core.DecideInput) (core.DecideResult, error)
+	AutoDecide(ctx context.Context, in core.DecideInput) (core.DecideResult, error)
 	RejectItem(ctx context.Context, itemID core.ID, decider core.Principal, reason string) error
 	PendingItemsForVersion(ctx context.Context, versionID core.ID) ([]core.RequestItem, error)
 }
@@ -121,7 +121,8 @@ func (p *Pipeline) notify(ctx context.Context, n core.Notification) {
 	}
 }
 
-// RequestHook enqueues the fetch job of every item of a new request.
+// RequestHook re-enqueues the fetch job after commit. Catalog.CreateRequest already enqueues it in the
+// request's transaction; the shared unique key makes this a no-op while that job is alive.
 type RequestHook struct{ Queue core.Queue }
 
 func (h RequestHook) OnRequestCreated(ctx context.Context, r core.Request) error {

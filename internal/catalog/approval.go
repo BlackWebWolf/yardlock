@@ -18,6 +18,19 @@ const promoteActor = "system:promote"
 // enqueues the blob promotion in one transaction. Items and versions are locked in id order; the
 // second of two racing deciders finds the item decided and gets ErrConflict.
 func (c *Catalog) Decide(ctx context.Context, in core.DecideInput) (core.DecideResult, error) {
+	return c.decide(ctx, in, false)
+}
+
+// AutoDecide is Decide for policy: a quarantined version is moved to needs_review inside the same
+// transaction first, so the transition, decision, feed rows, promote job and audit commit together.
+func (c *Catalog) AutoDecide(ctx context.Context, in core.DecideInput) (core.DecideResult, error) {
+	if in.Decider.Subject != core.SystemPrincipal.Subject {
+		return core.DecideResult{}, invalid("auto decision needs the system principal")
+	}
+	return c.decide(ctx, in, true)
+}
+
+func (c *Catalog) decide(ctx context.Context, in core.DecideInput, fromQuarantine bool) (core.DecideResult, error) {
 	if in.Kind != core.DecisionApprove && in.Kind != core.DecisionReject {
 		return core.DecideResult{}, invalid("decision kind %q", in.Kind)
 	}
@@ -50,7 +63,7 @@ func (c *Catalog) Decide(ctx context.Context, in core.DecideInput) (core.DecideR
 			return err
 		}
 		for _, it := range items {
-			d, err := c.decideItem(ctx, tx, in, it, scope, now)
+			d, err := c.decideItem(ctx, tx, in, it, scope, now, fromQuarantine)
 			if err != nil {
 				return err
 			}
@@ -118,13 +131,19 @@ func uniq64(s []int64) map[int64]struct{} {
 	return m
 }
 
-func (c *Catalog) decideItem(ctx context.Context, tx pgx.Tx, in core.DecideInput, it core.RequestItem, scope []string, now time.Time) (core.ItemDecision, error) {
+func (c *Catalog) decideItem(ctx context.Context, tx pgx.Tx, in core.DecideInput, it core.RequestItem, scope []string, now time.Time, fromQuarantine bool) (core.ItemDecision, error) {
 	res := core.ItemDecision{Item: it}
 	v, err := loadVersion(ctx, tx, it.VersionID, true)
 	if err != nil {
 		return res, err
 	}
 	approve := in.Kind == core.DecisionApprove
+	if fromQuarantine && v.State == core.StateQuarantined {
+		if err := c.transitionTx(ctx, tx, v, core.StateNeedsReview, in.Decider.Subject, in.Reason, now); err != nil {
+			return res, err
+		}
+		v.State = core.StateNeedsReview
+	}
 	switch {
 	case v.State == core.StateNeedsReview, v.State == core.StateApproved && approve:
 	default:
