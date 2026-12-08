@@ -1,0 +1,38 @@
+{
+  "blocks": [
+    {
+      "text": {
+        "emoji": true,
+        "text": ":rotating_light: CRITICAL: Upstream signing key changed",
+        "type": "plain_text"
+      },
+      "type": "header"
+    },
+    {
+      "fields": [
+        {
+          "text": "*Package*\nhashicorp",
+          "type": "mrkdwn"
+        }
+      ],
+      "type": "section"
+    },
+    {
+      "text": {
+        "text": "*current_keys*: `BBBB`\n*namespace*: `hashicorp`\n*recorded_keys*: `AAAA`",
+        "type": "mrkdwn"
+      },
+      "type": "section"
+    },
+    {
+      "elements": [
+        {
+          "text": "critical | signing_key.changed | 2026-12-08T10:00:00Z",
+          "type": "mrkdwn"
+        }
+      ],
+      "type": "context"
+    }
+  ],
+  "text": ":rotating_light: CRITICAL: Upstream signing key changed"
+}

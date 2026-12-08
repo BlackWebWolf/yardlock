@@ -1,0 +1,20 @@
+{
+  "schema": "yardlock.event.v1",
+  "id": "e8cb7998f1dbf7f2",
+  "kind": "request.decided",
+  "severity": "info",
+  "occurred_at": "2026-12-08T10:00:00Z",
+  "title": "Version promoted",
+  "package": "npm:lodash",
+  "version": "4.17.21",
+  "feeds": [
+    "prod"
+  ],
+  "decider": "oidc:bob@example.com",
+  "decision": "promotion",
+  "version_id": 7,
+  "details": {
+    "source_feed": "staging"
+  },
+  "url": "https://yardlock.example.com/versions/7"
+}

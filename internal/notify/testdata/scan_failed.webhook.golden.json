@@ -1,0 +1,17 @@
+{
+  "schema": "yardlock.event.v1",
+  "id": "4f6c800cf84fadee",
+  "kind": "scan.failed",
+  "severity": "warning",
+  "occurred_at": "2026-12-08T10:00:00Z",
+  "title": "Scan failed",
+  "package": "npm:lodash",
+  "version": "4.17.21",
+  "reason": "scanner crashed",
+  "version_id": 7,
+  "details": {
+    "scanner": "trivy",
+    "status": "error"
+  },
+  "url": "https://yardlock.example.com/versions/7"
+}
