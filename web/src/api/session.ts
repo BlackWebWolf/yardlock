@@ -1,15 +1,15 @@
 import { SESSION_KEY } from '../mocks/key'
-import { ApiError, type Principal } from './client'
+import { ApiError, type Me } from './client'
 
 export const ME_URL = '/api/v1/me'
 export const LOGIN_URL = '/auth/login'
 export const LOGOUT_URL = '/auth/logout'
 
-export async function fetchCurrentUser(): Promise<Principal | null> {
+export async function fetchCurrentUser(): Promise<Me | null> {
   const res = await fetch(ME_URL, { credentials: 'same-origin' })
   if (res.status === 401) return null
   if (!res.ok) throw new ApiError(res.status, 'internal', res.statusText)
-  return (await res.json()) as Principal
+  return (await res.json()) as Me
 }
 
 // Kept so App.tsx (outside this change's scope) keeps compiling; remove with its next edit.

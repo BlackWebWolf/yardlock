@@ -1,4 +1,15 @@
-import type { Pkg, Version } from '../api/client'
+import type { Me, Pkg, Request, RequestDetail, VersionRow } from '../api/client'
+
+/** The mock world's "today"; e2e pins the browser clock to this instant. */
+export const MOCK_NOW = '2026-12-08T12:00:00Z'
+
+export const mockMe: Me = {
+  subject: 'oidc:alice@example.com',
+  display: 'Alice Example',
+  kind: 'user',
+  groups: ['platform-approvers'],
+  approver_feeds: ['dev', 'prod'],
+}
 
 export const mockPackages: Pkg[] = [
   { id: 1, format: 'terraform', name: 'hashicorp/aws', upstream: 'registry.terraform.io' },
@@ -9,14 +20,168 @@ export const mockPackages: Pkg[] = [
   { id: 6, format: 'raw', name: 'github.com/tflint/tflint-linux-amd64', upstream: 'github.com' },
 ]
 
-export const mockVersions = (p: Pkg): Version[] => [
-  {
-    id: p.id * 10 + 1,
+const D = (n: string) => `sha256:${n.repeat(64).slice(0, 64)}`
+const ap = (feed: string, at: string, active = true, revoked_at: string | null = null) => ({
+  feed,
+  approved_at: at,
+  promoted_from: null,
+  revoked_at,
+  active,
+})
+const scan = (status: 'pass' | 'warn' | 'fail' | 'error', findings: number, max: string, summary: string) => ({
+  scanner: 'trivy',
+  status,
+  summary,
+  findings,
+  max_severity: max,
+  finished_at: '2026-12-01T08:00:00Z',
+})
+
+export function seedVersions(): VersionRow[] {
+  const v = (p: Pkg, id: number, rest: Partial<VersionRow> & { version: string }): VersionRow => ({
+    id,
     format: p.format,
     package: p.name,
-    version: '1.2.3',
-    state: 'approved',
-    digest: 'sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08',
-  },
-  { id: p.id * 10 + 2, format: p.format, package: p.name, version: '1.3.0', state: 'needs_review' },
+    state: 'discovered',
+    state_changed_at: '2026-11-20T10:00:00Z',
+    feeds: [],
+    aliases: [],
+    scan: null,
+    ...rest,
+  })
+  const [aws, random, lodash, node, oci, raw] = mockPackages
+  return [
+    v(aws, 11, {
+      version: '5.80.0',
+      digest: D('a1'),
+      upstream_published_at: '2026-10-10T09:00:00Z',
+      state: 'approved',
+      expires_at: '2026-12-15T00:00:00Z',
+      feeds: [ap('dev', '2026-10-20T09:00:00Z'), ap('prod', '2026-10-25T09:00:00Z')],
+      scan: scan('pass', 0, 'unknown', 'no findings'),
+    }),
+    v(aws, 12, {
+      version: '5.81.0',
+      digest: D('b2'),
+      upstream_published_at: '2026-11-05T09:00:00Z',
+      state: 'approved',
+      expires_at: '2027-03-01T00:00:00Z',
+      feeds: [ap('dev', '2026-11-12T09:00:00Z')],
+      aliases: ['latest'],
+      scan: scan('warn', 2, 'low', '2 low findings'),
+    }),
+    v(aws, 13, {
+      version: '5.82.0',
+      digest: D('c3'),
+      upstream_published_at: '2026-12-04T09:00:00Z',
+      state: 'needs_review',
+      scan: scan('fail', 3, 'critical', '1 critical, 2 high findings'),
+    }),
+    v(aws, 14, {
+      version: '5.79.0',
+      digest: D('d4'),
+      upstream_published_at: '2026-09-28T09:00:00Z',
+      state: 'approved',
+      expires_at: '2026-12-20T00:00:00Z',
+      feeds: [ap('infra', '2026-10-02T09:00:00Z')],
+      scan: scan('pass', 0, 'unknown', 'no findings'),
+    }),
+    v(aws, 15, {
+      version: '5.70.0',
+      digest: D('e5'),
+      upstream_published_at: '2026-07-01T09:00:00Z',
+      state: 'revoked',
+      feeds: [ap('prod', '2026-07-10T09:00:00Z', false, '2026-09-01T09:00:00Z')],
+      scan: scan('fail', 1, 'high', 'advisory GHSA-xxxx'),
+    }),
+    v(aws, 16, { version: '5.60.0', upstream_published_at: '2026-04-01T09:00:00Z' }),
+    v(lodash, 31, {
+      version: '4.17.21',
+      digest: D('f6'),
+      upstream_published_at: '2021-02-20T09:00:00Z',
+      state: 'approved',
+      expires_at: '2027-06-01T00:00:00Z',
+      feeds: [ap('dev', '2026-06-01T09:00:00Z'), ap('prod', '2026-06-02T09:00:00Z')],
+      aliases: ['latest'],
+      scan: scan('pass', 0, 'unknown', 'no findings'),
+    }),
+    v(lodash, 32, {
+      version: '4.17.22',
+      digest: D('07'),
+      upstream_published_at: '2026-12-06T09:00:00Z',
+      state: 'needs_review',
+      scan: scan('error', 0, 'unknown', 'scanner timed out'),
+    }),
+    v(oci, 51, {
+      version: D('18'),
+      digest: D('18'),
+      upstream_published_at: '2026-11-18T09:00:00Z',
+      state: 'approved',
+      expires_at: '2027-02-01T00:00:00Z',
+      feeds: [ap('dev', '2026-11-20T09:00:00Z'), ap('prod', '2026-11-22T09:00:00Z')],
+      aliases: ['1.9', 'latest'],
+      scan: scan('pass', 0, 'unknown', 'no findings'),
+    }),
+    v(oci, 52, { version: D('29'), digest: D('29'), upstream_published_at: '2026-10-02T09:00:00Z', aliases: ['1.8'] }),
+    v(random, 21, { version: '3.6.3', digest: D('3a'), state: 'rejected', upstream_published_at: '2026-11-01T09:00:00Z' }),
+    v(node, 41, { version: '22.10.0', upstream_published_at: '2026-11-11T09:00:00Z' }),
+    v(raw, 61, { version: 'v0.54.0', upstream_published_at: '2026-08-11T09:00:00Z' }),
+  ]
+}
+
+export const versionsOf = (all: VersionRow[], p: Pkg) => all.filter((x) => x.format === p.format && x.package === p.name)
+
+const alice = { subject: 'oidc:alice@example.com', display: 'Alice Example', kind: 'user' as const }
+const bob = { subject: 'oidc:bob@example.com', display: 'Bob Builder', kind: 'user' as const }
+const carol = { subject: 'oidc:carol@example.com', display: 'Carol Ops', kind: 'user' as const }
+
+type Spec = {
+  id: number
+  requester: Request['requester']
+  status: Request['status']
+  feeds: string[]
+  created_at: string
+  versions: number[]
+  itemStatus?: 'pending' | 'approved' | 'rejected'
+}
+
+const specs: Spec[] = [
+  { id: 101, requester: bob, status: 'needs_review', feeds: ['prod'], created_at: '2026-12-05T10:00:00Z', versions: [13, 32] },
+  { id: 102, requester: carol, status: 'scanning', feeds: ['dev'], created_at: '2026-12-07T15:30:00Z', versions: [52] },
+  { id: 103, requester: alice, status: 'open', feeds: ['dev', 'prod'], created_at: '2026-12-08T08:15:00Z', versions: [41] },
+  { id: 90, requester: bob, status: 'decided', feeds: ['dev', 'prod'], created_at: '2026-10-18T10:00:00Z', versions: [11, 14, 31], itemStatus: 'approved' },
+  { id: 91, requester: carol, status: 'decided', feeds: ['dev'], created_at: '2026-11-10T10:00:00Z', versions: [12], itemStatus: 'approved' },
 ]
+
+export function buildRequests(all: VersionRow[]): RequestDetail[] {
+  return specs.map((s) => ({
+    id: s.id,
+    requester: s.requester,
+    feeds: s.feeds,
+    status: s.status,
+    created_at: s.created_at,
+    reason: 'Needed for the next release',
+    items: s.versions.map((vid, i) => ({
+      id: s.id * 10 + i,
+      status: s.itemStatus ?? 'pending',
+      version: all.find((x) => x.id === vid)!,
+      outcome: null,
+    })),
+    scans: s.versions.flatMap((vid) => {
+      const sc = all.find((x) => x.id === vid)?.scan
+      if (!sc || s.status === 'decided') return []
+      return [
+        {
+          version_id: vid,
+          scanner: sc.scanner,
+          status: sc.status,
+          summary: sc.summary,
+          started_at: '2026-12-01T07:55:00Z',
+          finished_at: sc.finished_at,
+        },
+      ]
+    }),
+    decisions: [],
+    comments: [],
+  }))
+}

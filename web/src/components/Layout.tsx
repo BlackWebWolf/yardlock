@@ -1,5 +1,6 @@
 import { NavLink, Outlet } from 'react-router-dom'
-import type { Principal } from '../api/client'
+import type { Me } from '../api/client'
+import { MeContext } from '../api/me'
 import { logout } from '../api/session'
 
 const NAV = [
@@ -9,7 +10,7 @@ const NAV = [
   { to: '/dashboards', label: 'Dashboards' },
 ]
 
-export function Layout({ user }: { user: Principal }) {
+export function Layout({ user }: { user: Me }) {
   return (
     <div className="shell">
       <a className="skip" href="#main">
@@ -33,7 +34,9 @@ export function Layout({ user }: { user: Principal }) {
         </ul>
       </nav>
       <main id="main" className="main" tabIndex={-1}>
-        <Outlet />
+        <MeContext.Provider value={user}>
+          <Outlet />
+        </MeContext.Provider>
       </main>
     </div>
   )
