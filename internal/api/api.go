@@ -47,9 +47,11 @@ func (noHooks) OnDecision(context.Context, DecisionEvent) error      { return ni
 
 type Options struct {
 	Catalog core.Catalog
-	Hooks   Hooks
-	Logger  *slog.Logger
-	Now     func() time.Time
+	// Flow performs decisions atomically; nil = Catalog, which must then implement core.ApprovalFlow.
+	Flow   core.ApprovalFlow
+	Hooks  Hooks
+	Logger *slog.Logger
+	Now    func() time.Time
 	// VerifyScan fills ScanVerdict.signature_valid; nil omits the field.
 	VerifyScan func(core.ScanVerdict) bool
 	// Audit backs /audit/export and /audit/verify; nil disables them.
@@ -60,6 +62,7 @@ type Options struct {
 
 type API struct {
 	cat    core.Catalog
+	flow   core.ApprovalFlow
 	hooks  Hooks
 	log    *slog.Logger
 	now    func() time.Time
@@ -70,7 +73,10 @@ type API struct {
 }
 
 func New(o Options) *API {
-	a := &API{cat: o.Catalog, hooks: o.Hooks, log: o.Logger, now: o.Now, verify: o.VerifyScan, audit: o.Audit, auditGroups: o.AuditGroups}
+	a := &API{cat: o.Catalog, flow: o.Flow, hooks: o.Hooks, log: o.Logger, now: o.Now, verify: o.VerifyScan, audit: o.Audit, auditGroups: o.AuditGroups}
+	if a.flow == nil {
+		a.flow, _ = o.Catalog.(core.ApprovalFlow)
+	}
 	if len(a.auditGroups) == 0 {
 		a.auditGroups = defaultAuditGroups
 	}
@@ -131,7 +137,6 @@ func (e *apiError) Error() string { return e.message }
 
 func badRequest(msg string) error { return &apiError{http.StatusBadRequest, "invalid", msg} }
 func forbidden(msg string) error  { return &apiError{http.StatusForbidden, "forbidden", msg} }
-func conflict(msg string) error   { return &apiError{http.StatusConflict, "conflict", msg} }
 
 func (a *API) fail(w http.ResponseWriter, r *http.Request, err error) {
 	var ae *apiError

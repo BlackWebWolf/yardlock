@@ -206,7 +206,7 @@ func (a *API) getFeed(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, feedView(f, feedNames(feeds)))
 }
 
-// revoke records the decision first, then transitions; a failed transition leaves the decision row (the audit trail shows the attempt).
+// revoke runs decision, transition and feed closing in one catalog transaction.
 func (a *API) revoke(w http.ResponseWriter, r *http.Request) {
 	p, err := principal(r)
 	if err != nil {
@@ -272,17 +272,12 @@ func (a *API) revoke(w http.ResponseWriter, r *http.Request) {
 	for i, f := range active {
 		names[i] = f.Name
 	}
-	d, err := a.cat.RecordDecision(ctx, core.Decision{VersionID: id, Kind: core.DecisionRevoke, Decider: p,
-		Feeds: names, Reason: b.Reason, DecidedAt: a.now().UTC()})
+	res, err := a.flow.Revoke(ctx, core.RevokeInput{VersionID: id, Actor: p, Reason: b.Reason, At: a.now().UTC()})
 	if err != nil {
 		a.fail(w, r, err)
 		return
 	}
-	nv, err := a.cat.Transition(ctx, core.TransitionInput{VersionID: id, From: core.StateApproved, To: core.StateRevoked, Actor: p, Reason: b.Reason})
-	if err != nil {
-		a.fail(w, r, err)
-		return
-	}
+	d, nv := res.Decision, res.Version
 	a.fireDecision(r, DecisionEvent{Decision: d, Version: nv})
 	out, err := a.enricher(ctx).version(nv)
 	if err != nil {

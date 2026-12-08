@@ -1,0 +1,280 @@
+package catalog
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/BlackWebWolf/yardlock/internal/core"
+)
+
+const promoteActor = "system:promote"
+
+// Decide records decisions for request items, moves their versions, approves them into the feeds and
+// enqueues the blob promotion in one transaction. Items and versions are locked in id order; the
+// second of two racing deciders finds the item decided and gets ErrConflict.
+func (c *Catalog) Decide(ctx context.Context, in core.DecideInput) (core.DecideResult, error) {
+	if in.Kind != core.DecisionApprove && in.Kind != core.DecisionReject {
+		return core.DecideResult{}, invalid("decision kind %q", in.Kind)
+	}
+	if in.Reason == "" || in.Decider.Subject == "" {
+		return core.DecideResult{}, invalid("decision needs decider and reason")
+	}
+	var out []core.ItemDecision
+	err := c.inTx(ctx, func(tx pgx.Tx) error {
+		out = nil
+		now := orNow(in.At, c.now().UTC())
+		var requester string
+		var reqFeeds []string
+		if err := tx.QueryRow(ctx, `SELECT requester, feeds FROM requests WHERE id = $1`, in.RequestID).Scan(&requester, &reqFeeds); err != nil {
+			return err
+		}
+		if requester == in.Decider.Subject {
+			return core.ErrSelfApproval
+		}
+		scope := reqFeeds
+		if len(in.Feeds) > 0 {
+			scope = slices.Compact(slices.Sorted(slices.Values(in.Feeds)))
+			for _, f := range scope {
+				if !contains(reqFeeds, f) {
+					return invalid("feed %s is not in the request", f)
+				}
+			}
+		}
+		items, err := c.lockItems(ctx, tx, in)
+		if err != nil {
+			return err
+		}
+		for _, it := range items {
+			d, err := c.decideItem(ctx, tx, in, it, scope, now)
+			if err != nil {
+				return err
+			}
+			out = append(out, d)
+		}
+		return c.closeRequestIfDecided(ctx, tx, in.RequestID, now)
+	})
+	if err != nil {
+		return core.DecideResult{}, err
+	}
+	req, err := c.GetRequest(ctx, in.RequestID)
+	if err != nil {
+		return core.DecideResult{}, err
+	}
+	for i := range out {
+		if out[i].Version, err = c.GetVersionByID(ctx, out[i].Version.ID); err != nil {
+			return core.DecideResult{}, err
+		}
+	}
+	return core.DecideResult{Request: req, Items: out}, nil
+}
+
+func (c *Catalog) lockItems(ctx context.Context, tx pgx.Tx, in core.DecideInput) ([]core.RequestItem, error) {
+	ids := make([]int64, len(in.ItemIDs))
+	for i, id := range in.ItemIDs {
+		ids[i] = int64(id)
+	}
+	rows, err := tx.Query(ctx, `SELECT id, request_id, version_id, status FROM request_items
+		WHERE request_id = $1 AND (cardinality($2::bigint[]) = 0 OR id = ANY($2)) ORDER BY id FOR UPDATE`, in.RequestID, ids)
+	if err != nil {
+		return nil, err
+	}
+	items, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (it core.RequestItem, err error) {
+		var st string
+		err = r.Scan(&it.ID, &it.RequestID, &it.VersionID, &st)
+		it.Status = core.ItemStatus(st)
+		return it, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 {
+		items = slices.DeleteFunc(items, func(it core.RequestItem) bool { return it.Status != core.ItemPending })
+		if len(items) == 0 {
+			return nil, fmt.Errorf("%w: request has no undecided items", core.ErrConflict)
+		}
+		return items, nil
+	}
+	if want := len(uniq64(ids)); len(items) != want {
+		return nil, invalid("an item is not part of request %d", in.RequestID)
+	}
+	for _, it := range items {
+		if it.Status != core.ItemPending {
+			return nil, fmt.Errorf("%w: item %d is already %s", core.ErrConflict, it.ID, it.Status)
+		}
+	}
+	return items, nil
+}
+
+func uniq64(s []int64) map[int64]struct{} {
+	m := make(map[int64]struct{}, len(s))
+	for _, v := range s {
+		m[v] = struct{}{}
+	}
+	return m
+}
+
+func (c *Catalog) decideItem(ctx context.Context, tx pgx.Tx, in core.DecideInput, it core.RequestItem, scope []string, now time.Time) (core.ItemDecision, error) {
+	res := core.ItemDecision{Item: it}
+	v, err := loadVersion(ctx, tx, it.VersionID, true)
+	if err != nil {
+		return res, err
+	}
+	approve := in.Kind == core.DecisionApprove
+	switch {
+	case v.State == core.StateNeedsReview, v.State == core.StateApproved && approve:
+	default:
+		return res, fmt.Errorf("%w: item %d: version is %s, not decidable as %s", core.ErrConflict, it.ID, v.State, in.Kind)
+	}
+	d := core.Decision{RequestItemID: it.ID, VersionID: v.ID, Kind: in.Kind, Decider: in.Decider, Reason: in.Reason, DecidedAt: now}
+	feeds := []string{}
+	if approve {
+		d.Feeds, d.ExpiresAt, feeds = scope, in.ExpiresAt, scope
+	}
+	if d, err = c.recordDecisionTx(ctx, tx, d, feeds); err != nil {
+		return res, err
+	}
+	res.Decision, res.Version = d, v
+	to := core.StateRejected
+	if approve {
+		to = core.StateApproved
+	}
+	pending := false
+	if v.State != to {
+		if err := core.CheckTransition(v.State, to); err != nil {
+			return res, err
+		}
+		if err := c.transitionTx(ctx, tx, v, to, in.Decider.Subject, in.Reason, now); err != nil {
+			return res, err
+		}
+		pending = approve && c.queue != nil
+		if pending {
+			if _, err := tx.Exec(ctx, `UPDATE versions SET blobs_pending = true WHERE id = $1`, v.ID); err != nil {
+				return res, err
+			}
+		}
+	}
+	if approve {
+		if err := c.approveFeeds(ctx, tx, v, d, scope, now); err != nil {
+			return res, err
+		}
+		if !pending {
+			pending = v.BlobsPending
+		}
+	}
+	if pending {
+		if err := c.queue.EnqueueTx(ctx, tx, core.Job{Kind: core.JobPromote, VersionID: v.ID},
+			core.EnqueueOpts{UniqueKey: fmt.Sprintf("promote:%d", v.ID)}); err != nil {
+			return res, fmt.Errorf("enqueue promote: %w", err)
+		}
+	}
+	res.Item.Status = core.ItemRejected
+	if approve {
+		res.Item.Status = core.ItemApproved
+	}
+	return res, nil
+}
+
+func (c *Catalog) approveFeeds(ctx context.Context, tx pgx.Tx, v core.Version, d core.Decision, scope []string, now time.Time) error {
+	targets, err := feedsByName(ctx, tx, scope)
+	if err != nil {
+		return err
+	}
+	for _, f := range targets {
+		err := upsertFeedVersion(ctx, tx, core.FeedApproval{FeedID: f.ID, VersionID: v.ID, DecisionID: d.ID, ApprovedAt: now})
+		if errors.Is(err, core.ErrAlreadyExists) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if err := c.emit(ctx, tx, now, d.Decider.Subject, "feed.approve", versionSubject(v),
+			map[string]any{"feed": f.Name, "decision_id": int64(d.ID)}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *Catalog) closeRequestIfDecided(ctx context.Context, tx pgx.Tx, id core.ID, now time.Time) error {
+	tag, err := tx.Exec(ctx, `UPDATE requests SET status = 'decided', updated_at = $2
+		WHERE id = $1 AND status <> 'decided' AND NOT EXISTS (SELECT 1 FROM request_items WHERE request_id = $1 AND status = 'pending')`, id, now)
+	if err != nil || tag.RowsAffected() == 0 {
+		return err
+	}
+	return c.emit(ctx, tx, now, catalogActor, "request.status", fmt.Sprintf("request:%d", id), map[string]any{"to": string(core.RequestDecided)})
+}
+
+// Revoke ends an approval at once: the version becomes revoked (terminal) and every feed approval closes.
+func (c *Catalog) Revoke(ctx context.Context, in core.RevokeInput) (core.RevokeResult, error) {
+	if in.Reason == "" || in.Actor.Subject == "" {
+		return core.RevokeResult{}, invalid("revoke needs actor and reason")
+	}
+	var res core.RevokeResult
+	err := c.inTx(ctx, func(tx pgx.Tx) error {
+		now := orNow(in.At, c.now().UTC())
+		v, err := loadVersion(ctx, tx, in.VersionID, true)
+		if err != nil {
+			return err
+		}
+		if err := core.CheckTransition(v.State, core.StateRevoked); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `SELECT f.name FROM feed_versions fv JOIN feeds f ON f.id = fv.feed_id
+			WHERE fv.version_id = $1 AND fv.revoked_at IS NULL ORDER BY f.name`, v.ID)
+		if err != nil {
+			return err
+		}
+		feeds, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return err
+		}
+		if feeds == nil {
+			feeds = []string{}
+		}
+		d, err := c.recordDecisionTx(ctx, tx, core.Decision{VersionID: v.ID, Kind: core.DecisionRevoke, Decider: in.Actor,
+			Feeds: feeds, Reason: in.Reason, DecidedAt: now}, feeds)
+		if err != nil {
+			return err
+		}
+		if err := c.transitionTx(ctx, tx, v, core.StateRevoked, in.Actor.Subject, in.Reason, now); err != nil {
+			return err
+		}
+		res.Decision = d
+		return nil
+	})
+	if err != nil {
+		return core.RevokeResult{}, err
+	}
+	res.Version, err = c.GetVersionByID(ctx, in.VersionID)
+	return res, err
+}
+
+// MarkBlobsPromoted clears BlobsPending once every blob of the version is in approved/; it reports
+// whether it changed anything.
+func (c *Catalog) MarkBlobsPromoted(ctx context.Context, versionID core.ID) (bool, error) {
+	changed := false
+	err := c.inTx(ctx, func(tx pgx.Tx) error {
+		changed = false
+		v, err := loadVersion(ctx, tx, versionID, true)
+		if err != nil {
+			return err
+		}
+		if !v.BlobsPending {
+			return nil
+		}
+		if _, err := tx.Exec(ctx, `UPDATE versions SET blobs_pending = false WHERE id = $1`, v.ID); err != nil {
+			return err
+		}
+		changed = true
+		if err := c.emit(ctx, tx, c.now().UTC(), promoteActor, "version.blobs_promoted", versionSubject(v), nil); err != nil {
+			return err
+		}
+		return notifyFeedChange(ctx, tx, v.ID)
+	})
+	return changed, err
+}

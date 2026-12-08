@@ -240,3 +240,81 @@ func (h *recorder) OnDecision(_ context.Context, e DecisionEvent) error {
 	h.decisions = append(h.decisions, e)
 	return nil
 }
+
+func (f *fakeCatalog) Revoke(ctx context.Context, in core.RevokeInput) (core.RevokeResult, error) {
+	var names []string
+	for _, fd := range f.feeds {
+		if f.approvals[[2]core.ID{fd.ID, in.VersionID}] {
+			names = append(names, fd.Name)
+		}
+	}
+	d, err := f.RecordDecision(ctx, core.Decision{VersionID: in.VersionID, Kind: core.DecisionRevoke, Decider: in.Actor,
+		Feeds: names, Reason: in.Reason, DecidedAt: in.At})
+	if err != nil {
+		return core.RevokeResult{}, err
+	}
+	v, err := f.Transition(ctx, core.TransitionInput{VersionID: in.VersionID, From: core.StateApproved, To: core.StateRevoked, Actor: in.Actor, Reason: in.Reason})
+	return core.RevokeResult{Decision: d, Version: v}, err
+}
+
+func (f *fakeCatalog) Decide(ctx context.Context, in core.DecideInput) (core.DecideResult, error) {
+	req, err := f.GetRequest(ctx, in.RequestID)
+	if err != nil {
+		return core.DecideResult{}, err
+	}
+	var items []core.RequestItem
+	for _, it := range req.Items {
+		if len(in.ItemIDs) == 0 && it.Status == core.ItemPending || slices.Contains(in.ItemIDs, it.ID) {
+			items = append(items, it)
+		}
+	}
+	if len(in.ItemIDs) > 0 && len(items) != len(in.ItemIDs) {
+		return core.DecideResult{}, core.ErrInvalid
+	}
+	if len(items) == 0 {
+		return core.DecideResult{}, core.ErrConflict
+	}
+	var res core.DecideResult
+	for _, it := range items {
+		v, err := f.GetVersionByID(ctx, it.VersionID)
+		if err != nil {
+			return res, err
+		}
+		if it.Status != core.ItemPending || (v.State != core.StateNeedsReview && (v.State != core.StateApproved || in.Kind != core.DecisionApprove)) {
+			return res, core.ErrConflict
+		}
+	}
+	for _, it := range items {
+		v, _ := f.GetVersionByID(ctx, it.VersionID)
+		d := core.Decision{RequestItemID: it.ID, VersionID: v.ID, Kind: in.Kind, Decider: in.Decider, Reason: in.Reason, DecidedAt: in.At}
+		if in.Kind == core.DecisionApprove {
+			d.Feeds, d.ExpiresAt = in.Feeds, in.ExpiresAt
+		}
+		if d, err = f.RecordDecision(ctx, d); err != nil {
+			return res, err
+		}
+		to := core.StateRejected
+		if in.Kind == core.DecisionApprove {
+			to = core.StateApproved
+		}
+		if v.State != to {
+			if _, err := f.Transition(ctx, core.TransitionInput{VersionID: v.ID, From: v.State, To: to}); err != nil {
+				return res, err
+			}
+		}
+		for _, name := range d.Feeds {
+			fd, _ := f.GetFeed(ctx, name)
+			if err := f.ApproveInFeed(ctx, core.FeedApproval{FeedID: fd.ID, VersionID: v.ID, DecisionID: d.ID}); err != nil {
+				return res, err
+			}
+		}
+		v, _ = f.GetVersionByID(ctx, v.ID)
+		res.Items = append(res.Items, core.ItemDecision{Decision: d, Item: it, Version: v})
+	}
+	req, _ = f.GetRequest(ctx, in.RequestID)
+	if !slices.ContainsFunc(req.Items, func(it core.RequestItem) bool { return it.Status == core.ItemPending }) {
+		_ = f.SetRequestStatus(ctx, in.RequestID, core.RequestDecided)
+	}
+	res.Request, _ = f.GetRequest(ctx, in.RequestID)
+	return res, nil
+}

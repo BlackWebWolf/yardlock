@@ -70,7 +70,7 @@ func (c *Catalog) SearchPackages(ctx context.Context, f core.PackageFilter) ([]c
 }
 
 const versionCols = `v.id, v.package_id, p.format, p.name, v.version, v.digest, v.size,
-	v.upstream_published_at, v.state, v.discovered_at, v.state_changed_at, v.expires_at`
+	v.upstream_published_at, v.state, v.discovered_at, v.state_changed_at, v.expires_at, v.blobs_pending`
 
 const versionFrom = ` FROM versions v JOIN packages p ON p.id = v.package_id `
 
@@ -80,7 +80,7 @@ func scanVersion(r pgx.Row) (core.Version, error) {
 	var digest *string
 	var size *int64
 	err := r.Scan(&v.ID, &v.PackageID, &format, &v.Ref.Name, &v.Name, &digest, &size,
-		&v.UpstreamPublishedAt, &state, &v.DiscoveredAt, &v.StateChangedAt, &v.ExpiresAt)
+		&v.UpstreamPublishedAt, &state, &v.DiscoveredAt, &v.StateChangedAt, &v.ExpiresAt, &v.BlobsPending)
 	v.Ref.Format = core.Format(format)
 	v.State = core.VersionState(state)
 	if digest != nil {
@@ -353,17 +353,28 @@ func (c *Catalog) Transition(ctx context.Context, in core.TransitionInput) (core
 			return fmt.Errorf("%w: version is %s, expected %s", core.ErrConflict, v.State, in.From)
 		}
 		now := c.now().UTC()
-		if err := c.applyState(ctx, tx, v, in.To, now); err != nil {
-			return err
-		}
-		if err := c.emit(ctx, tx, now, in.Actor.Subject, "version.transition", versionSubject(v),
-			map[string]any{"from": string(in.From), "to": string(in.To), "reason": in.Reason}); err != nil {
+		if err := c.transitionTx(ctx, tx, v, in.To, in.Actor.Subject, in.Reason, now); err != nil {
 			return err
 		}
 		out, err = loadVersion(ctx, tx, in.VersionID, false)
 		return err
 	})
 	return out, err
+}
+
+func (c *Catalog) transitionTx(ctx context.Context, tx pgx.Tx, v core.Version, to core.VersionState, actor, reason string, now time.Time) error {
+	if err := c.applyState(ctx, tx, v, to, now); err != nil {
+		return err
+	}
+	return c.emit(ctx, tx, now, actor, "version.transition", versionSubject(v),
+		map[string]any{"from": string(v.State), "to": string(to), "reason": reason})
+}
+
+// notifyFeedChange wakes metadata caches (core.FeedChangedChannel); Postgres delivers it at commit.
+func notifyFeedChange(ctx context.Context, tx pgx.Tx, versionID core.ID) error {
+	_, err := tx.Exec(ctx, `SELECT pg_notify($1, json_build_object('version_id', v.id, 'package_id', v.package_id)::text)
+		FROM versions v WHERE v.id = $2`, core.FeedChangedChannel, versionID)
+	return err
 }
 
 // applyState writes the new state; leaving approved closes every feed approval so a
@@ -374,8 +385,9 @@ func (c *Catalog) applyState(ctx context.Context, tx pgx.Tx, v core.Version, to 
 		return err
 	}
 	if v.State == core.StateApproved {
-		_, err := tx.Exec(ctx, `UPDATE feed_versions SET revoked_at = $2 WHERE version_id = $1 AND revoked_at IS NULL`, v.ID, now)
-		return err
+		if _, err := tx.Exec(ctx, `UPDATE feed_versions SET revoked_at = $2 WHERE version_id = $1 AND revoked_at IS NULL`, v.ID, now); err != nil {
+			return err
+		}
 	}
-	return nil
+	return notifyFeedChange(ctx, tx, v.ID)
 }

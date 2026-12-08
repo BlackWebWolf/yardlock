@@ -357,126 +357,19 @@ func (a *API) decide(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, err)
 		return
 	}
-	items, err := selectItems(req, b.ItemIDs)
+	ids := make([]core.ID, len(b.ItemIDs))
+	for i, id := range b.ItemIDs {
+		ids[i] = core.ID(id)
+	}
+	res, err := a.flow.Decide(r.Context(), core.DecideInput{RequestID: id, ItemIDs: ids, Kind: kind, Decider: p,
+		Feeds: scope, ExpiresAt: b.ExpiresAt, Reason: b.Reason, At: now})
 	if err != nil {
 		a.fail(w, r, err)
 		return
 	}
-	versions := make([]core.Version, len(items))
-	for i, it := range items {
-		if versions[i], err = a.cat.GetVersionByID(r.Context(), it.VersionID); err != nil {
-			a.fail(w, r, err)
-			return
-		}
-		if err := decidable(kind, it, versions[i]); err != nil {
-			a.fail(w, r, err)
-			return
-		}
+	for _, d := range res.Items {
+		cur := res.Request
+		a.fireDecision(r, DecisionEvent{Decision: d.Decision, Version: d.Version, Request: &cur, Item: d.Item})
 	}
-	for i, it := range items {
-		d, err := a.decideItem(r, p, kind, it, versions[i], scope, b, now)
-		if err != nil {
-			a.fail(w, r, err)
-			return
-		}
-		cur := req
-		a.fireDecision(r, DecisionEvent{Decision: d, Version: versions[i], Request: &cur, Item: it})
-	}
-	if err := a.closeIfDecided(r, id); err != nil {
-		a.fail(w, r, err)
-		return
-	}
-	out, err := a.cat.GetRequest(r.Context(), id)
-	if err != nil {
-		a.fail(w, r, err)
-		return
-	}
-	a.respondRequest(w, r, http.StatusOK, out, true)
-}
-
-func selectItems(req core.Request, ids []int64) ([]core.RequestItem, error) {
-	if len(ids) == 0 {
-		var out []core.RequestItem
-		for _, it := range req.Items {
-			if it.Status == core.ItemPending {
-				out = append(out, it)
-			}
-		}
-		if len(out) == 0 {
-			return nil, conflict("request has no undecided items")
-		}
-		return out, nil
-	}
-	var out []core.RequestItem
-	seen := map[int64]bool{}
-	for _, id := range ids {
-		i := slices.IndexFunc(req.Items, func(it core.RequestItem) bool { return int64(it.ID) == id })
-		if i < 0 {
-			return nil, badRequest(fmt.Sprintf("item %d is not part of the request", id))
-		}
-		if seen[id] {
-			continue
-		}
-		seen[id] = true
-		out = append(out, req.Items[i])
-	}
-	return out, nil
-}
-
-func decidable(kind core.DecisionKind, it core.RequestItem, v core.Version) error {
-	if it.Status != core.ItemPending {
-		return conflict(fmt.Sprintf("item %d is already %s", it.ID, it.Status))
-	}
-	switch {
-	case v.State == core.StateNeedsReview:
-		return nil
-	case v.State == core.StateApproved && kind == core.DecisionApprove:
-		return nil
-	}
-	return conflict(fmt.Sprintf("item %d: version is %s, not decidable as %s", it.ID, v.State, kind))
-}
-
-func (a *API) decideItem(r *http.Request, p core.Principal, kind core.DecisionKind, it core.RequestItem, v core.Version,
-	scope []string, b decideBody, now time.Time) (core.Decision, error) {
-	ctx := r.Context()
-	d := core.Decision{RequestItemID: it.ID, VersionID: v.ID, Kind: kind, Decider: p, Reason: b.Reason, DecidedAt: now}
-	if kind == core.DecisionApprove {
-		d.Feeds, d.ExpiresAt = scope, b.ExpiresAt
-	}
-	d, err := a.cat.RecordDecision(ctx, d)
-	if err != nil {
-		return d, err
-	}
-	to := core.StateRejected
-	if kind == core.DecisionApprove {
-		to = core.StateApproved
-	}
-	if v.State != to {
-		if _, err := a.cat.Transition(ctx, core.TransitionInput{VersionID: v.ID, From: v.State, To: to, Actor: p, Reason: b.Reason}); err != nil {
-			return d, err
-		}
-	}
-	if kind == core.DecisionApprove {
-		for _, name := range scope {
-			f, err := a.cat.GetFeed(ctx, name)
-			if err != nil {
-				return d, err
-			}
-			if err := a.cat.ApproveInFeed(ctx, core.FeedApproval{FeedID: f.ID, VersionID: v.ID, DecisionID: d.ID, ApprovedAt: now}); err != nil {
-				return d, err
-			}
-		}
-	}
-	return d, nil
-}
-
-func (a *API) closeIfDecided(r *http.Request, id core.ID) error {
-	req, err := a.cat.GetRequest(r.Context(), id)
-	if err != nil {
-		return err
-	}
-	if req.Status == core.RequestDecided || slices.ContainsFunc(req.Items, func(it core.RequestItem) bool { return it.Status == core.ItemPending }) {
-		return nil
-	}
-	return a.cat.SetRequestStatus(r.Context(), id, core.RequestDecided)
+	a.respondRequest(w, r, http.StatusOK, res.Request, true)
 }

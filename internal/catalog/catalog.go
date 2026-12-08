@@ -26,13 +26,21 @@ func WithAudit(a AuditAppender) Option { return func(c *Catalog) { c.audit = a }
 
 func WithClock(now func() time.Time) Option { return func(c *Catalog) { c.now = now } }
 
+// WithQueue lets Decide enqueue the blob promotion job in its transaction. Without a queue, approvals
+// never set Version.BlobsPending: nothing would clear it.
+func WithQueue(q core.Queue) Option { return func(c *Catalog) { c.queue = q } }
+
 type Catalog struct {
 	pool  *pgxpool.Pool
 	audit AuditAppender
+	queue core.Queue
 	now   func() time.Time
 }
 
-var _ core.Catalog = (*Catalog)(nil)
+var (
+	_ core.Catalog      = (*Catalog)(nil)
+	_ core.ApprovalFlow = (*Catalog)(nil)
+)
 
 func New(pool *pgxpool.Pool, opts ...Option) *Catalog {
 	c := &Catalog{pool: pool, now: time.Now}
