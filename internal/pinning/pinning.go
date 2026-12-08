@@ -1,0 +1,332 @@
+// Package pinning ingests upstream files into quarantine and enforces that a
+// version's bytes never change once its digest is pinned.
+package pinning
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"hash"
+	"io"
+	"log/slog"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/BlackWebWolf/yardlock/internal/core"
+)
+
+const (
+	actor          = "system:gateway"
+	DefaultMaxSize = int64(4 << 30)
+)
+
+var ErrTooLarge = errors.New("upstream file exceeds size limit")
+
+// Mismatch describes upstream bytes that differ from the pinned digest.
+type Mismatch struct {
+	Format    core.Format
+	Subject   string
+	VersionID core.ID
+	Path      string
+	URL       string
+	Expected  core.Digest
+	Actual    core.Digest
+	Size      int64
+}
+
+type Alerter interface {
+	Alert(ctx context.Context, m Mismatch) error
+}
+
+type Config struct {
+	Catalog core.Catalog
+	Blobs   core.BlobStore
+	Audit   core.AuditLog
+	Alerter Alerter
+	HTTP    *http.Client
+	// Registerer receives yardlock_digest_mismatch_total; nil leaves it unregistered.
+	Registerer prometheus.Registerer
+	MaxSize    int64 // 0 = DefaultMaxSize
+	Now        func() time.Time
+}
+
+// Request is one upstream file of a version. Primary files also pin versions.digest.
+type Request struct {
+	VersionID core.ID
+	Path      string
+	URL       string
+	MediaType string
+	Primary   bool
+	Header    http.Header
+}
+
+type Result struct {
+	Info core.BlobInfo
+	// Pinned is true when this call pinned the file; false when it matched an existing pin.
+	Pinned bool
+}
+
+type Fetcher struct {
+	cfg      Config
+	mismatch *prometheus.CounterVec
+	locks    keyedMutex
+}
+
+func New(cfg Config) (*Fetcher, error) {
+	if cfg.HTTP == nil {
+		cfg.HTTP = http.DefaultClient
+	}
+	if cfg.MaxSize <= 0 {
+		cfg.MaxSize = DefaultMaxSize
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	f := &Fetcher{cfg: cfg, mismatch: prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "yardlock_digest_mismatch_total",
+		Help: "Upstream files whose bytes differ from the pinned digest.",
+	}, []string{"format"})}
+	if cfg.Registerer != nil {
+		if err := cfg.Registerer.Register(f.mismatch); err != nil {
+			return nil, err
+		}
+	}
+	return f, nil
+}
+
+// Collector exposes the mismatch counter for registries the caller manages.
+func (f *Fetcher) Collector() prometheus.Collector { return f.mismatch }
+
+func subject(v core.Version) string { return "version:" + v.Ref.String() + "@" + v.Name }
+
+// Fetch streams the upstream file into quarantine, pinning its digest on first
+// sight and returning ErrDigestMismatch on any later difference.
+func (f *Fetcher) Fetch(ctx context.Context, req Request) (Result, error) {
+	if req.Path == "" || req.URL == "" {
+		return Result{}, fmt.Errorf("%w: path and url required", core.ErrInvalid)
+	}
+	unlock := f.locks.lock(req.VersionID)
+	defer unlock()
+
+	v, err := f.cfg.Catalog.GetVersionByID(ctx, req.VersionID)
+	if err != nil {
+		return Result{}, err
+	}
+	pinned, err := f.pinned(ctx, req)
+	if err != nil {
+		return Result{}, err
+	}
+
+	body, err := f.open(ctx, req)
+	if err != nil {
+		return Result{}, err
+	}
+	defer func() { _ = body.Close() }()
+	tee := &teeHash{r: io.LimitReader(body, f.cfg.MaxSize+1), h: sha256.New(), max: f.cfg.MaxSize}
+
+	info, err := f.cfg.Blobs.Put(ctx, pinned, tee)
+	if tee.over {
+		return Result{}, ErrTooLarge
+	}
+	if errors.Is(err, core.ErrDigestMismatch) && pinned != "" {
+		return Result{}, f.reject(ctx, v, req, pinned, tee.digest(), tee.n)
+	}
+	if err != nil {
+		return Result{}, err
+	}
+	if info.Digest != tee.digest() {
+		return Result{}, fmt.Errorf("blob store digest %s != streamed %s", info.Digest, tee.digest())
+	}
+	if pinned != "" {
+		return Result{Info: info}, nil
+	}
+
+	won, err := f.pin(ctx, v, req, info)
+	if errors.Is(err, core.ErrDigestMismatch) {
+		// Another process pinned first; re-check against its pin.
+		other, perr := f.pinned(ctx, req)
+		if perr != nil {
+			return Result{}, perr
+		}
+		if other == info.Digest {
+			return Result{Info: info}, nil
+		}
+		return Result{}, f.reject(ctx, v, req, other, info.Digest, info.Size)
+	}
+	if err != nil {
+		return Result{}, err
+	}
+	return Result{Info: info, Pinned: won}, nil
+}
+
+func (f *Fetcher) pinned(ctx context.Context, req Request) (core.Digest, error) {
+	files, err := f.cfg.Catalog.ListFiles(ctx, req.VersionID)
+	if err != nil {
+		return "", err
+	}
+	for _, vf := range files {
+		if vf.Path == req.Path {
+			return vf.Digest, nil
+		}
+	}
+	if req.Primary {
+		cur, err := f.cfg.Catalog.GetVersionByID(ctx, req.VersionID)
+		if err != nil {
+			return "", err
+		}
+		return cur.Digest, nil
+	}
+	return "", nil
+}
+
+func (f *Fetcher) pin(ctx context.Context, v core.Version, req Request, info core.BlobInfo) (bool, error) {
+	if req.Primary {
+		if err := f.cfg.Catalog.PinDigest(ctx, v.ID, info.Digest, info.Size); err != nil {
+			return false, err
+		}
+	}
+	err := f.cfg.Catalog.PutFiles(ctx, v.ID, []core.VersionFile{{
+		VersionID: v.ID, Path: req.Path, Digest: info.Digest, Size: info.Size, MediaType: req.MediaType,
+	}})
+	if err != nil {
+		return false, err
+	}
+	_, err = f.cfg.Audit.Append(ctx, core.AuditEvent{
+		At: f.cfg.Now(), Actor: actor, Action: "version.pinned", Subject: subject(v),
+		Data: map[string]any{"path": req.Path, "digest": string(info.Digest), "size": info.Size, "url": req.URL},
+	})
+	if err != nil {
+		return false, fmt.Errorf("audit version.pinned: %w", err)
+	}
+	return true, nil
+}
+
+func (f *Fetcher) open(ctx context.Context, req Request) (io.ReadCloser, error) {
+	hr, err := http.NewRequestWithContext(ctx, http.MethodGet, req.URL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", core.ErrInvalid, err)
+	}
+	for k, vs := range req.Header {
+		hr.Header[k] = vs
+	}
+	resp, err := f.cfg.HTTP.Do(hr)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", core.ErrUpstream, err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("%w: GET %s: %s", core.ErrUpstream, req.URL, resp.Status)
+	}
+	return resp.Body, nil
+}
+
+func (f *Fetcher) reject(ctx context.Context, v core.Version, req Request, expected, actual core.Digest, size int64) error {
+	m := Mismatch{
+		Format: v.Ref.Format, Subject: subject(v), VersionID: v.ID, Path: req.Path, URL: req.URL,
+		Expected: expected, Actual: actual, Size: size,
+	}
+	f.mismatch.WithLabelValues(string(m.Format)).Inc()
+	_, aerr := f.cfg.Audit.Append(ctx, core.AuditEvent{
+		At: f.cfg.Now(), Actor: actor, Action: "version.digest_mismatch", Subject: m.Subject,
+		Data: map[string]any{
+			"path": m.Path, "url": m.URL, "expected": string(expected), "actual": string(actual), "size": size,
+		},
+	})
+	if aerr != nil {
+		slog.ErrorContext(ctx, "audit digest mismatch failed", "subject", m.Subject, "err", aerr)
+	}
+	if f.cfg.Alerter != nil {
+		if err := f.cfg.Alerter.Alert(ctx, m); err != nil {
+			slog.ErrorContext(ctx, "digest mismatch alert failed", "subject", m.Subject, "err", err)
+		}
+	}
+	return fmt.Errorf("%w: %s %s: pinned %s, upstream %s", core.ErrDigestMismatch, m.Subject, m.Path, expected, actual)
+}
+
+// VerifyServe refuses any digest that is not pinned for the version.
+func (f *Fetcher) VerifyServe(ctx context.Context, versionID core.ID, d core.Digest) error {
+	v, err := f.cfg.Catalog.GetVersionByID(ctx, versionID)
+	if err != nil {
+		return err
+	}
+	files, err := f.cfg.Catalog.ListFiles(ctx, versionID)
+	if err != nil {
+		return err
+	}
+	if v.Digest == "" && len(files) == 0 {
+		return fmt.Errorf("%w: no digest pinned for %s", core.ErrNotFound, subject(v))
+	}
+	if d != "" && d == v.Digest {
+		return nil
+	}
+	for _, vf := range files {
+		if d != "" && d == vf.Digest {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: %s is not pinned for %s", core.ErrDigestMismatch, d, subject(v))
+}
+
+type teeHash struct {
+	r    io.Reader
+	h    hash.Hash
+	n    int64
+	max  int64
+	over bool
+}
+
+func (t *teeHash) Read(p []byte) (int, error) {
+	n, err := t.r.Read(p)
+	if n > 0 {
+		if t.n+int64(n) > t.max {
+			t.over = true
+			return 0, ErrTooLarge
+		}
+		t.h.Write(p[:n])
+		t.n += int64(n)
+	}
+	return n, err
+}
+
+func (t *teeHash) digest() core.Digest {
+	return core.Digest("sha256:" + hex.EncodeToString(t.h.Sum(nil)))
+}
+
+// keyedMutex serialises fetches of one version inside this process.
+type keyedMutex struct {
+	mu sync.Mutex
+	m  map[core.ID]*entry
+}
+
+type entry struct {
+	mu   sync.Mutex
+	refs int
+}
+
+func (k *keyedMutex) lock(id core.ID) func() {
+	k.mu.Lock()
+	if k.m == nil {
+		k.m = map[core.ID]*entry{}
+	}
+	e := k.m[id]
+	if e == nil {
+		e = &entry{}
+		k.m[id] = e
+	}
+	e.refs++
+	k.mu.Unlock()
+	e.mu.Lock()
+	return func() {
+		e.mu.Unlock()
+		k.mu.Lock()
+		if e.refs--; e.refs == 0 {
+			delete(k.m, id)
+		}
+		k.mu.Unlock()
+	}
+}
