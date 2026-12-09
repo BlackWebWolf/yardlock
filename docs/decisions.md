@@ -50,3 +50,6 @@
 - Only edit paths your task allows. `internal/core`, `api/`, `migrations/` are contract paths owned by T01.
 - Done = `make test` and `make lint` pass (plus any task-specific target).
 - Blocked or ambiguous: stop, commit what you have, and write `BLOCKED.md` at repo root explaining what decision is needed.
+
+| 2026-12-09 | Claude Code plugins (ADR 0011) are approved by a new dedicated approver group (`ai-tooling`), not the package approvers. | Product owner |
+| 2026-12-09 | Skills committed in company repos (project `.claude/skills`) stay allowed (covered by code review); user-level and non-Yardlock skill sources are blocked. | Product owner |

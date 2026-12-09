@@ -44,7 +44,7 @@ What Claude Code offers (docs read 2026-12-09; key names to be confirmed on a re
 4. Org lockdown is shipped as a generated managed-settings drop-in
    (`GET /{feed}/claude-plugin/managed-settings.json`) for MDM or config management to install:
    `strictKnownMarketplaces` = only the Yardlock marketplace URL, `extraKnownMarketplaces` with
-   `autoUpdate: true`, `strictPluginOnlyCustomization` covering skills, agents, hooks and mcp,
+   `autoUpdate: true`, `strictPluginOnlyCustomization` covering agents, hooks and mcp (skills: see Decided),
    `disableSideloadFlags`, `disableCommandPluginSources`, claude.ai plugin sync off, and
    `enabledPlugins: false` for every revoked or expired plugin.
 5. Scanning (ADR 0006 worker, new `plugin-inventory` scanner) produces evidence for the approver:
@@ -72,13 +72,21 @@ What Claude Code offers (docs read 2026-12-09; key names to be confirmed on a re
 - Loose skills in `~/.claude/skills` are only blocked if `strictPluginOnlyCustomization` covers
   them; S0 confirms this on a real install before we promise it.
 
+## Decided (product owner, 2026-12-09)
+- Plugins are approved by a new, dedicated approver group (`ai-tooling` by default, configurable
+  per feed like other approver groups), not by the existing package approvers.
+- Skills committed in company repositories (project `.claude/skills`) stay allowed: they are
+  reviewed through normal code review. User-level skills (`~/.claude/skills`) and other
+  non-Yardlock sources are blocked.
+  Caveat for S0: the docs describe `strictPluginOnlyCustomization` as blocking user AND project
+  sources together. If it cannot block only user-level skills, the fallback is to leave `skills`
+  out of that key and detect user-level skills with a lightweight endpoint check instead (report,
+  not block); S0 decides which.
+
 ## Open questions
 - Authentication: the docs do not say whether Claude Code can send credentials when fetching a
   `url` marketplace or an `archive`. Until confirmed, Yardlock's plugin routes are reachable only on
   the private network (Tailscale/WARP), with no token in URLs.
-- Who approves plugins: a new `ai-tooling` approver group, or the existing feed approvers?
-- Should project-level `.claude/skills` in company repos stay allowed (they are reviewed through
-  normal code review) while user-level ones are blocked?
 
 ## Tasks
 | ID | Task | Depends on |
