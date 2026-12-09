@@ -13,6 +13,8 @@ import { RequestFormPage } from './pages/RequestFormPage'
 import { RequestsPage } from './pages/RequestsPage'
 import { AccountPage } from './pages/AccountPage'
 import { Placeholder } from './pages/Placeholder'
+import { AuditPage } from './pages/AuditPage'
+import { ErrorState } from './components/ui/ErrorState'
 
 type Auth = { state: 'loading' } | { state: 'anonymous' } | { state: 'error' } | { state: 'user'; user: Me }
 
@@ -26,8 +28,13 @@ export function App() {
     )
   }, [])
 
-  if (auth.state === 'loading') return <p role="status">Loading…</p>
-  if (auth.state === 'error') return <p role="alert">Could not reach the Yardlock API.</p>
+  if (auth.state === 'loading') return <p role="status" className="center-status">Loading…</p>
+  if (auth.state === 'error')
+    return (
+      <div className="center-status">
+        <ErrorState message="Could not reach the Yardlock API." />
+      </div>
+    )
   if (auth.state === 'anonymous') return <LoginPage />
 
   return (
@@ -41,6 +48,7 @@ export function App() {
         <Route path="requests/:id" element={<RequestDetailPage />} />
         <Route path="approvals" element={<ApprovalsPage />} />
         <Route path="dashboards" element={<DashboardsPage />} />
+        <Route path="audit" element={<AuditPage />} />
         <Route path="account" element={<AccountPage />} />
         <Route path="*" element={<Placeholder title="Not found" />} />
       </Route>

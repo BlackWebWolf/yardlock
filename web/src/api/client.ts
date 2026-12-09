@@ -14,7 +14,19 @@ export type RequestDetail = Schemas['RequestDetail']
 export type RequestStatus = Schemas['RequestStatus']
 
 export type ScanSummary = Schemas['ScanSummary']
+
+export type Platform = Schemas['Platform']
+export type VersionActions = Schemas['VersionActions']
 export type VersionRow = Version
+export type ScanRun = Schemas['ScanRun']
+export type ScanFindingDetail = Schemas['ScanFinding']
+export type SeverityCounts = ScanRun['severity_counts']
+
+/**
+ * Scanner coverage of a verdict or outcome (F11, not in the schema yet). When present, a pass that ran only
+ * `integrity` is not a vulnerability pass.
+ */
+export type ScanCoverage = { scanners_ran?: string[]; scanners_required?: string[] }
 export type RequestKind = Schemas['RequestKind']
 export type QueueItem = Schemas['QueueItem']
 export type PromotableVersion = Schemas['PromotableVersion']
@@ -29,6 +41,7 @@ export class ApiError extends Error {
     public status: number,
     public code: string,
     message: string,
+    public requestId?: string,
   ) {
     super(message)
     this.name = 'ApiError'
@@ -51,7 +64,7 @@ type Result<T> = { data?: T; error?: unknown; response: Response }
 function unwrap<T>({ data, error, response }: Result<T>): T {
   if (error !== undefined || data === undefined) {
     const e = (error ?? {}) as Partial<Schemas['Error']>
-    throw new ApiError(response.status, e.code ?? 'internal', e.message ?? response.statusText)
+    throw new ApiError(response.status, e.code ?? 'internal', e.message ?? response.statusText, e.request_id)
   }
   return data
 }
@@ -207,7 +220,30 @@ export async function listFeeds(signal?: AbortSignal) {
   return unwrap(await client.GET('/feeds', { signal })).items
 }
 
-export type SessionInfo = Schemas['SessionList']['sessions'][number]
+export async function listVersionScans(id: number, signal?: AbortSignal): Promise<ScanRun[]> {
+  const items: ScanRun[] = []
+  let cursor: string | undefined
+  do {
+    const r = unwrap(
+      await client.GET('/versions/{id}/scans', { params: { path: { id }, query: { findings_limit: 50, limit: 100, cursor } }, signal }),
+    )
+    items.push(...r.items)
+    cursor = r.next_cursor
+  } while (cursor)
+  return items
+}
+
+export async function listScanFindings(id: number, scan: number, cursor: string, signal?: AbortSignal) {
+  return unwrap(await client.GET('/versions/{id}/scans/{scan}/findings', { params: { path: { id, scan }, query: { cursor, limit: 100 } }, signal }))
+}
+
+export type AuditEvent = Schemas['AuditEvent']
+
+export async function listAuditEvents(type: string | undefined, signal?: AbortSignal): Promise<AuditEvent[]> {
+  return unwrap(await client.GET('/audit/events', { params: { query: { type, limit: 100 } }, signal })).items
+}
+
+export type SessionInfo =Schemas['SessionList']['sessions'][number]
 
 export async function listMySessions(signal?: AbortSignal) {
   return unwrap(await client.GET('/me/sessions', { signal })).sessions
@@ -217,6 +253,6 @@ export async function revokeMySessions() {
   const { error, response } = await client.POST('/me/sessions/revoke-all', { headers: CSRF })
   if (!response.ok) {
     const e = (error ?? {}) as Partial<Schemas['Error']>
-    throw new ApiError(response.status, e.code ?? 'internal', e.message ?? response.statusText)
+    throw new ApiError(response.status, e.code ?? 'internal', e.message ?? response.statusText, e.request_id)
   }
 }

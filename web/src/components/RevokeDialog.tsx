@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { ApiError, revokeVersion, type Version } from '../api/client'
 import { Modal } from './Modal'
+import { ErrorState } from './ui/ErrorState'
+import { Icon } from './ui/Icon'
 
 export function RevokeDialog({
   version,
@@ -14,7 +16,7 @@ export function RevokeDialog({
   const [reason, setReason] = useState('')
   const [touched, setTouched] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<{ message: string; cause: unknown } | null>(null)
   const missing = reason.trim() === ''
 
   const submit = async (e: React.FormEvent) => {
@@ -26,40 +28,45 @@ export function RevokeDialog({
     try {
       onRevoked(await revokeVersion(version.id, reason.trim()))
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Revoke failed.')
+      setError({ message: err instanceof ApiError ? err.message : 'Revoke failed.', cause: err })
       setBusy(false)
     }
   }
 
   return (
     <Modal title={`Revoke ${version.version}`} onClose={onClose}>
-      <form onSubmit={(e) => void submit(e)} noValidate>
-        <p>Revoking removes this version from every feed. This cannot be undone.</p>
-        <label htmlFor="revoke-reason">Reason (required)</label>
-        <textarea
-          id="revoke-reason"
-          rows={4}
-          value={reason}
-          required
-          aria-invalid={touched && missing}
-          aria-describedby={touched && missing ? 'revoke-reason-err' : undefined}
-          onChange={(e) => setReason(e.target.value)}
-        />
-        {touched && missing && (
-          <p id="revoke-reason-err" role="alert" className="error">
-            A reason is required.
+      <form onSubmit={(e) => void submit(e)} noValidate className="stack">
+        <div className="field">
+          <label htmlFor="revoke-reason">Reason (required)</label>
+          <textarea
+            id="revoke-reason"
+            rows={4}
+            value={reason}
+            required
+            placeholder="Advisory or incident id, e.g. GHSA-… or INC-…"
+            aria-invalid={touched && missing}
+            aria-describedby={touched && missing ? 'revoke-reason-err' : 'revoke-help'}
+            onChange={(e) => setReason(e.target.value)}
+          />
+          {touched && missing && (
+            <p id="revoke-reason-err" role="alert" className="field-error">
+              A reason is required.
+            </p>
+          )}
+        </div>
+        <div className="callout tone-danger" id="revoke-help">
+          <Icon name="ban" />
+          <p>
+            Revoking removes <strong>{version.package}</strong> <code>{version.version}</code> from every feed. Clients stop
+            receiving it immediately. This cannot be undone.
           </p>
-        )}
-        {error && (
-          <p role="alert" className="error">
-            {error}
-          </p>
-        )}
+        </div>
+        {error && <ErrorState message={error.message} error={error.cause} />}
         <div className="actions">
-          <button type="button" onClick={onClose}>
+          <button type="button" className="btn btn-ghost" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" disabled={busy}>
+          <button type="submit" className="btn btn-danger" disabled={busy}>
             Revoke version
           </button>
         </div>

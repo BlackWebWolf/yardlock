@@ -5,7 +5,8 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, vi } from 'vitest'
 import type { Me } from '../api/client'
 import { MeContext } from '../api/me'
-import { mockMe, MOCK_NOW } from '../mocks/data'
+import { mockMe, mockScanRuns, mockUsers, MOCK_NOW } from '../mocks/data'
+import { SESSION_KEY } from '../mocks/key'
 import { server } from '../test-setup'
 import { PackagePage } from './PackagePage'
 
@@ -21,12 +22,16 @@ const renderPage = (path: string, me: Me = mockMe) =>
   )
 
 const AWS = '/packages/terraform/hashicorp%2Faws'
+const RUBY = '/packages/oci/docker.io%2Flibrary%2Fruby'
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date(MOCK_NOW))
 })
-afterEach(() => vi.useRealTimers())
+afterEach(() => {
+  vi.useRealTimers()
+  sessionStorage.clear()
+})
 
 const row = (version: string) => screen.getByRole('row', { name: new RegExp(`^${version.replace('.', '\\.')}`) })
 
@@ -36,17 +41,18 @@ describe('PackagePage', () => {
     const table = await screen.findByRole('table', { name: 'Versions of hashicorp/aws' })
     expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual([
       'Version',
-      'Published upstream',
-      'State per feed',
+      'Published',
+      'Feeds',
       'Scan',
-      'Last pulled',
       'Actions',
     ])
     const r = row('5.80.0')
-    expect(within(r).getByText('dev').closest('li')).toHaveTextContent('dev: approved, expires 2026-12-15')
+    expect(r).toHaveTextContent('dev: approved')
+    expect(r).toHaveTextContent('prod: approved')
+    expect(r).toHaveTextContent('infra: not approved')
+    expect(r).toHaveTextContent('approval expires 2026-12-15')
     expect(within(r).getByText('pass')).toBeInTheDocument()
     expect(within(r).getByText('59 days ago')).toBeInTheDocument()
-    expect(within(r).getAllByText('—')).toHaveLength(1) // last pulled is not available
     expect(within(row('5.82.0')).getByText('critical', { exact: false })).toBeInTheDocument()
     expect(within(row('5.60.0')).getByText('Not scanned')).toBeInTheDocument()
   })
@@ -155,5 +161,78 @@ describe('PackagePage', () => {
   it('shows an error for an unknown package', async () => {
     renderPage('/packages/npm/nope')
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load versions.')
+  })
+
+  it('leads OCI versions with the tag, keeps the digest secondary and shows platforms and the date source', async () => {
+    renderPage(RUBY)
+    const versions = await screen.findByRole('table', { name: /Versions of/ })
+    const r = within(versions).getByRole('row', { name: /^3\.4-slim/ })
+    expect(within(r).getByRole('rowheader')).toHaveTextContent(/^3\.4-slimsha256:5d5d/)
+    expect(within(r).getByText('linux/arm64/v8')).toBeInTheDocument()
+    expect(within(r).getByText(/image created/)).toBeInTheDocument()
+    expect(within(r).getByText('unverified')).toBeInTheDocument()
+    expect(within(r).getByRole('button', { name: 'Copy digest' })).toBeInTheDocument()
+    const untagged = screen.getByRole('row', { name: /^sha256:6e6e6e6e6e6e/ })
+    expect(within(untagged).getByText('platform sha256:7a7a7a7a7a7a')).toBeInTheDocument() // fetched before platforms had os/arch
+  })
+
+  it('pages the rest of a run’s findings', async () => {
+    const run = mockScanRuns[72][0]
+    server.use(
+      http.get('*/api/v1/versions/72/scans', () =>
+        HttpResponse.json({ items: [{ ...run, findings: run.findings.slice(0, 3), findings_next_cursor: '3' }] }),
+      ),
+    )
+    const user = userEvent.setup()
+    renderPage(RUBY)
+    await user.click(await screen.findByRole('button', { name: 'Scan details for 3.4-slim: fail' }))
+    const drawer = await screen.findByRole('dialog', { name: /3\.4-slim/ })
+    const table = await within(drawer).findByRole('table', { name: /trivy findings/ })
+    expect(within(table).getAllByRole('row')).toHaveLength(4)
+    expect(within(drawer).getByText('Showing 3 of 7')).toBeInTheDocument()
+    await user.click(within(drawer).getByRole('button', { name: 'Load more findings' }))
+    await vi.waitFor(() => expect(within(table).getAllByRole('row')).toHaveLength(8))
+    expect(within(drawer).queryByRole('button', { name: 'Load more findings' })).not.toBeInTheDocument()
+  })
+
+  it('opens the scan drawer with findings sorted by severity, signature and scanner errors', async () => {
+    const user = userEvent.setup()
+    renderPage(RUBY)
+    await user.click(await screen.findByRole('button', { name: 'Scan details for 3.4-slim: fail' }))
+    const drawer = await screen.findByRole('dialog', { name: 'Scans of docker.io/library/ruby 3.4-slim' })
+    const table = await within(drawer).findByRole('table', { name: /trivy findings/ })
+    const first = () => within(table).getAllByRole('row')[1]
+    expect(first()).toHaveTextContent('CVE-2026-2100')
+    expect(first()).toHaveTextContent('3.0.16-1')
+    await user.click(within(table).getByRole('button', { name: /Severity/ }))
+    expect(first()).toHaveTextContent('low')
+    expect(within(drawer).getByText('Signature valid (scanner-2026)')).toBeInTheDocument()
+    expect(within(drawer).getByText(/database download timed out/)).toBeInTheDocument()
+  })
+
+  it('promotes from the row; a policy miss becomes a review request and says so', async () => {
+    sessionStorage.setItem(SESSION_KEY, 'alice')
+    const user = userEvent.setup()
+    renderPage(RUBY)
+    const versions = await screen.findByRole('table', { name: /Versions of/ })
+    const r = within(versions).getByRole('row', { name: /^3\.4-slim/ })
+    await user.click(within(r).getByRole('button', { name: 'Promote to prod' }))
+    const dialog = screen.getByRole('dialog', { name: 'Promote to prod: docker.io/library/ruby 3.4-slim' })
+    await user.click(within(dialog).getByRole('button', { name: 'Promote to prod' }))
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('A reason is required.')
+    await user.type(within(dialog).getByLabelText('Reason (required)'), 'Ruby 3.4 rollout')
+    await user.click(within(dialog).getByRole('button', { name: 'Promote to prod' }))
+    expect(await screen.findByText(/did not pass the prod policy, so it was sent for review as request #\d+\./)).toHaveFocus()
+  })
+
+  it('requests a version into the next feed from the row', async () => {
+    sessionStorage.setItem(SESSION_KEY, 'bob')
+    const user = userEvent.setup()
+    renderPage(AWS, mockUsers.bob)
+    const r = await screen.findByRole('row', { name: /^5\.60\.0/ })
+    await user.click(within(r).getByRole('button', { name: 'Request for dev' }))
+    await user.type(screen.getByLabelText('Reason (required)'), 'needed')
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Request for dev' }))
+    expect(await screen.findByText(/hashicorp\/aws 5\.60\.0 requested for dev as request #\d+\./)).toBeInTheDocument()
   })
 })

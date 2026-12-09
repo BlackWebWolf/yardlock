@@ -16,7 +16,7 @@ describe('PackageSearch', () => {
   it('lists all packages initially', async () => {
     renderAt()
     expect(await screen.findByRole('link', { name: 'lodash' })).toBeInTheDocument()
-    expect(screen.getAllByRole('listitem')).toHaveLength(6)
+    expect(screen.getAllByRole('listitem')).toHaveLength(7)
   })
 
   it('filters by text', async () => {

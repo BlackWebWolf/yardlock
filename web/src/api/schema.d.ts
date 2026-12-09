@@ -180,7 +180,7 @@ export interface paths {
         };
         get: operations["listRequests"];
         put?: never;
-        /** @description Request approval of one version or a batch into one or more feeds. kind break_glass needs a non-empty reason and is flagged in audit (request.break_glass) and notifications; it still needs an approver other than the requester. A pipeline from an unprotected ref may file normal requests anywhere, but not seed or break_glass requests targeting a feed with require_protected_ref (403 code protected_ref_required). */
+        /** @description Request approval of one version or a batch into one or more feeds. To request one exact version from the package page (Version.actions.request_for), send its `version` (the digest for OCI) as the single item. kind break_glass needs a non-empty reason and is flagged in audit (request.break_glass) and notifications; it still needs an approver other than the requester. A pipeline from an unprotected ref may file normal requests anywhere, but not seed or break_glass requests targeting a feed with require_protected_ref (403 code protected_ref_required). */
         post: operations["createRequest"];
         delete?: never;
         options?: never;
@@ -254,6 +254,40 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["addComment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/versions/{id}/scans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Every scan run of the version, newest first, with verdict signature verification (F01), finding counts by severity and the first `findings_limit` findings, most severe first. Page the rest of a run's findings with listScanFindings. Any authenticated principal may read it. */
+        get: operations["listVersionScans"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/versions/{id}/scans/{scan}/findings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Findings of one scan run of the version, most severe first; 404 when the run belongs to another version. The cursor is the run's findings_next_cursor or a previous next_cursor. */
+        get: operations["listScanFindings"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -561,10 +595,104 @@ export interface components {
             expires_at?: string | null;
             feeds?: components["schemas"]["FeedApproval"][];
             aliases?: string[];
+            /** @description Current tags (OCI) or dist-tags (npm) pointing at this version, sorted; same as aliases. */
+            tags?: string[];
+            /**
+             * @description Human-readable version: for OCI the first tag, else "sha256:" and the first 12 hex digits of the digest; for other formats the version.
+             * @example 4.1.0-preview2-slim-trixie
+             * @example sha256:5255b2f4d790
+             */
+            display_version?: string;
+            /** @description For an OCI image index, its platform manifests in index order (Docker attestation manifests omitted); empty otherwise. Platforms of indexes fetched before this field existed are empty strings until the index is fetched again. */
+            platforms?: components["schemas"]["Platform"][];
+            /**
+             * Format: int64
+             * @description For an OCI manifest that is a child of an index, the id of the (oldest) index; else null.
+             */
+            parent_id?: number | null;
+            /**
+             * Format: date-time
+             * @description Upstream publish time when known (see published_at_source).
+             */
+            published_at?: string | null;
+            /**
+             * @description registry = from registry metadata (upstream_published_at; feeds the release-age gate). image_config = the OCI image config `created` time, set by the publisher and unverified; display only, never used by the release-age gate. null when unknown.
+             * @enum {string|null}
+             */
+            published_at_source?: "registry" | "image_config" | null;
+            /** @description What the caller may do with this version now (listPackageVersions only). */
+            actions?: components["schemas"]["VersionActions"];
             /** @description Most recent served pull from any feed; null if never pulled. */
             last_pulled?: components["schemas"]["PullSummary"] | null;
             /** @description Latest finished scan (listPackageVersions, approvalQueue and promotableVersions only); null if never scanned. */
             scan?: components["schemas"]["ScanSummary"] | null;
+        };
+        Platform: {
+            os: string;
+            arch: string;
+            variant?: string;
+            digest: string;
+            /**
+             * Format: int64
+             * @description The child manifest's Version.id.
+             */
+            version_id: number;
+        };
+        VersionActions: {
+            /** @description Feeds the caller may promote this version into now with promoteVersion: the version is approved and unexpired, active in the feed's promotes_from and not in the feed, the caller approves the feed, and a pipeline has a protected ref where the feed requires one (F05). The target-feed gate (F09) may still answer 202 with a pending request. */
+            promote_to: string[];
+            /** @description Feeds this version is not active in, where the caller may file a normal request with createRequest (any authenticated principal); empty for revoked versions. May overlap promote_to. */
+            request_for: string[];
+        };
+        ScanRun: {
+            /** Format: int64 */
+            id: number;
+            /** Format: int64 */
+            version_id: number;
+            scanner: string;
+            /** @enum {string} */
+            status: "pass" | "warn" | "fail" | "error";
+            /** @description For error runs the same sanitised text as error. */
+            summary?: string;
+            digest?: string | null;
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            finished_at: string;
+            /** @description Scan worker key that signed the verdict. */
+            key_id?: string | null;
+            /** Format: date-time */
+            signed_at?: string | null;
+            /** @description The verdict signature verifies against a configured scan key (F01); false when unsigned. */
+            signature_valid: boolean;
+            max_severity: components["schemas"]["Severity"];
+            severity_counts: {
+                critical: number;
+                high: number;
+                medium: number;
+                low: number;
+                info: number;
+                unknown: number;
+            };
+            findings_total: number;
+            /** @description The first findings_limit findings, most severe first. */
+            findings: components["schemas"]["ScanFinding"][];
+            /** @description Cursor for listScanFindings when more findings exist. */
+            findings_next_cursor?: string;
+            /** @description For status error, the scanner's error with absolute paths shortened to their last element; else null. */
+            error?: string | null;
+        };
+        ScanFinding: {
+            /** @description Advisory or rule id. */
+            id: string;
+            severity: components["schemas"]["Severity"];
+            title: string;
+            /** @description Affected package (vulnerability findings). */
+            package?: string;
+            installed_version?: string;
+            fixed_version?: string;
+            url?: string;
+            description?: string;
         };
         PullSummary: {
             /** Format: date-time */
@@ -1091,6 +1219,8 @@ export interface operations {
                 state?: components["schemas"]["VersionState"][];
                 /** @description Only versions active in this feed. */
                 feed?: string;
+                /** @description Also list OCI manifests that are platform children of an index (Version.parent_id set). By default a child is listed only when it was requested itself. */
+                include_children?: boolean;
                 limit?: components["parameters"]["Limit"];
                 cursor?: components["parameters"]["Cursor"];
             };
@@ -1104,7 +1234,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Versions with per-feed approvals and latest scan summary */
+            /** @description Versions with per-feed approvals, latest scan summary and the caller's actions */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -1116,6 +1246,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["Error"];
             404: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
@@ -1305,6 +1436,72 @@ export interface operations {
                     "application/json": components["schemas"]["Comment"];
                 };
             };
+            default: components["responses"]["Error"];
+        };
+    };
+    listVersionScans: {
+        parameters: {
+            query?: {
+                /** @description Findings included per run. */
+                findings_limit?: number;
+                limit?: components["parameters"]["Limit"];
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Scan runs */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["ScanRun"][];
+                        next_cursor?: string;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listScanFindings: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path: {
+                id: number;
+                /** @description ScanRun.id */
+                scan: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Findings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["ScanFinding"][];
+                        next_cursor?: string;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };

@@ -25,7 +25,7 @@ async function bobRequests(page: Page): Promise<string> {
   await page.getByLabel('Justification (required)').fill('Needed for the platform release')
   await page.getByRole('button', { name: 'Submit request' }).click()
   await expect(page).toHaveURL(/\/requests\/\d+$/)
-  await expect(page.getByTestId('request-status')).toHaveText('needs_review')
+  await expect(page.getByTestId('request-status')).toHaveText('needs review')
   await expect(page.getByRole('row', { name: /hashicorp\/aws.*5\.60\.0.*pending/ })).toBeVisible()
   return new URL(page.url()).pathname
 }
@@ -52,7 +52,7 @@ test('create request, approve as another user, status and package page update', 
   await page.goto(requestPath)
   await expect(page.getByTestId('request-status')).toHaveText('decided')
   await expect(page.getByRole('row', { name: /hashicorp\/aws.*5\.60\.0.*approved/ })).toBeVisible()
-  await expect(page.getByRole('main')).toContainText('approve by Alice Example')
+  await expect(page.getByRole('main')).toContainText('Alice Example approved hashicorp/aws 5.60.0')
 
   await page.goto(AWS)
   await expect(page.getByRole('row', { name: /^5\.60\.0/ })).toContainText('dev: approved')
@@ -69,7 +69,9 @@ test('reject requires a reason and records it', async ({ page }) => {
   await dialog.getByRole('button', { name: 'Reject' }).click()
   await expect(page.getByRole('status').filter({ hasText: 'rejected' })).toHaveText('hashicorp/aws 5.60.0 rejected.')
   await expect(page.getByRole('row', { name: /5\.60\.0.*rejected/ })).toBeVisible()
-  await expect(page.getByRole('main')).toContainText('reject by Alice Example on 2026-12-08: Not needed any more')
+  const activity = page.getByRole('list', { name: 'Activity' })
+  await expect(activity).toContainText('Alice Example rejected hashicorp/aws 5.60.0')
+  await expect(activity).toContainText('Not needed any more')
 })
 
 test('self-approval is hidden for the requester', async ({ page }) => {
@@ -225,4 +227,20 @@ test('an incident revoker revokes in any feed without approving anywhere', async
   await page.goto('/requests/101')
   await expect(page.getByRole('heading', { name: 'Request #101' })).toBeVisible()
   await expect(page.getByRole('button', { name: /^Decide/ })).toHaveCount(0)
+})
+
+test('approver queue is keyboard-first: j/k select, a opens approve, Ctrl+Enter decides', async ({ page }) => {
+  await signInAs(page, 'alice', '/approvals')
+  await expect(page.getByRole('button', { name: 'Review hashicorp/aws 5.82.0 in request 101' })).toBeVisible()
+  await page.keyboard.press('j')
+  await expect(page.getByRole('button', { name: /^Review lodash 4\.17\.22/ })).toBeFocused()
+  await page.keyboard.press('k')
+  await page.keyboard.press('a')
+  const dialog = page.getByRole('dialog', { name: 'Decide hashicorp/aws 5.82.0' })
+  await expect(dialog.getByLabel('Reason (required)')).toBeFocused()
+  await dialog.getByRole('button', { name: '90 days' }).click()
+  await expect(dialog.getByLabel(/Expiry override/)).toHaveValue('2027-03-08')
+  await dialog.getByLabel('Reason (required)').fill('Accepted, fix tracked upstream')
+  await page.keyboard.press('Control+Enter')
+  await expect(page.getByRole('status').filter({ hasText: 'approved' })).toHaveText('hashicorp/aws 5.82.0 approved.')
 })

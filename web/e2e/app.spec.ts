@@ -6,11 +6,14 @@ test('log in, search, open a package page, log out', async ({ page }) => {
 
   await expect(page.getByTestId('current-user')).toHaveText('Alice Example')
   await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link')).toHaveText([
-    'Packages',
     'Requests',
-    'Approvals',
+    /^Approvals/,
+    'Packages',
     'Dashboards',
+    'Audit',
+    'Account',
   ])
+  await expect(page.getByRole('link', { name: 'Approvals' })).toHaveAccessibleName(/^Approvals\s+\d+ waiting$/)
 
   await page.getByLabel('Format').selectOption('terraform')
   await page.getByLabel('Search packages').fill('aws')
@@ -23,6 +26,7 @@ test('log in, search, open a package page, log out', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'hashicorp/aws' })).toBeVisible()
   await expect(page.getByRole('rowheader', { name: '5.80.0' })).toBeVisible()
 
+  await page.getByRole('button', { name: /Alice Example/ }).click()
   await page.getByRole('button', { name: 'Log out' }).click()
   await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
 })
@@ -39,4 +43,27 @@ test('account page lists sessions and logs out everywhere', async ({ page }) => 
 
   await page.getByRole('button', { name: 'Log out everywhere' }).click()
   await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
+})
+
+test('theme toggle and the keyboard shortcut sheet', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page.getByTestId('current-user')).toHaveText('Alice Example')
+  const theme = page.getByRole('button', { name: /^Colour theme/ })
+  await expect(theme).toHaveAccessibleName('Colour theme: System')
+  await theme.click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+  await theme.click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  await page.reload()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+
+  await page.keyboard.press('?')
+  const sheet = page.getByRole('dialog', { name: 'Keyboard shortcuts' })
+  await expect(sheet.getByRole('region', { name: 'Approval queue' })).toContainText('Approve selected')
+  await page.keyboard.press('Escape')
+  await expect(sheet).toHaveCount(0)
+  await page.keyboard.press('g')
+  await page.keyboard.press('a')
+  await expect(page.getByRole('heading', { name: 'Approvals', level: 1 })).toBeVisible()
 })

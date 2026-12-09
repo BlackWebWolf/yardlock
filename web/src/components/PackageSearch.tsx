@@ -1,9 +1,17 @@
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { FORMATS, searchPackages, type Format, type Pkg } from '../api/client'
+import { EmptyState } from './ui/EmptyState'
+import { ErrorState } from './ui/ErrorState'
+import { Icon, type IconName } from './ui/Icon'
+import { KeyHint } from './ui/KeyHint'
+import { PageHeader } from './ui/PageHeader'
+import { Skeleton } from './ui/Skeleton'
 
 export const packagePath = (p: Pick<Pkg, 'format' | 'name'>) =>
   `/packages/${p.format}/${encodeURIComponent(p.name)}`
+
+const FORMAT_ICON: Record<Format, IconName> = { terraform: 'layers', npm: 'box', oci: 'package', raw: 'file' }
 
 type Status = 'loading' | 'error' | 'done'
 
@@ -16,6 +24,7 @@ export function PackageSearch() {
   const [draft, setDraft] = useState(q)
   const [items, setItems] = useState<Pkg[]>([])
   const [status, setStatus] = useState<Status>('loading')
+  const [error, setError] = useState<unknown>(null)
 
   useEffect(() => {
     const ctl = new AbortController()
@@ -25,8 +34,10 @@ export function PackageSearch() {
         setItems(r.items)
         setStatus('done')
       },
-      () => {
-        if (!ctl.signal.aborted) setStatus('error')
+      (e) => {
+        if (ctl.signal.aborted) return
+        setError(e)
+        setStatus('error')
       },
     )
     return () => ctl.abort()
@@ -43,46 +54,83 @@ export function PackageSearch() {
 
   return (
     <section aria-labelledby="search-h">
-      <h1 id="search-h">Packages</h1>
+      <PageHeader
+        title="Packages"
+        titleId="search-h"
+        lede="Everything Yardlock has seen from upstream registries. Open a package to see its versions in each feed."
+      />
       <form
         role="search"
+        className="toolbar"
         onSubmit={(e) => {
           e.preventDefault()
           update({ q: draft })
         }}
       >
-        <label htmlFor="pkg-q">Search packages</label>
-        <input id="pkg-q" type="search" value={draft} onChange={(e) => setDraft(e.target.value)} />
-        <label htmlFor="pkg-format">Format</label>
-        <select
-          id="pkg-format"
-          value={format ?? ''}
-          onChange={(e) => update({ format: e.target.value as Format | '' })}
-        >
-          <option value="">All formats</option>
-          {FORMATS.map((f) => (
-            <option key={f} value={f}>
-              {f}
-            </option>
-          ))}
-        </select>
-        <button type="submit">Search</button>
+        <div className="field search-field">
+          <label htmlFor="pkg-q">Search packages</label>
+          <Icon name="search" />
+          <input id="pkg-q" type="search" value={draft} placeholder="hashicorp/aws, lodash, docker.io/library/ruby…" onChange={(e) => setDraft(e.target.value)} />
+        </div>
+        <div className="field">
+          <label htmlFor="pkg-format">Format</label>
+          <select id="pkg-format" value={format ?? ''} onChange={(e) => update({ format: e.target.value as Format | '' })}>
+            <option value="">All formats</option>
+            {FORMATS.map((f) => (
+              <option key={f} value={f}>
+                {f}
+              </option>
+            ))}
+          </select>
+        </div>
+        <button type="submit" className="btn btn-primary">
+          Search
+        </button>
+        <span className="hint">
+          <KeyHint keys="/" /> to focus search
+        </span>
       </form>
 
       <div aria-live="polite">
-        {status === 'loading' && <p>Searching…</p>}
-        {status === 'error' && <p role="alert">Search failed.</p>}
-        {status === 'done' && items.length === 0 && <p>No packages found.</p>}
+        {status === 'loading' && (
+          <div className="card">
+            <Skeleton rows={5} label="Searching…" />
+          </div>
+        )}
+        {status === 'error' && <ErrorState message="Search failed." error={error} />}
+        {status === 'done' && items.length === 0 && (
+          <div className="card">
+            <EmptyState
+              icon="search"
+              title="No packages found."
+              action={
+                <Link className="btn" to="/requests/new">
+                  Request a new package
+                </Link>
+              }
+            >
+              Yardlock only lists packages a client has asked for. If you need one that is not here, request it directly.
+            </EmptyState>
+          </div>
+        )}
       </div>
       {status === 'done' && items.length > 0 && (
-        <ul aria-label="Search results" className="results">
-          {items.map((p) => (
-            <li key={p.id}>
-              <Link to={packagePath(p)}>{p.name}</Link> <span className="badge">{p.format}</span>{' '}
-              <span className="muted">{p.upstream}</span>
-            </li>
-          ))}
-        </ul>
+        <div className="card">
+          <ul aria-label="Search results" className="results">
+            {items.map((p) => (
+              <li key={p.id}>
+                <span className="fmt-icon" aria-hidden="true">
+                  <Icon name={FORMAT_ICON[p.format] ?? 'package'} />
+                </span>
+                <span className="grow">
+                  <Link to={packagePath(p)}>{p.name}</Link>
+                  <span className="muted small">{p.upstream}</span>
+                </span>
+                <span className="tag">{p.format}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
     </section>
   )

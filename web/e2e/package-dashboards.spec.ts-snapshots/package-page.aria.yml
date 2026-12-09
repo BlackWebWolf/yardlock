@@ -1,91 +1,84 @@
 - main:
-  - paragraph:
-    - link "Back to packages":
-      - /url: /packages
+  - navigation "Breadcrumb":
+    - list:
+      - listitem:
+        - link "Packages":
+          - /url: /packages
   - heading "hashicorp/aws" [level=1]
-  - paragraph: terraform
-  - status
+  - text: terraform 6 versions known · 3 approved
   - heading "Versions" [level=2]
+  - text: Feeds read left to right along the promotion path
   - table "Versions of hashicorp/aws":
     - caption: Versions of hashicorp/aws
     - rowgroup:
-      - row "Version Published upstream State per feed Scan Last pulled Actions":
+      - row "Version Published Feeds Scan Actions":
         - columnheader "Version"
-        - columnheader "Published upstream"
-        - columnheader "State per feed"
+        - columnheader "Published"
+        - columnheader "Feeds"
         - columnheader "Scan"
-        - columnheader "Last pulled"
         - columnheader "Actions"
     - rowgroup:
-      - 'row /\d+\.\d+\.0 sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 \d+ days ago dev: approved, expires \d+-\d+-\d+ prod: approved, expires \d+-\d+-\d+ pass 0 findings — Revoke version \d+\.\d+\.0/':
-        - rowheader /\d+\.\d+\.0 sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1/
+      - 'row /\d+\.\d+\.0 sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 Copy digest \d+ days ago dev : approved prod : approved infra : not approved approval expires \d+-\d+-\d+ Scan details for \d+\.\d+\.0: pass Revoke version \d+\.\d+\.0/':
+        - rowheader /\d+\.\d+\.0 sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 Copy digest/:
+          - text: ""
+          - button "Copy digest"
         - cell /\d+ days ago/
-        - 'cell /dev: approved, expires \d+-\d+-\d+ prod: approved, expires \d+-\d+-\d+/':
-          - list:
-            - listitem:
-              - strong: dev
-              - text: "/: approved, expires \\d+-\\d+-\\d+/"
-            - listitem:
-              - strong: prod
-              - text: "/: approved, expires \\d+-\\d+-\\d+/"
-        - cell "pass 0 findings"
-        - cell "—"
+        - 'cell /dev : approved prod : approved infra : not approved approval expires \d+-\d+-\d+/'
+        - 'cell /Scan details for \d+\.\d+\.0: pass/':
+          - 'button /Scan details for \d+\.\d+\.0: pass/': pass 0 findings
         - cell /Revoke version \d+\.\d+\.0/:
           - button /Revoke version \d+\.\d+\.0/
-      - 'row /\d+\.\d+\.0 sha256:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 \d+ days ago dev: approved, expires \d+-\d+-\d+ warn 2 findings, max low — Revoke version \d+\.\d+\.0/':
-        - rowheader /\d+\.\d+\.0 sha256:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2/
+      - 'row /\d+\.\d+\.0 sha256:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 Copy digest \d+ days ago dev : approved prod : not approved infra : not approved approval expires \d+-\d+-\d+ Scan details for \d+\.\d+\.0: warn Promote to prod Revoke version \d+\.\d+\.0/':
+        - rowheader /\d+\.\d+\.0 sha256:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 Copy digest/:
+          - text: ""
+          - button "Copy digest"
         - cell /\d+ days ago/
-        - 'cell /dev: approved, expires \d+-\d+-\d+/':
-          - list:
-            - listitem:
-              - strong: dev
-              - text: "/: approved, expires \\d+-\\d+-\\d+/"
-        - cell "warn 2 findings, max low"
-        - cell "—"
-        - cell /Revoke version \d+\.\d+\.0/:
+        - 'cell /dev : approved prod : not approved infra : not approved approval expires \d+-\d+-\d+/'
+        - 'cell /Scan details for \d+\.\d+\.0: warn/':
+          - 'button /Scan details for \d+\.\d+\.0: warn/': warn 2 findings, max low
+        - cell /Promote to prod Revoke version \d+\.\d+\.0/:
+          - button "Promote to prod"
           - button /Revoke version \d+\.\d+\.0/
-      - row /\d+\.\d+\.0 sha256:c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3 4 days ago needs_review fail 3 findings, max critical —/:
-        - rowheader /\d+\.\d+\.0 sha256:c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3/
+      - 'row /\d+\.\d+\.0 sha256:c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3 Copy digest 4 days ago needs review dev : not approved prod : not approved infra : not approved Scan details for \d+\.\d+\.0: fail/':
+        - rowheader /\d+\.\d+\.0 sha256:c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3 Copy digest/:
+          - text: ""
+          - button "Copy digest"
         - cell "4 days ago"
-        - cell "needs_review"
-        - cell "fail 3 findings, max critical"
-        - cell "—"
+        - 'cell "needs review dev : not approved prod : not approved infra : not approved"'
+        - 'cell /Scan details for \d+\.\d+\.0: fail/':
+          - 'button /Scan details for \d+\.\d+\.0: fail/': fail 3 findings, max critical
         - cell
-      - 'row /\d+\.\d+\.0 sha256:d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4 2 months ago infra: approved, expires \d+-\d+-\d+ pass 0 findings —/':
-        - rowheader /\d+\.\d+\.0 sha256:d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4/
+      - 'row /\d+\.\d+\.0 sha256:d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4 Copy digest 2 months ago dev : not approved prod : not approved infra : approved approval expires \d+-\d+-\d+ Scan details for \d+\.\d+\.0: pass/':
+        - rowheader /\d+\.\d+\.0 sha256:d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4 Copy digest/:
+          - text: ""
+          - button "Copy digest"
         - cell "2 months ago"
-        - 'cell /infra: approved, expires \d+-\d+-\d+/':
-          - list:
-            - listitem:
-              - strong: infra
-              - text: "/: approved, expires \\d+-\\d+-\\d+/"
-        - cell "pass 0 findings"
-        - cell "—"
+        - 'cell /dev : not approved prod : not approved infra : approved approval expires \d+-\d+-\d+/'
+        - 'cell /Scan details for \d+\.\d+\.0: pass/':
+          - 'button /Scan details for \d+\.\d+\.0: pass/': pass 0 findings
         - cell
-      - 'row /\d+\.\d+\.0 sha256:e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5 5 months ago prod: revoked \d+-\d+-\d+ fail 1 finding, max high — Request version \d+\.\d+\.0/':
-        - rowheader /\d+\.\d+\.0 sha256:e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5/
+      - 'row /\d+\.\d+\.0 sha256:e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5 Copy digest 5 months ago dev : not approved prod : revoked \d+-\d+-\d+ infra : not approved Scan details for \d+\.\d+\.0: fail Request version \d+\.\d+\.0/':
+        - rowheader /\d+\.\d+\.0 sha256:e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5 Copy digest/:
+          - text: ""
+          - button "Copy digest"
         - cell "5 months ago"
-        - 'cell /prod: revoked \d+-\d+-\d+/':
-          - list:
-            - listitem:
-              - strong: prod
-              - text: "/: revoked \\d+-\\d+-\\d+/"
-        - cell "fail 1 finding, max high"
-        - cell "—"
+        - 'cell /dev : not approved prod : revoked \d+-\d+-\d+ infra : not approved/'
+        - 'cell /Scan details for \d+\.\d+\.0: fail/':
+          - 'button /Scan details for \d+\.\d+\.0: fail/': fail 1 finding, max high
         - cell /Request version \d+\.\d+\.0/:
           - link /Request version \d+\.\d+\.0/:
             - /url: /requests/new?format=terraform&package=hashicorp%2Faws&version=5.70.0
-            - text: Request this version
-      - row /\d+\.\d+\.0 8 months ago discovered Not scanned — Request version \d+\.\d+\.0/:
+            - text: Form…
+      - 'row /\d+\.\d+\.0 8 months ago dev : not approved prod : not approved infra : not approved Not scanned Request for dev Request version \d+\.\d+\.0/':
         - rowheader /\d+\.\d+\.0/
         - cell "8 months ago"
-        - cell "discovered"
+        - 'cell "dev : not approved prod : not approved infra : not approved"'
         - cell "Not scanned"
-        - cell "—"
-        - cell /Request version \d+\.\d+\.0/:
+        - cell /Request for dev Request version \d+\.\d+\.0/:
+          - button "Request for dev"
           - link /Request version \d+\.\d+\.0/:
             - /url: /requests/new?format=terraform&package=hashicorp%2Faws&version=5.60.0
-            - text: Request this version
+            - text: Form…
   - heading "Aliases" [level=2]
   - table "Aliases of hashicorp/aws and the digest they currently resolve to":
     - caption: Aliases of hashicorp/aws and the digest they currently resolve to

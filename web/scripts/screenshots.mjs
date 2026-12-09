@@ -1,0 +1,75 @@
+// Captures every page in light and dark at 1440x900 against the mock build.
+// Usage: node scripts/screenshots.mjs <outDir> [baseURL]   (serve dist-mock first, e.g. on :4173)
+import { mkdirSync } from 'node:fs'
+import { chromium } from '@playwright/test'
+
+const [outDir, base = 'http://localhost:4173'] = process.argv.slice(2)
+if (!outDir) throw new Error('usage: screenshots.mjs <outDir> [baseURL]')
+mkdirSync(outDir, { recursive: true })
+
+const NOW = new Date('2026-12-08T12:00:00Z')
+const SHOTS = [
+  { name: 'login', user: null, path: '/' },
+  { name: 'packages', user: 'alice', path: '/packages' },
+  { name: 'package-detail', user: 'alice', path: '/packages/terraform/hashicorp%2Faws' },
+  { name: 'package-detail-oci', user: 'alice', path: '/packages/oci/docker.io%2Flibrary%2Fruby' },
+  {
+    name: 'package-scan-drawer',
+    user: 'alice',
+    path: '/packages/oci/docker.io%2Flibrary%2Fruby',
+    act: async (p) => {
+      await p.getByRole('button', { name: /^Scan details for 3\.4-slim/ }).click()
+      await p.getByRole('dialog').getByRole('table').first().waitFor()
+    },
+  },
+  { name: 'requests', user: 'alice', path: '/requests' },
+  { name: 'request-new-from-client-link', user: 'bob', path: '/requests/new?feed=prod&format=npm&package=lodash&version=4.17.22' },
+  { name: 'request-detail', user: 'alice', path: '/requests/101' },
+  { name: 'request-detail-break-glass', user: 'alice', path: '/requests/104' },
+  { name: 'approvals', user: 'alice', path: '/approvals' },
+  {
+    name: 'approvals-decision-dialog',
+    user: 'alice',
+    path: '/approvals',
+    act: async (p) => {
+      await p.getByRole('button', { name: 'Review hashicorp/aws 5.82.0 in request 101' }).click()
+      await p.getByRole('dialog').getByLabel('Reason (required)').waitFor()
+    },
+  },
+  {
+    name: 'shortcut-sheet',
+    user: 'alice',
+    path: '/approvals',
+    act: async (p) => {
+      await p.getByRole('button', { name: /^Review / }).first().waitFor()
+      await p.keyboard.press('?')
+      await p.getByRole('dialog', { name: 'Keyboard shortcuts' }).waitFor()
+    },
+  },
+  { name: 'dashboards', user: 'alice', path: '/dashboards' },
+  { name: 'audit', user: 'sec', path: '/audit' },
+  { name: 'account', user: 'alice', path: '/account' },
+  { name: 'not-found', user: 'alice', path: '/nope' },
+]
+
+const browser = await chromium.launch()
+try {
+  for (const scheme of ['light', 'dark']) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: scheme, reducedMotion: 'reduce' })
+    for (const s of SHOTS) {
+      const page = await ctx.newPage()
+      await page.clock.setFixedTime(NOW)
+      await page.goto(base + '/')
+      await page.evaluate((u) => (u ? sessionStorage.setItem('yardlock_mock_session', u) : sessionStorage.clear()), s.user)
+      await page.goto(base + s.path)
+      await page.waitForLoadState('networkidle')
+      if (s.act) await s.act(page)
+      await page.waitForTimeout(300)
+      await page.screenshot({ path: `${outDir}/${s.name}-${scheme}.png` })
+      await page.close()
+    }
+    await ctx.close()
+  }
+} finally {
+  await browser.close()
+}

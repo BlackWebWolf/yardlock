@@ -1,55 +1,102 @@
 import type { ScanVerdict } from '../api/client'
 import { maxSeverity } from '../lib/requests'
 import { fmtDate } from '../lib/time'
+import { ScanStatus } from './ScanCoverage'
+import { Chip } from './ui/StatusChip'
 
-function Signature({ s }: { s: ScanVerdict }) {
-  if (!s.signature) return <span className="badge verdict-error">Unsigned (treated as error)</span>
-  if (s.signature_valid === false) return <span className="badge verdict-fail">Signature invalid</span>
-  return <span className="badge verdict-pass">Signed{s.key_id ? ` (${s.key_id})` : ''}</span>
+const SEVERITY_TONE: Record<string, 'danger' | 'warn' | 'neutral'> = { critical: 'danger', high: 'danger', medium: 'warn', low: 'neutral' }
+
+export function Signature({ s }: { s: Pick<ScanVerdict, 'signature' | 'signature_valid' | 'key_id'> }) {
+  if (!s.signature)
+    return (
+      <Chip tone="danger" icon="octagon">
+        Unsigned (treated as error)
+      </Chip>
+    )
+  if (s.signature_valid === false)
+    return (
+      <Chip tone="danger" icon="xCircle">
+        Signature invalid
+      </Chip>
+    )
+  return (
+    <Chip tone="ok" icon="key">
+      Signed{s.key_id ? ` (${s.key_id})` : ''}
+    </Chip>
+  )
 }
 
 export function ScanEvidence({ scan, label }: { scan: ScanVerdict | undefined; label: string }) {
   if (!scan) return <p className="muted">No scan result yet for {label}.</p>
   const findings = scan.findings ?? []
+  const max = findings.length ? maxSeverity(findings) : 'none'
   return (
     <section aria-label={`Scan evidence for ${label}`} className="evidence">
-      <p>
-        Verdict <span className={`badge verdict-${scan.status}`}>{scan.status}</span> · {scan.scanner} · max severity{' '}
-        <strong>{findings.length ? maxSeverity(findings) : 'none'}</strong> · <Signature s={scan} />
-        {scan.finished_at && <span className="muted"> · finished {fmtDate(scan.finished_at)}</span>}
-      </p>
+      <dl className="facts">
+        <div>
+          <dt>Verdict</dt>
+          <dd>
+            <ScanStatus status={scan.status} of={scan} />
+          </dd>
+        </div>
+        <div>
+          <dt>Max severity</dt>
+          <dd>
+            <strong>{max}</strong>
+          </dd>
+        </div>
+        <div>
+          <dt>Signature</dt>
+          <dd>
+            <Signature s={scan} />
+          </dd>
+        </div>
+        <div>
+          <dt>Scanner</dt>
+          <dd>
+            {scan.scanner}
+            {scan.finished_at && <span className="cell-sub">finished {fmtDate(scan.finished_at)}</span>}
+          </dd>
+        </div>
+      </dl>
       {scan.summary && <p className="muted">{scan.summary}</p>}
       {findings.length > 0 && (
-        <table>
-          <caption className="sr-only">Findings for {label}</caption>
-          <thead>
-            <tr>
-              <th scope="col">Id</th>
-              <th scope="col">Severity</th>
-              <th scope="col">Title</th>
-              <th scope="col">Fixed in</th>
-            </tr>
-          </thead>
-          <tbody>
-            {findings.map((f) => (
-              <tr key={f.id}>
-                <th scope="row">
-                  {f.url ? (
-                    <a href={f.url} target="_blank" rel="noreferrer noopener">
-                      {f.id}
-                      <span className="sr-only"> (opens in a new tab)</span>
-                    </a>
-                  ) : (
-                    f.id
-                  )}
-                </th>
-                <td>{f.severity}</td>
-                <td>{f.title ?? '—'}</td>
-                <td>{f.fixed_in ?? '—'}</td>
+        <div className="table-wrap">
+          <table>
+            <caption className="sr-only">Findings for {label}</caption>
+            <thead>
+              <tr>
+                <th scope="col">Id</th>
+                <th scope="col">Severity</th>
+                <th scope="col">Title</th>
+                <th scope="col">Fixed in</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {findings.map((f) => (
+                <tr key={f.id}>
+                  <th scope="row" className="mono nowrap">
+                    {f.url ? (
+                      <a href={f.url} target="_blank" rel="noreferrer noopener">
+                        {f.id}
+                        <span className="sr-only"> (opens in a new tab)</span>
+                      </a>
+                    ) : (
+                      f.id
+                    )}
+                  </th>
+                  <td>
+                    <Chip tone={SEVERITY_TONE[f.severity] ?? 'neutral'} icon={SEVERITY_TONE[f.severity] === 'danger' ? 'alert' : 'info'}>
+                      {f.severity}
+                    </Chip>
+                  </td>
+                  <td>{f.title ?? '—'}</td>
+                  <td className="mono">{f.fixed_in ?? '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </section>
   )
