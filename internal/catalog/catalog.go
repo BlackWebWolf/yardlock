@@ -40,6 +40,7 @@ type Catalog struct {
 var (
 	_ core.Catalog      = (*Catalog)(nil)
 	_ core.ApprovalFlow = (*Catalog)(nil)
+	_ core.AutoDecider  = (*Catalog)(nil)
 )
 
 func New(pool *pgxpool.Pool, opts ...Option) *Catalog {

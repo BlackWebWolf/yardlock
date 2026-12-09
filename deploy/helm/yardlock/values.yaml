@@ -43,7 +43,7 @@ config:
     audience: ""
     namespaces: []        # required with issuer: GitLab group/project paths allowed to authenticate
     groups: []            # granted to every pipeline (e.g. an approver group so CI can promote)
-  # Pipelines may request, promote or approve into these feeds only from a protected ref
+  # Pipelines may promote into (or file seed/break_glass requests for) these feeds only from a protected ref
   # (GitLab ref_protected=true); people are unaffected. [] = no feed requires it.
   requireProtectedRefFeeds: [staging, prod]
   revokerGroups: []       # incident responders: may revoke a version in any feed, never approve

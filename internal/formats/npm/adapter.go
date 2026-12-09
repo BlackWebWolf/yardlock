@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/BlackWebWolf/yardlock/internal/core"
+	"github.com/BlackWebWolf/yardlock/internal/formats/blocked"
 	"github.com/BlackWebWolf/yardlock/internal/pinning"
 )
 
@@ -38,6 +39,12 @@ type Config struct {
 	Pinning pinning.Config
 	// Provenance, when set, stores the verified packument version entry and registry keys of each fetched version.
 	Provenance core.ProvenanceRecorder
+	// StoredProvenance, when set, makes approved versions serve the packument entry stored at ingest
+	// instead of the live upstream one; the live packument then only drives discovery, dist-tags and time.
+	StoredProvenance ProvenanceLister
+	// Mode is blocked.Enforce (default) or blocked.Shadow: shadow fetches unapproved versions
+	// through the pinning path, serves them and records would-block entries.
+	Mode blocked.Mode
 }
 
 // Adapter serves filtered npm metadata and approved tarballs.
@@ -46,6 +53,8 @@ type Adapter struct {
 	cfg  Config
 	cl   *Client
 	log  *slog.Logger
+
+	pinned *pinnedStore
 
 	once  sync.Once
 	rt    *runtime
@@ -69,7 +78,11 @@ func New(deps core.AdapterDeps, cfg Config) *Adapter {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Adapter{deps: deps, cfg: cfg, cl: cl, log: log, discovered: map[string]string{}}
+	a := &Adapter{deps: deps, cfg: cfg, cl: cl, log: log, discovered: map[string]string{}}
+	if cfg.StoredProvenance != nil {
+		a.pinned = newPinnedStore(cfg.StoredProvenance, deps.Blobs)
+	}
+	return a
 }
 
 func (a *Adapter) Format() core.Format { return core.FormatNPM }
@@ -91,28 +104,33 @@ func (a *Adapter) FilterMetadata(_ context.Context, feed string, ref core.Packag
 
 func (a *Adapter) NotFound(w http.ResponseWriter, r *http.Request, k core.VersionKey, requestURL string) {
 	msg := "Not found"
-	if k.Version != "" {
+	switch {
+	case k.Version != "":
 		msg = fmt.Sprintf("version %s of %s is not approved in this feed", k.Version, k.Ref.Name)
-	} else if k.Ref.Name != "" {
+	case k.Ref.Name != "":
 		msg = fmt.Sprintf("no approved version of %s in this feed", k.Ref.Name)
 	}
-	body := map[string]string{"error": msg}
+	body := map[string]string{}
 	if requestURL != "" {
 		body["request_url"] = requestURL
+		msg += "; request it at " + requestURL
 		w.Header().Set(headerRequest, requestURL)
 	}
+	body["error"] = msg
 	writeJSON(w, http.StatusNotFound, "application/json", mustJSON(body))
+}
+
+// refuse answers a not-approved request and records it.
+func (a *Adapter) refuse(w http.ResponseWriter, r *http.Request, feed string, k core.VersionKey) {
+	blocked.Log(r.Context(), a.deps.Catalog, a.log, a.deps.Now(), feed, k, false)
+	a.NotFound(w, r, k, a.requestURL(feed, k))
 }
 
 func (a *Adapter) requestURL(feed string, k core.VersionKey) string {
 	if a.deps.RequestURL != nil {
 		return a.deps.RequestURL(feed, k)
 	}
-	q := url.Values{"feed": {feed}, "format": {"npm"}, "package": {k.Ref.Name}}
-	if k.Version != "" {
-		q.Set("version", k.Version)
-	}
-	return strings.TrimRight(a.cfg.BaseURL, "/") + "/requests/new?" + q.Encode()
+	return blocked.RequestURL(a.cfg.BaseURL, feed, k)
 }
 
 func (a *Adapter) servePackage(w http.ResponseWriter, r *http.Request) {
@@ -142,7 +160,7 @@ func (a *Adapter) servePackage(w http.ResponseWriter, r *http.Request) {
 	body, etag, err := a.cl.Packument(ctx, name)
 	if err != nil {
 		if errors.Is(err, core.ErrNotFound) {
-			a.NotFound(w, r, k, a.requestURL(feed, k))
+			a.refuse(w, r, feed, k)
 			return
 		}
 		a.fail(w, err)
@@ -158,11 +176,22 @@ func (a *Adapter) servePackage(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, err)
 		return
 	}
+	if a.cfg.Mode.IsShadow() {
+		if approved, err = a.allVersions(ctx, pkg.ID); err != nil {
+			a.fail(w, err)
+			return
+		}
+	}
 	if len(approved) == 0 {
-		a.NotFound(w, r, k, a.requestURL(feed, k))
+		a.refuse(w, r, feed, k)
 		return
 	}
-	out, err := a.FilterMetadata(ctx, feed, ref, body, approved)
+	served, err := a.pin(ctx, name, body, approved)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	out, err := a.FilterMetadata(ctx, feed, ref, served, approved)
 	if err == nil && acceptsAbbreviated(r) {
 		out, err = Abbreviate(out)
 	}
@@ -259,4 +288,20 @@ func writeJSON(w http.ResponseWriter, status int, ct string, body []byte) {
 	w.Header().Set("Content-Type", ct)
 	w.WriteHeader(status)
 	_, _ = w.Write(body)
+}
+
+func (a *Adapter) allVersions(ctx context.Context, pkgID core.ID) ([]core.Version, error) {
+	var out []core.Version
+	cursor := ""
+	for {
+		vs, next, err := a.deps.Catalog.ListVersions(ctx, core.VersionFilter{PackageID: pkgID, Page: core.Page{Limit: 200, Cursor: cursor}})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, vs...)
+		if next == "" {
+			return out, nil
+		}
+		cursor = next
+	}
 }

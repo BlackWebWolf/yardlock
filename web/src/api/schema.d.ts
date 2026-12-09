@@ -129,7 +129,7 @@ export interface paths {
         };
         get: operations["listRequests"];
         put?: never;
-        /** @description Request approval of one version or a batch into one or more feeds. kind break_glass needs a non-empty reason and is flagged in audit (request.break_glass) and notifications; it still needs an approver other than the requester. A pipeline from an unprotected ref cannot target a feed with require_protected_ref (403 code protected_ref_required), since policy may auto-approve the request. */
+        /** @description Request approval of one version or a batch into one or more feeds. kind break_glass needs a non-empty reason and is flagged in audit (request.break_glass) and notifications; it still needs an approver other than the requester. A pipeline from an unprotected ref may file normal requests anywhere, but not seed or break_glass requests targeting a feed with require_protected_ref (403 code protected_ref_required). */
         post: operations["createRequest"];
         delete?: never;
         options?: never;
@@ -735,7 +735,7 @@ export interface components {
             promotion_min_age_seconds?: number;
             /** @description Groups allowed to approve or promote into this feed; empty = nobody. */
             approver_groups?: string[];
-            /** @description Pipelines may request, promote or approve into this feed only from a protected ref (GitLab ref_protected=true); people are unaffected. */
+            /** @description Pipelines may promote into this feed, or file seed/break_glass requests for it, only from a protected ref (GitLab ref_protected=true); normal requests and people are unaffected. */
             require_protected_ref?: boolean;
             /** Format: date-time */
             created_at?: string;

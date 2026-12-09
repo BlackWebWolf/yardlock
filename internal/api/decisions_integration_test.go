@@ -92,9 +92,13 @@ func TestDecisionsF05F09F23RealCatalog(t *testing.T) {
 	old := inSandbox("2.0.0", 30*24*time.Hour)
 
 	t.Run("F05 pipeline from an unprotected ref", func(t *testing.T) {
-		res := e.do(asPipelineRef("feature/x", false), "POST", "/requests", map[string]any{"items": item("2.0.0"), "feeds": []string{"prod"}})
+		res := e.do(asPipelineRef("feature/x", false), "POST", "/requests", map[string]any{"items": item("2.0.0"), "feeds": []string{"prod"},
+			"kind": "break_glass", "reason": "now"})
 		if res.status != 403 || errCode(t, res) != "protected_ref_required" {
-			t.Fatalf("prod request: %d %s", res.status, res.body)
+			t.Fatalf("prod break_glass request: %d %s", res.status, res.body)
+		}
+		if res := e.do(asPipelineRef("feature/x", false), "POST", "/requests", map[string]any{"items": item("2.0.0"), "feeds": []string{"prod"}}); res.status != 201 {
+			t.Fatalf("prod normal request: %d %s", res.status, res.body)
 		}
 		if res := e.do(asPipelineRef("feature/x", false), "POST", "/requests", map[string]any{"items": item("2.0.0"), "feeds": []string{"sandbox"}}); res.status != 201 {
 			t.Fatalf("sandbox request: %d %s", res.status, res.body)

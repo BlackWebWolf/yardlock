@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
@@ -15,7 +14,9 @@ import (
 
 	"github.com/BlackWebWolf/yardlock/internal/auth"
 	"github.com/BlackWebWolf/yardlock/internal/core"
+	"github.com/BlackWebWolf/yardlock/internal/formats/blocked"
 	"github.com/BlackWebWolf/yardlock/internal/pinning"
+	"github.com/BlackWebWolf/yardlock/internal/upstreamhttp"
 )
 
 const presignTTL = 5 * time.Minute
@@ -29,6 +30,9 @@ type Config struct {
 	BaseURL string
 	// Provenance, when set, stores the publisher checksum, signature and key of each fetched file.
 	Provenance core.ProvenanceRecorder
+	// Mode is blocked.Enforce (default) or blocked.Shadow: shadow fetches unapproved versions
+	// through the pinning path, serves them and records would-block entries.
+	Mode blocked.Mode
 }
 
 type Adapter struct {
@@ -41,7 +45,7 @@ var _ core.FormatAdapter = (*Adapter)(nil)
 
 func New(cfg Config, deps core.AdapterDeps) (*Adapter, error) {
 	if cfg.HTTP == nil {
-		cfg.HTTP = http.DefaultClient
+		cfg.HTTP = upstreamhttp.Default()
 	}
 	if deps.Now == nil {
 		deps.Now = time.Now
@@ -105,7 +109,11 @@ func (a *Adapter) get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !found {
-		a.NotFound(w, r, k, a.requestURL(feed, k))
+		if a.cfg.Mode.IsShadow() {
+			a.serveShadow(w, r, feed, k, file, want)
+			return
+		}
+		a.refuse(w, r, feed, k)
 		return
 	}
 	rec := core.PullRecord{At: a.deps.Now(), Feed: feed, VersionID: v.ID, Digest: f.Digest}
@@ -128,7 +136,7 @@ func (a *Adapter) get(w http.ResponseWriter, r *http.Request) {
 	}
 	if !servable {
 		_ = a.deps.Catalog.LogPull(ctx, rec)
-		a.NotFound(w, r, k, a.requestURL(feed, k))
+		a.refuse(w, r, feed, k)
 		return
 	}
 	if want != "" && "sha256:"+want != string(f.Digest) {
@@ -203,16 +211,75 @@ func (a *Adapter) requestURL(feed string, k core.VersionKey) string {
 	if a.deps.RequestURL != nil {
 		return a.deps.RequestURL(feed, k)
 	}
-	q := url.Values{"feed": {feed}, "format": {string(core.FormatRaw)}, "name": {k.Ref.Name}}
-	if k.Version != "" {
-		q.Set("version", k.Version)
+	return blocked.RequestURL(a.cfg.BaseURL, feed, k)
+}
+
+// refuse answers a not-approved request and records it.
+func (a *Adapter) refuse(w http.ResponseWriter, r *http.Request, feed string, k core.VersionKey) {
+	blocked.Log(r.Context(), a.deps.Catalog, nil, a.deps.Now(), feed, k, false)
+	a.NotFound(w, r, k, a.requestURL(feed, k))
+}
+
+// serveShadow pins an unapproved version through the fetcher, serves it from quarantine and records it as would-block.
+func (a *Adapter) serveShadow(w http.ResponseWriter, r *http.Request, feed string, k core.VersionKey, file, want string) {
+	ctx := r.Context()
+	if v, err := a.deps.Catalog.GetVersion(ctx, k); err == nil && blocked.Denied(v.State) {
+		a.refuse(w, r, feed, k)
+		return
 	}
-	return strings.TrimRight(a.cfg.BaseURL, "/") + "/requests/new?" + q.Encode()
+	uv, err := a.FetchUpstream(ctx, k)
+	if errors.Is(err, core.ErrNotFound) {
+		a.NotFound(w, r, k, a.requestURL(feed, k))
+		return
+	}
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	var f core.VersionFile
+	for _, uf := range uv.Files {
+		if uf.Path == file {
+			f = uf
+		}
+	}
+	if f.Digest == "" {
+		a.NotFound(w, r, k, a.requestURL(feed, k))
+		return
+	}
+	if err := a.verifyServe(ctx, f.VersionID, f.Digest); err != nil {
+		a.fail(w, err)
+		return
+	}
+	if want != "" && "sha256:"+want != string(f.Digest) {
+		http.Error(w, fmt.Sprintf("expected sha256 %s, pinned %s", want, f.Digest), http.StatusConflict)
+		return
+	}
+	rc, info, err := a.deps.Blobs.Get(ctx, core.ZoneQuarantine, f.Digest)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	defer func() { _ = rc.Close() }()
+	rec := core.PullRecord{At: a.deps.Now(), Feed: feed, VersionID: f.VersionID, Digest: f.Digest, Served: true}
+	if p, ok := auth.PrincipalFrom(ctx); ok {
+		rec.Client = p.Subject
+	}
+	_ = a.deps.Catalog.LogPull(ctx, rec)
+	blocked.Log(ctx, a.deps.Catalog, nil, a.deps.Now(), feed, k, true)
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Length", fmt.Sprint(info.Size))
+	w.Header().Set("X-Yardlock-Digest", string(f.Digest))
+	if r.Method == http.MethodHead {
+		return
+	}
+	_, _ = io.Copy(w, rc)
 }
 
 // NotFound answers 404 in plain text with the request hint.
 func (a *Adapter) NotFound(w http.ResponseWriter, _ *http.Request, k core.VersionKey, requestURL string) {
-	w.Header().Set("X-Yardlock-Request-URL", requestURL)
+	if requestURL != "" {
+		w.Header().Set("X-Yardlock-Request-URL", requestURL)
+	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(http.StatusNotFound)
 	_, _ = fmt.Fprintf(w, "not approved in this feed: %s\nrequest it at: %s\n", k, requestURL)

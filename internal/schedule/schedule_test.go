@@ -60,6 +60,17 @@ func (c *fakeCatalog) Transition(_ context.Context, in core.TransitionInput) (co
 	c.versions[in.VersionID] = v
 	return v, nil
 }
+func (c *fakeCatalog) AutoDecide(_ context.Context, in core.DecideInput) (core.DecideResult, error) {
+	if len(c.decided) > 0 {
+		return core.DecideResult{}, core.ErrConflict
+	}
+	c.decided = append(c.decided, core.Decision{ID: 1, Kind: in.Kind, Decider: in.Decider, Feeds: in.Feeds})
+	v := c.versions[1]
+	v.State = core.StateApproved
+	c.versions[1] = v
+	c.approved = append(c.approved, core.FeedApproval{VersionID: v.ID})
+	return core.DecideResult{}, nil
+}
 func (c *fakeCatalog) ApproveInFeed(_ context.Context, a core.FeedApproval) error {
 	c.approved = append(c.approved, a)
 	return nil
@@ -170,6 +181,7 @@ func TestHoldReschedulesWhileYoung(t *testing.T) {
 
 func TestHoldApprovesWhenOldEnough(t *testing.T) {
 	s, cat, _, now := holdSetup()
+	cat.scans = map[core.ID][]core.ScanVerdict{1: {{Scanner: "osv", Status: core.VerdictPass}}}
 	*now = t0.Add(7 * 24 * time.Hour)
 	job := core.Job{Kind: core.JobRecheckHold, RequestItemID: 5}
 	if err := s.HandleHold(context.Background(), job); err != nil {

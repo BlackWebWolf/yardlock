@@ -19,6 +19,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/BlackWebWolf/yardlock/internal/pinning"
+	"github.com/BlackWebWolf/yardlock/internal/upstreamhttp"
 )
 
 const (
@@ -70,7 +71,7 @@ func NewUpstream(cfg UpstreamConfig) (*Upstream, error) {
 		cfg.Keychain = EnvKeychain{}
 	}
 	if cfg.Transport == nil {
-		cfg.Transport = http.DefaultTransport
+		cfg.Transport = upstreamhttp.DefaultTransport()
 	}
 	if cfg.MaxBlobSize <= 0 {
 		cfg.MaxBlobSize = pinning.DefaultMaxSize
@@ -115,7 +116,9 @@ func NewUpstream(cfg UpstreamConfig) (*Upstream, error) {
 }
 
 // Client authenticates registry API requests per repository; hand it to pinning.Config.HTTP.
-func (u *Upstream) Client() *http.Client { return &http.Client{Transport: &authRT{u: u}} }
+func (u *Upstream) Client() *http.Client {
+	return &http.Client{Transport: &authRT{u: u}, Timeout: upstreamhttp.DefaultTimeout, CheckRedirect: upstreamhttp.CheckRedirect(upstreamhttp.DefaultMaxRedirects)}
+}
 
 // DefaultRegistries are the public registries allowed without configuration.
 var DefaultRegistries = []string{defaultRegistry, "ghcr.io", "quay.io", "registry.k8s.io", "gcr.io", "public.ecr.aws", "mcr.microsoft.com"}

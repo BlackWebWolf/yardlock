@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/BlackWebWolf/yardlock/internal/core"
+	"github.com/BlackWebWolf/yardlock/internal/upstreamhttp"
 )
 
 const (
@@ -52,7 +53,7 @@ func NewClient(base string) *Client {
 	}
 	return &Client{
 		Base:        strings.TrimRight(base, "/"),
-		HTTP:        &http.Client{},
+		HTTP:        upstreamhttp.Default(),
 		Timeout:     DefaultTimeout,
 		MaxMetadata: DefaultMaxMetadata,
 		cache:       map[string]cached{},

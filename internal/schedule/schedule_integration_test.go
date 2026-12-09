@@ -4,12 +4,16 @@ package schedule_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/BlackWebWolf/yardlock/internal/audit"
 	"github.com/BlackWebWolf/yardlock/internal/catalog"
 	"github.com/BlackWebWolf/yardlock/internal/core"
 	"github.com/BlackWebWolf/yardlock/internal/queue"
@@ -40,6 +44,8 @@ type env struct {
 	now   time.Time
 	feeds map[string]core.Feed
 	n     int
+	// failAudit makes every audit append fail, to prove decisions commit all or nothing.
+	failAudit atomic.Bool
 }
 
 func setup(t *testing.T) *env {
@@ -56,11 +62,17 @@ func setup(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	e := &env{t: t, pool: pool, now: t0}
-	e.cat = catalog.New(pool, catalog.WithClock(func() time.Time { return e.now }))
 	q, err := queue.New(pool)
 	if err != nil {
 		t.Fatal(err)
 	}
+	appendAudit := func(ctx context.Context, tx pgx.Tx, ev core.AuditEvent) (core.AuditEvent, error) {
+		if e.failAudit.Load() {
+			return core.AuditEvent{}, errors.New("audit down")
+		}
+		return audit.AppendTx(ctx, tx, ev)
+	}
+	e.cat = catalog.New(pool, catalog.WithClock(func() time.Time { return e.now }), catalog.WithAudit(appendAudit), catalog.WithQueue(q))
 	e.s = &schedule.Scheduler{Catalog: e.cat, Policy: ageGate{}, Queue: q, Now: func() time.Time { return e.now },
 		RecheckBatchSize: 2, RecheckBatchGap: time.Minute}
 	e.feeds = map[string]core.Feed{}
@@ -171,6 +183,8 @@ func TestSchedule(t *testing.T) {
 	t.Run("hold becomes approved when old enough", func(t *testing.T) {
 		v, item := e.quarantined(t0, "prod")
 		hold := t0.Add(7 * 24 * time.Hour)
+		e.check(e.cat.SaveScan(ctx, v.ID, core.ScanVerdict{VersionID: v.ID, Scanner: "osv", Status: core.VerdictPass,
+			StartedAt: t0, FinishedAt: t0}))
 		e.check(e.cat.SetItemOutcome(ctx, item.ID, core.Outcome{Kind: core.OutcomeHold, Until: &hold}))
 		e.check(schedule.ScheduleHold(ctx, e.s.Queue, item.ID, v.ID, hold))
 		var at time.Time
@@ -187,6 +201,7 @@ func TestSchedule(t *testing.T) {
 
 		e.now = hold
 		e.check(e.s.HandleHold(ctx, job))
+		e.promote(v)
 		if e.state(v) != core.StateApproved || !e.served(v, "prod") {
 			t.Fatalf("state = %s, served = %v", e.state(v), e.served(v, "prod"))
 		}

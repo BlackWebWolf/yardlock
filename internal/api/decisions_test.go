@@ -41,23 +41,26 @@ func TestPipelineProtectedRefFeeds(t *testing.T) {
 	cat, hook := newFakeCatalog(), &recorder{}
 	e := newEnvWith(t, Options{Catalog: cat, Hooks: hook, ProtectedRefFeeds: []string{"staging", "prod"}})
 	cat.addVersion("1.0.0", core.StateDiscovered)
-	create := func(who caller, feed string) result {
-		return e.do(who, "POST", "/requests", map[string]any{"items": []any{ref("1.0.0")}, "feeds": []string{feed}})
+	create := func(who caller, feed, kind string) result {
+		return e.do(who, "POST", "/requests", map[string]any{"items": []any{ref("1.0.0")}, "feeds": []string{feed}, "kind": kind, "reason": "r"})
 	}
 
-	if res := create(asPipelineRef("feature/x", false), "prod"); res.status != 403 || errCode(t, res) != "protected_ref_required" {
-		t.Fatalf("unprotected ref into prod: %d %s", res.status, res.body)
+	if res := create(asPipelineRef("feature/x", false), "prod", "break_glass"); res.status != 403 || errCode(t, res) != "protected_ref_required" {
+		t.Fatalf("unprotected break_glass into prod: %d %s", res.status, res.body)
 	}
-	if res := create(asPipeline("77"), "staging"); res.status != 403 || errCode(t, res) != "protected_ref_required" {
+	if res := create(asPipeline("77"), "staging", "seed"); res.status != 403 || errCode(t, res) != "protected_ref_required" {
 		t.Fatalf("token without ref_protected: %d %s", res.status, res.body)
 	}
-	if res := create(asPipelineRef("feature/x", false), "sandbox"); res.status != 201 {
+	if res := create(asPipelineRef("feature/x", false), "prod", "normal"); res.status != 201 {
+		t.Fatalf("unprotected normal request into prod: %d %s", res.status, res.body)
+	}
+	if res := create(asPipelineRef("feature/x", false), "sandbox", "break_glass"); res.status != 201 {
 		t.Fatalf("unprotected ref into sandbox: %d %s", res.status, res.body)
 	}
-	if res := create(asPipelineRef("main", true), "prod"); res.status != 201 {
+	if res := create(asPipelineRef("main", true), "prod", "seed"); res.status != 201 {
 		t.Fatalf("protected ref into prod: %d %s", res.status, res.body)
 	}
-	if res := create(asUser(bob), "prod"); res.status != 201 {
+	if res := create(asUser(bob), "prod", "break_glass"); res.status != 201 {
 		t.Fatalf("people are unaffected: %d %s", res.status, res.body)
 	}
 

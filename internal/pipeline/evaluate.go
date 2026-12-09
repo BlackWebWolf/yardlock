@@ -15,20 +15,9 @@ import (
 
 const minHold = time.Minute
 
-// latestVerdicts keeps the newest run of every scanner.
-func latestVerdicts(scans []core.ScanVerdict) []core.ScanVerdict {
-	var out []core.ScanVerdict
-	for i := len(scans) - 1; i >= 0; i-- {
-		if !slices.ContainsFunc(out, func(x core.ScanVerdict) bool { return x.Scanner == scans[i].Scanner }) {
-			out = append(out, scans[i])
-		}
-	}
-	return out
-}
-
 // freshVerdicts are the latest verdicts that finished after the version entered quarantine.
 func freshVerdicts(scans []core.ScanVerdict, v core.Version) []core.ScanVerdict {
-	return slices.DeleteFunc(latestVerdicts(scans), func(s core.ScanVerdict) bool { return s.FinishedAt.Before(v.StateChangedAt) })
+	return slices.DeleteFunc(core.LatestVerdicts(scans), func(s core.ScanVerdict) bool { return s.FinishedAt.Before(v.StateChangedAt) })
 }
 
 // checked downgrades verdicts that are unsigned, badly signed, or bound to another digest to error (ADR 0006).
@@ -85,7 +74,7 @@ func (p *Pipeline) HandleEvaluate(ctx context.Context, j core.Job) error {
 				Reasons: []string{"scan did not finish in time"}, RuleIDs: []string{"pipeline.scan-timeout"}}}, nil)
 		}
 	} else {
-		verdicts = latestVerdicts(scans)
+		verdicts = core.LatestVerdicts(scans)
 	}
 	verdicts = p.checked(verdicts, v)
 
@@ -138,7 +127,7 @@ func (p *Pipeline) apply(ctx context.Context, req core.Request, item core.Reques
 	switch {
 	case merged.Until != nil:
 		merged.Kind = core.OutcomeHold
-	case allApprove && autoApproveAllowed(verdicts):
+	case allApprove && core.AutoApproveAllowed(verdicts):
 		merged.Kind = core.OutcomeAutoApprove
 	case allApprove:
 		merged.Kind = core.OutcomeNeedsReview
@@ -180,25 +169,14 @@ func (p *Pipeline) apply(ctx context.Context, req core.Request, item core.Reques
 	return nil
 }
 
-// autoApproveAllowed re-asserts the policy guarantee (ADR 0006): only an all-pass set of verdicts auto-approves.
-func autoApproveAllowed(verdicts []core.ScanVerdict) bool {
-	return len(verdicts) > 0 && !slices.ContainsFunc(verdicts, func(s core.ScanVerdict) bool { return s.Status != core.VerdictPass })
-}
-
-// decide records a system decision. Catalog.Decide only decides needs_review (or approved) versions, so a
-// quarantined one passes through needs_review first; a crash in between is finished by the next evaluate.
+// decide records a system decision atomically (Store.AutoDecide); an already decided item is done.
 func (p *Pipeline) decide(ctx context.Context, req core.Request, item core.RequestItem, v core.Version, kind core.DecisionKind, o core.Outcome, reason string) error {
-	if v.State == core.StateQuarantined {
-		if _, err := p.transition(ctx, v, core.StateNeedsReview, reason); err != nil && !errors.Is(err, core.ErrConflict) {
-			return err
-		}
-	}
 	in := core.DecideInput{RequestID: req.ID, ItemIDs: []core.ID{item.ID}, Kind: kind, Decider: core.SystemPrincipal,
 		Feeds: req.Feeds, Reason: reason, At: p.now()}
 	if kind == core.DecisionApprove {
 		in.ExpiresAt = o.ExpiresAt
 	}
-	res, err := p.cfg.Store.Decide(ctx, in)
+	res, err := p.cfg.Store.AutoDecide(ctx, in)
 	if errors.Is(err, core.ErrConflict) {
 		return nil
 	}

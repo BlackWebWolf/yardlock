@@ -15,6 +15,6 @@ curl -fsSLO -H "Authorization: Bearer $YARDLOCK_TOKEN" \
 
 Compute the hash once from a trusted source and keep it in your repo next to the URL. Without `?sha256=` you get whatever Yardlock pinned at first fetch, which is still immutable, but the client does no check of its own: add `sha256sum -c` after the download.
 
-Unapproved or unknown files return 404 as plain text, `not approved in this feed: <key>` plus `request it at: <url>`, and the header `X-Yardlock-Request-URL`. A blob whose upstream bytes changed since pinning is also answered 404 and alerts the operator ([runbook](../runbooks/digest-mismatch.md)).
+Unapproved or unknown files return 404 as plain text, `not approved in this feed: <key>` plus `request it at: <url>`, and the header `X-Yardlock-Request-URL` (`<public>/requests/new?feed=<feed>&format=<format>&package=<package>&version=<version>`). A blob whose upstream bytes changed since pinning is also answered 404 and alerts the operator ([runbook](../runbooks/digest-mismatch.md)).
 
 Status: mounted by `yardlock serve` under `/<feed>/raw/`; tools are defined in the JSON file named by `YARDLOCK_RAW_ARTIFACTS_FILE`. A `yardlock fetch` command is mentioned in `docs/product.md` and is planned (it does not exist).

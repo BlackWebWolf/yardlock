@@ -73,9 +73,11 @@ func (a *API) createRequest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := a.requireProtectedRef(r, p, b.Feeds); err != nil {
-		a.fail(w, r, err)
-		return
+	if b.Kind != core.RequestNormal {
+		if err := a.requireProtectedRef(r, p, b.Feeds); err != nil {
+			a.fail(w, r, err)
+			return
+		}
 	}
 	req := core.Request{Requester: core.Principal{Subject: p.Subject, Display: p.Display, Kind: p.Kind},
 		Reason: b.Reason, Feeds: slices.Compact(slices.Sorted(slices.Values(b.Feeds))), Kind: b.Kind, ExpiresAt: utcPtr(b.ExpiresAt)}

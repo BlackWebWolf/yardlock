@@ -22,7 +22,7 @@ credentials "yardlock.example.com" {
 }
 ```
 
-Use the feed that matches the environment (`prod`, `staging`, `sandbox`). A version that is not approved in the feed returns 404 with a JSON body `{"error": "...", "request_url": "..."}` and an `X-Yardlock-Request-URL` header; `terraform init` prints the 404, open the URL to request approval.
+Use the feed that matches the environment (`prod`, `staging`, `sandbox`). A version that is not approved in the feed returns 404 with a JSON body `{"error": "...", "request_url": "..."}` and an `X-Yardlock-Request-URL` header. `terraform init` (checked with 1.14) never prints the body of a mirror response: a 404 shows as `provider registry.terraform.io/<ns>/<type> was not found in any of the search locations` followed by the mirror URL. Request approval with `yardlock request` or from the web UI at `<public>/requests/new?feed=<feed>&format=<format>&package=<package>&version=<version>`; `curl -i <mirror url>/<version>.json` shows the exact link.
 
 ## Lock files
 

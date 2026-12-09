@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"slices"
 	"time"
 )
 
@@ -53,4 +54,27 @@ type ApprovalFlow interface {
 	// Revoke moves an approved version to revoked and closes all its feed approvals; callers fire
 	// the revocation notification from the result.
 	Revoke(ctx context.Context, in RevokeInput) (RevokeResult, error)
+}
+
+// AutoDecider is the policy-driven form of Decide: a quarantined version passes through needs_review
+// inside the same transaction as the decision, so nothing is left half-approved. Decider must be
+// SystemPrincipal; an item that is already decided yields ErrConflict.
+type AutoDecider interface {
+	AutoDecide(ctx context.Context, in DecideInput) (DecideResult, error)
+}
+
+// LatestVerdicts keeps the newest run of every scanner.
+func LatestVerdicts(scans []ScanVerdict) []ScanVerdict {
+	var out []ScanVerdict
+	for i := len(scans) - 1; i >= 0; i-- {
+		if !slices.ContainsFunc(out, func(x ScanVerdict) bool { return x.Scanner == scans[i].Scanner }) {
+			out = append(out, scans[i])
+		}
+	}
+	return out
+}
+
+// AutoApproveAllowed re-asserts the policy guarantee (ADR 0006, F10): only an all-pass set of verdicts auto-approves.
+func AutoApproveAllowed(verdicts []ScanVerdict) bool {
+	return len(verdicts) > 0 && !slices.ContainsFunc(verdicts, func(s ScanVerdict) bool { return s.Status != VerdictPass })
 }
