@@ -74,7 +74,7 @@
         - cell "—"
         - cell /Request version \d+\.\d+\.0/:
           - link /Request version \d+\.\d+\.0/:
-            - /url: /requests/new?format=terraform&name=hashicorp%2Faws&version=5.70.0
+            - /url: /requests/new?format=terraform&package=hashicorp%2Faws&version=5.70.0
             - text: Request this version
       - row /\d+\.\d+\.0 8 months ago discovered Not scanned — Request version \d+\.\d+\.0/:
         - rowheader /\d+\.\d+\.0/
@@ -84,7 +84,7 @@
         - cell "—"
         - cell /Request version \d+\.\d+\.0/:
           - link /Request version \d+\.\d+\.0/:
-            - /url: /requests/new?format=terraform&name=hashicorp%2Faws&version=5.60.0
+            - /url: /requests/new?format=terraform&package=hashicorp%2Faws&version=5.60.0
             - text: Request this version
   - heading "Aliases" [level=2]
   - table "Aliases of hashicorp/aws and the digest they currently resolve to":

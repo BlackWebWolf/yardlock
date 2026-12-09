@@ -22,11 +22,19 @@ afterEach(() => sessionStorage.clear())
 
 describe('RequestFormPage', () => {
   it('prefills package and version from the query string', async () => {
-    renderForm('/requests/new?format=npm&name=lodash&version=4.17.22')
+    renderForm('/requests/new?format=npm&package=lodash&version=4.17.22')
     expect(screen.getByLabelText('Format')).toHaveValue('npm')
     expect(screen.getByLabelText('Package')).toHaveValue('lodash')
     expect(screen.getByLabelText('Version(s)')).toHaveValue('4.17.22')
     expect(await screen.findByRole('checkbox', { name: 'dev' })).toBeInTheDocument()
+  })
+
+  it('prefills from the link printed by blocked clients', async () => {
+    renderForm('/requests/new?feed=dev&format=oci&package=docker.io%2Flibrary%2Fruby&version=4.1.0-preview2-slim-trixie')
+    expect(screen.getByLabelText('Format')).toHaveValue('oci')
+    expect(screen.getByLabelText('Package')).toHaveValue('docker.io/library/ruby')
+    expect(screen.getByLabelText('Version(s)')).toHaveValue('4.1.0-preview2-slim-trixie')
+    expect(await screen.findByRole('checkbox', { name: 'dev' })).toBeChecked()
   })
 
   it('requires package, version, feed and justification', async () => {
@@ -48,7 +56,7 @@ describe('RequestFormPage', () => {
         return HttpResponse.json({ id: 7, requester: { subject: 'x', kind: 'user' }, feeds: ['dev'], status: 'open', items: [], created_at: '2026-12-08T12:00:00Z' }, { status: 201 })
       }),
     )
-    renderForm('/requests/new?format=npm&name=lodash')
+    renderForm('/requests/new?format=npm&package=lodash')
     const user = userEvent.setup()
     await user.type(screen.getByLabelText('Version(s)'), '4.17.21, 4.17.22')
     await user.click(await screen.findByRole('checkbox', { name: 'dev' }))
@@ -79,7 +87,7 @@ describe('RequestFormPage', () => {
   })
 
   it('shows the server error', async () => {
-    renderForm('/requests/new?format=npm&name=nope&version=1.0.0')
+    renderForm('/requests/new?format=npm&package=nope&version=1.0.0')
     const user = userEvent.setup()
     await user.click(await screen.findByRole('checkbox', { name: 'dev' }))
     await user.type(screen.getByLabelText('Justification (required)'), 'needed')

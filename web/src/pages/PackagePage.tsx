@@ -120,7 +120,7 @@ export function PackagePage() {
                   <td>
                     {REQUESTABLE.includes(v.state) && (
                       <Link
-                        to={`/requests/new?format=${format}&name=${encodeURIComponent(name)}&version=${encodeURIComponent(v.version)}`}
+                        to={`/requests/new?format=${format}&package=${encodeURIComponent(name)}&version=${encodeURIComponent(v.version)}`}
                         aria-label={`Request version ${v.version}`}
                       >
                         Request this version

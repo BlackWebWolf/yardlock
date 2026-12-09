@@ -85,7 +85,7 @@ describe('PackagePage', () => {
     await screen.findByRole('table', { name: 'Versions of hashicorp/aws' })
     expect(screen.queryByRole('button', { name: /^Revoke/ })).not.toBeInTheDocument()
     const link = screen.getByRole('link', { name: 'Request version 5.60.0' })
-    expect(link).toHaveAttribute('href', '/requests/new?format=terraform&name=hashicorp%2Faws&version=5.60.0')
+    expect(link).toHaveAttribute('href', '/requests/new?format=terraform&package=hashicorp%2Faws&version=5.60.0')
     expect(screen.queryByRole('link', { name: 'Request version 5.80.0' })).not.toBeInTheDocument()
   })
 

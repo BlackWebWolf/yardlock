@@ -73,7 +73,7 @@ test('reject requires a reason and records it', async ({ page }) => {
 })
 
 test('self-approval is hidden for the requester', async ({ page }) => {
-  await signInAs(page, 'alice', '/requests/new?format=terraform&name=hashicorp%2Faws&version=5.60.0')
+  await signInAs(page, 'alice', '/requests/new?format=terraform&package=hashicorp%2Faws&version=5.60.0')
   await page.getByRole('checkbox', { name: 'dev', exact: true }).check()
   await page.getByLabel('Justification (required)').fill('My own request')
   await page.getByRole('button', { name: 'Submit request' }).click()
@@ -180,7 +180,7 @@ test('an unsupported upload shows the server message and files nothing', async (
 })
 
 test('break-glass: warning in the form, badge on the request and in the approver queue', async ({ page }) => {
-  await signInAs(page, 'bob', '/requests/new?format=npm&name=lodash&version=4.17.22')
+  await signInAs(page, 'bob', '/requests/new?format=npm&package=lodash&version=4.17.22')
   await page.getByRole('checkbox', { name: 'Break-glass request' }).check()
   await expect(page.getByRole('note')).toContainText('Break-glass is for emergencies')
   await page.getByRole('checkbox', { name: /^prod/ }).check()

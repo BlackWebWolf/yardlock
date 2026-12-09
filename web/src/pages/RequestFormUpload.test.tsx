@@ -150,7 +150,7 @@ describe('break-glass', () => {
         return created(8)
       }),
     )
-    renderForm('/requests/new?format=npm&name=lodash&version=4.17.22')
+    renderForm('/requests/new?format=npm&package=lodash&version=4.17.22')
     const user = userEvent.setup()
     expect(screen.queryByRole('note')).not.toBeInTheDocument()
     await user.click(screen.getByRole('checkbox', { name: 'Break-glass request' }))
