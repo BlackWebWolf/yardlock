@@ -16,13 +16,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # HashiCorp Security release signing key (C874 011F 0AB4 0511 0D02 1055 3436 5D94 72D7 468F).
-  HASHICORP_GPG_FINGERPRINT: C874011F0AB405110D02105534365D9472D7468F
-  TERRAFORM_VERSION: 1.14.6
-  TRIVY_VERSION: 0.77.0
-  TRIVY_SHA256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
-  OSV_SCANNER_VERSION: 2.7.1
-  OSV_SCANNER_SHA256: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
   GOVULNCHECK_VERSION: v1.10.0
 
 jobs:
@@ -60,38 +53,18 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - name: Install terraform (checksums GPG-verified against pinned key)
+      - name: Install terraform (SHA256SUMS GPG-verified against pinned key; hack/tools.env)
         run: |
           set -euo pipefail
-          v="$TERRAFORM_VERSION"
-          base="https://releases.hashicorp.com/terraform/${v}"
-          d="$(mktemp -d)"
-          cd "$d"
-          curl -fsSLO "${base}/terraform_${v}_linux_amd64.zip"
-          curl -fsSLO "${base}/terraform_${v}_SHA256SUMS"
-          curl -fsSLO "${base}/terraform_${v}_SHA256SUMS.sig"
-          curl -fsSL https://www.hashicorp.com/.well-known/pgp-key.txt -o hashicorp.asc
-          export GNUPGHOME="$d/gnupg"; mkdir -m 700 "$GNUPGHOME"
-          gpg --batch --import hashicorp.asc
-          fprs="$(gpg --batch --with-colons --fingerprint | awk -F: '/^fpr:/ {print $10}')"
-          printf '%s\n' "$fprs" | grep -qx "$HASHICORP_GPG_FINGERPRINT" || { echo "pinned HashiCorp key not in downloaded keyring: $fprs"; exit 1; }
-          gpg --batch --status-fd 1 --verify "terraform_${v}_SHA256SUMS.sig" "terraform_${v}_SHA256SUMS" | grep -E "^\[GNUPG:\] VALIDSIG .* ${HASHICORP_GPG_FINGERPRINT}\$"
-          grep " terraform_${v}_linux_amd64.zip\$" "terraform_${v}_SHA256SUMS" | sha256sum -c -
-          unzip -q "terraform_${v}_linux_amd64.zip" terraform
-          sudo install -m 0755 terraform /usr/local/bin/terraform
+          sh hack/fetch-terraform.sh amd64 "$RUNNER_TEMP/tools"
+          sudo install -m 0755 "$RUNNER_TEMP/tools/terraform" /usr/local/bin/terraform
           terraform version
-      - name: Install trivy and osv-scanner (pinned, sha256-checked)
+      - name: Install trivy and osv-scanner (sha256 + cosign / SLSA verified; hack/tools.env)
         run: |
           set -euo pipefail
-          d="$(mktemp -d)"
-          cd "$d"
-          curl -fsSLo trivy.tgz "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
-          echo "${TRIVY_SHA256}  trivy.tgz" | sha256sum -c -
-          tar -xzf trivy.tgz trivy
-          sudo install -m 0755 trivy /usr/local/bin/trivy
-          curl -fsSLo osv-scanner "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
-          echo "${OSV_SCANNER_SHA256}  osv-scanner" | sha256sum -c -
-          sudo install -m 0755 osv-scanner /usr/local/bin/osv-scanner
+          sh hack/fetch-tools.sh amd64 "$RUNNER_TEMP/tools"
+          sudo install -m 0755 "$RUNNER_TEMP/tools/trivy" /usr/local/bin/trivy
+          sudo install -m 0755 "$RUNNER_TEMP/tools/osv-scanner" /usr/local/bin/osv-scanner
           trivy --version
           osv-scanner --version
       - name: Download scanner vulnerability databases

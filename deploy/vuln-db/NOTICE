@@ -1,0 +1,18 @@
+Yardlock vulnerability database artifact - third-party data notice
+
+This artifact repackages vulnerability data compiled by Trivy DB (trivy/) and OSV-Scanner offline databases (osv/).
+Both aggregate advisory sources. Several of them are published under the Creative Commons Attribution 4.0
+International licence (CC-BY-4.0, https://creativecommons.org/licenses/by/4.0/), among them:
+
+  - GitHub Advisory Database (https://github.com/github/advisory-database), (c) GitHub, Inc. and contributors
+  - Go Vulnerability Database (https://pkg.go.dev/vuln), (c) The Go Authors
+  - OSV.dev ecosystem databases such as PyPA (https://github.com/pypa/advisory-database) and other OSV-format sources
+  - Red Hat security data (https://access.redhat.com/security/data) as included in the Trivy DB
+
+Other sources (for example NVD, distribution security trackers, RustSec) carry their own terms; see each source.
+
+Changes: the records were converted and indexed into the binary database formats of Trivy and OSV-Scanner, and are
+bundled unmodified in content by Yardlock. No endorsement by the original authors is implied.
+
+The upstream databases are unsigned; the exact upstream digests used for this build are recorded in SOURCES.
+This artifact is for internal use by Yardlock deployments and must not be published publicly.

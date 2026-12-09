@@ -1,11 +1,31 @@
 # syntax=docker/dockerfile:1.7
 # Client tools for the local smoke test. The image trusts no public CA: only the local Caddy root mounted at
 # /run/yardlock-ca/ca.crt, so every fetch has to go through Yardlock.
-FROM hashicorp/terraform:1.14.9@sha256:1d10ec4073f4ddbdf34a28540a3b9250852ab500cb1c53f68c8bd17d82f474d8 AS terraform
+# Same version and key as hack/tools.env (make verify-tools checks they match). A bad signature or a rotated key fails the build.
+FROM node:22-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694 AS terraform
+ARG TARGETARCH
+ARG TERRAFORM_VERSION=1.14.6
+ARG HASHICORP_GPG_FINGERPRINT=C874011F0AB405110D02105534365D9472D7468F
+RUN set -eu; \
+    apk add --no-cache gnupg >/dev/null; \
+    base="https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}"; \
+    zip="terraform_${TERRAFORM_VERSION}_linux_${TARGETARCH}.zip"; \
+    cd /tmp; \
+    for f in "${zip}" "terraform_${TERRAFORM_VERSION}_SHA256SUMS" "terraform_${TERRAFORM_VERSION}_SHA256SUMS.sig"; do wget -q "${base}/${f}"; done; \
+    wget -q -O hashicorp.asc https://www.hashicorp.com/.well-known/pgp-key.txt; \
+    export GNUPGHOME=/tmp/gnupg; mkdir -m 700 "$GNUPGHOME"; \
+    gpg --batch --import hashicorp.asc 2>/dev/null; \
+    gpg --batch --with-colons --fingerprint | awk -F: '/^fpr:/ {print $10}' | grep -qx "${HASHICORP_GPG_FINGERPRINT}"; \
+    gpg --batch --status-fd 1 --verify "terraform_${TERRAFORM_VERSION}_SHA256SUMS.sig" "terraform_${TERRAFORM_VERSION}_SHA256SUMS" 2>/dev/null \
+      | grep -Eq "^\[GNUPG:\] VALIDSIG .* ${HASHICORP_GPG_FINGERPRINT}\$"; \
+    grep " ${zip}\$" "terraform_${TERRAFORM_VERSION}_SHA256SUMS" | sha256sum -c -; \
+    unzip -q "${zip}" terraform -d /out; \
+    chmod 0555 /out/terraform
+
 FROM gcr.io/go-containerregistry/crane:v0.22.1@sha256:1f968817b95790bed063f71175aa6b8ff879fa17064020415f3e18bb6e6a36e1 AS crane
 
 FROM node:22-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694
-COPY --from=terraform /bin/terraform /usr/local/bin/terraform
+COPY --from=terraform /out/terraform /usr/local/bin/terraform
 COPY --from=crane /ko-app/crane /usr/local/bin/crane
 RUN rm -rf /etc/ssl/certs/* /etc/ssl/cert.pem /usr/share/ca-certificates
 ENV SSL_CERT_FILE=/run/yardlock-ca/ca.crt \
