@@ -1,5 +1,5 @@
 import { http, HttpResponse } from 'msw'
-import type { Me, ParseResult, QueueItem, RequestDetail, ScanRun, Schemas, VersionActions, VersionRow } from '../api/client'
+import type { Me, ParseResult, QueueItem, RequestDetail, ScanRun, Schemas, VersionActions, VersionPreflight, VersionRow } from '../api/client'
 import {
   buildRequests,
   mockAudit,
@@ -7,7 +7,9 @@ import {
   mockFeeds,
   mockMe,
   mockPackages,
+  mockRevocations,
   mockScanRuns,
+  type Revocation,
   mockUsers,
   scanVerdict,
   seedVersions,
@@ -23,18 +25,21 @@ const mockSessions = [
 export const mockUser = mockMe
 
 const STATE_KEY = 'yardlock_mock_state'
-type State = { versions: VersionRow[]; requests: RequestDetail[]; seq: number }
+type State = { versions: VersionRow[]; requests: RequestDetail[]; seq: number; revocations: Record<number, Revocation> }
 
 const seed = (): State => {
   const versions = seedVersions()
-  return { versions, requests: buildRequests(versions), seq: 1000 }
+  return { versions, requests: buildRequests(versions), seq: 1000, revocations: { ...mockRevocations } }
 }
 
 // Persisted in sessionStorage so the mock world survives the reload that e2e uses to switch users.
 let state: State = (() => {
   try {
     const raw = globalThis.sessionStorage?.getItem(STATE_KEY)
-    if (raw) return JSON.parse(raw) as State
+    if (raw) {
+      const saved = JSON.parse(raw) as Partial<State>
+      return { ...seed(), ...saved }
+    }
   } catch {
     /* fall through to the seed */
   }
@@ -67,7 +72,7 @@ const err = (status: number, code: Schemas['Error']['code'], message: string) =>
 
 /** What the caller may do next with a version: promote along a chain they approve, or request into the next feed. */
 function actionsFor(v: VersionRow, me: Me | null): VersionActions {
-  const active = new Set((v.feeds ?? []).filter((f) => f.active).map((f) => f.feed))
+  const active = new Set((v.feeds ?? []).filter((f) => f.active && v.state === 'approved').map((f) => f.feed))
   const promote_to: string[] = []
   const request_for: string[] = []
   if (!me || v.state === 'revoked') return { promote_to, request_for }
@@ -129,6 +134,55 @@ const fresh = (r: RequestDetail): RequestDetail => ({
 })
 const summary = (r: RequestDetail) => ({ ...fresh(r), scans: undefined, decisions: undefined, comments: undefined })
 
+/** Like the server: the exact version or digest, else an OCI tag. */
+const findVersion = (format: string, pkg: string, version: string) =>
+  state.versions.find((x) => x.format === format && x.package === pkg && x.version === version) ??
+  (format === 'oci' ? state.versions.find((x) => x.format === format && x.package === pkg && (x.tags ?? x.aliases ?? []).includes(version)) : undefined)
+
+const revokedMessage = (v: VersionRow, asked: string) => {
+  const rv = state.revocations[v.id]
+  const name = asked === v.version ? v.version : `${asked} (${v.version})`
+  const at = (rv?.revoked_at ?? v.state_changed_at).replace('T', ' ').slice(0, 16) + ' UTC'
+  return `${v.package} ${name} was revoked on ${at}${rv?.revoked_by ? ` by ${rv.revoked_by}` : ''}${rv?.reason ? `: ${rv.reason}` : ''}. Revoked versions cannot be requested again.`
+}
+
+function preflight(format: string, pkg: string, version: string, feeds: string[]): VersionPreflight {
+  const out: VersionPreflight = { format: format as VersionPreflight['format'], package: pkg, version, known: false, resolved: null, revocation: null, feeds: [], can_request: true }
+  const v = findVersion(format, pkg, version)
+  const each = (fn: (feed: string) => { state: VersionPreflight['feeds'][number]['state']; request_id?: number }) =>
+    feeds.map((feed) => ({ feed, request_id: null, ...fn(feed) }))
+  if (!v) return { ...out, feeds: each(() => ({ state: 'unknown' })) }
+  const resolved = {
+    id: v.id,
+    version: v.version,
+    digest: v.digest ?? null,
+    display_version: v.display_version ?? v.version,
+    state: v.state,
+    expires_at: v.expires_at ?? null,
+  }
+  if (v.state === 'revoked') {
+    const rv = state.revocations[v.id] ?? { revoked_at: v.state_changed_at, revoked_by: null, reason: '' }
+    return { ...out, known: true, resolved, revocation: rv, can_request: false, feeds: each(() => ({ state: 'revoked' })) }
+  }
+  const lapsed = v.state === 'expired' || (v.state === 'approved' && !!v.expires_at && Date.parse(v.expires_at) <= Date.now())
+  const open = state.requests
+    .filter((r) => !['decided', 'cancelled'].includes(r.status) && r.items.some((i) => i.version.id === v.id && i.status === 'pending'))
+    .sort((a, b) => b.id - a.id)
+  return {
+    ...out,
+    known: true,
+    resolved,
+    feeds: each((feed) => {
+      if (v.state === 'approved' && !lapsed && (v.feeds ?? []).some((f) => f.feed === feed && f.active)) return { state: 'approved' }
+      const req = open.find((r) => r.feeds.includes(feed))
+      if (req) return { state: 'pending', request_id: req.id }
+      if (v.state === 'rejected') return { state: 'rejected' }
+      if (lapsed) return { state: 'expired' }
+      return { state: 'requestable' }
+    }),
+  }
+}
+
 /** Resolves the session and CSRF header the way the server does for unsafe methods. */
 function guard(request: Request): { me: Me } | { res: Response } {
   const me = sessionUser()
@@ -170,6 +224,16 @@ export const handlers = [
     const me = sessionUser()
     return HttpResponse.json({ items: versionsOf(state.versions, p).map((v) => ({ ...v, actions: actionsFor(v, me) })) })
   }),
+  http.get('*/api/v1/packages/:format/:name/versions/resolve', ({ request, params }) => {
+    if (!sessionUser()) return err(401, 'unauthenticated', 'no session')
+    const q = new URL(request.url).searchParams
+    const version = q.get('version')
+    if (!version) return err(400, 'invalid', 'version is required')
+    const feeds = [...new Set(q.getAll('feed').flatMap((f) => f.split(',')))]
+    const unknown = feeds.find((f) => !mockFeeds.some((x) => x.name === f))
+    if (unknown) return err(400, 'invalid', `unknown feed ${unknown}`)
+    return HttpResponse.json(preflight(String(params.format), decodeURIComponent(String(params.name)), version, feeds))
+  }),
   http.get('*/api/v1/versions/:id/scans', ({ request, params }) => {
     const v = state.versions.find((x) => x.id === Number(params.id))
     if (!v) return err(404, 'not_found', 'version not found')
@@ -198,6 +262,7 @@ export const handlers = [
       return err(409, 'invalid_transition', `version is ${v.state}, only approved versions can be revoked`)
     v.state = 'revoked'
     v.state_changed_at = '2026-12-08T12:00:00Z'
+    state.revocations = { ...state.revocations, [v.id]: { revoked_at: v.state_changed_at, revoked_by: sessionUser()?.subject ?? null, reason: body.reason } }
     v.feeds = (v.feeds ?? []).map((f) => ({ ...f, active: false, revoked_at: v.state_changed_at }))
     save()
     return HttpResponse.json(v)
@@ -236,9 +301,14 @@ export const handlers = [
     if (b.kind === 'break_glass' && !b.reason?.trim()) return err(400, 'invalid', 'break_glass requests need a reason')
     if (!b.feeds?.length) return err(400, 'invalid', 'feeds must not be empty')
     const items: RequestDetail['items'] = []
-    for (const it of b.items) {
-      const v = state.versions.find((x) => x.format === it.format && x.package === it.package && x.version === it.version)
+    const refused: NonNullable<Schemas['Error']['refused_items']> = []
+    for (const [index, it] of b.items.entries()) {
+      const v = findVersion(it.format, it.package, it.version)
       if (!v) return err(404, 'not_found', `version ${it.package}@${it.version} not found`)
+      if (v.state === 'revoked') {
+        refused.push({ index, format: v.format, package: it.package, version: it.version, message: revokedMessage(v, it.version) })
+        continue
+      }
       items.push({
         id: ++state.seq,
         status: 'pending',
@@ -246,6 +316,11 @@ export const handlers = [
         outcome: { kind: 'needs_review', rule_ids: ['manual-review'], reasons: ['no auto-approve rule matched'] },
       })
     }
+    if (refused.length)
+      return HttpResponse.json(
+        { code: 'version_revoked', message: refused.map((r) => r.message).join(' '), request_id: 'mock-409', refused_items: refused } satisfies Schemas['Error'],
+        { status: 409 },
+      )
     const passScan = { scanner: 'trivy', status: 'pass' as const, findings: 0, max_severity: 'unknown' as const, finished_at: now() }
     const detail: RequestDetail = {
       id: ++state.seq,

@@ -23,14 +23,15 @@ const (
 // (source approval, approver rights, F05 protected refs) and request_for every feed v is not active in.
 // The F09 gate may still turn a promotion into a pending request (202).
 func (a *API) actions(r *http.Request, p core.Principal, v core.Version, feeds []core.Feed, aps []core.FeedApproval) map[string]any {
+	servable := v.State == core.StateApproved && (v.ExpiresAt == nil || a.now().Before(*v.ExpiresAt))
+	// An expired version keeps its unrevoked feed rows but is served nowhere, so it can be requested again.
 	active := map[core.ID]bool{}
 	for _, ap := range aps {
-		if ap.Active() {
+		if ap.Active() && servable {
 			active[ap.FeedID] = true
 		}
 	}
 	promote, request := []string{}, []string{}
-	servable := v.State == core.StateApproved && (v.ExpiresAt == nil || a.now().Before(*v.ExpiresAt))
 	for _, f := range feeds {
 		if active[f.ID] {
 			continue

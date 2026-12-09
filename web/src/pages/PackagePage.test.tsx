@@ -57,6 +57,17 @@ describe('PackagePage', () => {
     expect(within(row('5.60.0')).getByText('Not scanned')).toBeInTheDocument()
   })
 
+  it('does not show an expired version as approved in the feeds it was approved in', async () => {
+    sessionStorage.setItem(SESSION_KEY, 'alice')
+    renderPage('/packages/npm/%40types%2Fnode')
+    await screen.findByRole('table', { name: 'Versions of @types/node' })
+    const r = row('22.9.0')
+    expect(r).toHaveTextContent('dev: approval not in force')
+    expect(r).not.toHaveTextContent('dev: approved')
+    expect(r).not.toHaveTextContent('approval expires')
+    expect(within(r).getByRole('button', { name: 'Request for dev' })).toBeInTheDocument()
+  })
+
   it('lists aliases with their current digest', async () => {
     renderPage(AWS)
     const t = await screen.findByRole('table', { name: /Aliases of hashicorp\/aws/ })

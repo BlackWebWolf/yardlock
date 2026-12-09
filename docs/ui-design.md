@@ -33,8 +33,17 @@ do not see it.
 ## Behaviour and API changes
 
 - Request form: reads `package` (falls back to `name`) and preselects `feed` from blocked-client links; per-format
-  hints and placeholders for Package and Version; when everything but the justification is prefilled, the
-  justification is focused.
+  hints and placeholders for Package and Version.
+- Request form preflight: once package, version(s) and feeds are known (debounced 300 ms), each version gets a card
+  from `GET /packages/{format}/{name}/versions/resolve` (catalog only, never upstream). The card's tone is the
+  server's answer: revoked = danger with who/when/why and submit disabled; approved = ok with the pull/install
+  command; pending = info linking the open request; rejected/expired = warn, re-request allowed; unknown or
+  requestable = neutral. While checking it is neutral ("Checking…"), never positive. The justification is focused
+  from a client link only when the answer says a request is worth filing. The 409 `version_revoked` handling stays
+  as the backstop (batch and lock-file modes have no preflight).
+- An expired version keeps unrevoked feed rows, so the package page no longer shows them as approved ("approval
+  not in force") and `actions.request_for` offers them again; a request item approved earlier shows "version now
+  revoked/expired" when the version changed since.
 - Package page: versions lead with the tag / `display_version`; the digest is secondary, truncated, mono and
   copyable; platforms are chips (platforms with empty os/arch, from indexes fetched before the field existed,
   show as "platform sha256:…"); `published_at_source: image_config` shows "image created" with an "unverified"

@@ -11,6 +11,7 @@ import {
   type ParseResult,
   type VersionRef,
 } from '../api/client'
+import { PreflightCard, usePreflight } from '../components/RequestPreflight'
 import { ErrorState } from '../components/ui/ErrorState'
 import { Icon } from '../components/ui/Icon'
 import { PageHeader } from '../components/ui/PageHeader'
@@ -81,8 +82,17 @@ export function RequestFormPage() {
   const [busy, setBusy] = useState(false)
   const errRef = useRef<HTMLDivElement>(null)
   const reasonRef = useRef<HTMLTextAreaElement>(null)
-  const [fromLink] = useState(() => !!pkg && !!versions && params.has('format'))
-  const [linkFeeds] = useState(chosen)
+  const [fromLink] = useState(() => !!pkg && !!versions && params.has('format') && chosen.length > 0)
+  const focused = useRef(false)
+
+  const versionList = mode === 'single' ? splitVersions(versions) : []
+  const knownChosen = feeds ? chosen.filter((c) => feeds.some((f) => f.name === c)) : feedsError !== null ? [] : null
+  const checks = usePreflight(format, pkg.trim(), versionList, mode === 'single' ? knownChosen : null)
+  const blocked = checks.flatMap((c, i) => (c.status === 'done' && !c.result.can_request ? [versionList[i]] : []))
+  const settled = checks.length > 0 && checks.every((c) => c.status !== 'loading')
+  const worthRequesting = checks.some(
+    (c) => c.status === 'done' && c.result.can_request && (!c.result.known || c.result.feeds.some((f) => !['approved', 'pending'].includes(f.state))),
+  )
 
   useEffect(() => {
     const ctl = new AbortController()
@@ -91,9 +101,11 @@ export function RequestFormPage() {
   }, [])
 
   useEffect(() => {
-    // Opened from a blocked client's link with everything filled in: only the justification is left.
-    if (fromLink && linkFeeds.length > 0) reasonRef.current?.focus()
-  }, [fromLink, linkFeeds])
+    // Opened from a blocked client's link: once the server says it can be requested, only the justification is left.
+    if (!fromLink || focused.current || !settled) return
+    focused.current = true
+    if (blocked.length === 0 && worthRequesting) reasonRef.current?.focus()
+  }, [fromLink, settled, blocked.length, worthRequesting])
 
   useEffect(() => {
     if (errors.length) errRef.current?.focus()
@@ -101,6 +113,7 @@ export function RequestFormPage() {
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (blocked.length) return
     const problems: string[] = []
     let items: VersionRef[] = []
     if (mode === 'file') {
@@ -179,20 +192,11 @@ export function RequestFormPage() {
         crumbs={[{ to: '/requests', label: 'Requests' }]}
         lede="Ask for a package version to be approved into one or more feeds. It is scanned first; an approver then decides."
       />
-      {fromLink && (
-        <div className="landing form-card">
-          <Icon name="lock" size={20} />
-          <div className="callout-body">
-            <p className="muted small">
-              {linkFeeds.length ? `Not approved in ${linkFeeds.join(', ')} yet` : `Requesting a ${FORMAT_HELP[initialFormat].label}`}
-            </p>
-            <p className="pkg">
-              {pkg} <span className="muted">{versions}</span>
-            </p>
-            <p className="muted small">
-              {linkFeeds.length ? 'Everything is filled in: add a short justification and submit.' : 'Choose the target feeds, add a justification and submit.'}
-            </p>
-          </div>
+      {checks.length > 0 && (
+        <div className="preflight-stack form-card" aria-live="polite" aria-label="What happens if you submit" role="region">
+          {checks.map((c, i) => (
+            <PreflightCard key={versionList[i]} pkg={pkg.trim()} version={versionList[i]} check={c} />
+          ))}
         </div>
       )}
       <form onSubmit={(e) => void submit(e)} noValidate className="card form-card">
@@ -375,7 +379,18 @@ export function RequestFormPage() {
           <Link to="/requests" className="btn btn-ghost">
             Cancel
           </Link>
-          <button type="submit" className="btn btn-primary btn-lg" disabled={busy}>
+          {blocked.length > 0 && (
+            <p id="rq-blocked" className="hint">
+              {pkg.trim()} {blocked.join(', ')} {blocked.length === 1 ? 'is' : 'are'} revoked and cannot be requested. Remove{' '}
+              {blocked.length === 1 ? 'it' : 'them'} from Version(s) to submit.
+            </p>
+          )}
+          <button
+            type="submit"
+            className="btn btn-primary btn-lg"
+            disabled={busy || blocked.length > 0}
+            aria-describedby={blocked.length > 0 ? 'rq-blocked' : undefined}
+          >
             Submit request
           </button>
         </div>

@@ -227,6 +227,11 @@ export function RequestDetailPage() {
                         </td>
                         <td>
                           <StatusChip status={it.status} />
+                          {it.status === 'approved' && v.state !== 'approved' && (
+                            <span className="cell-sub">
+                              version now <StatusChip status={v.state} />
+                            </span>
+                          )}
                         </td>
                         <td>
                           {it.outcome ? (

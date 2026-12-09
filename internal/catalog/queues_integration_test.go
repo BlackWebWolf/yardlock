@@ -26,6 +26,23 @@ func (h *harness) pendingRequest(who core.Principal, review bool, feeds []string
 	return req
 }
 
+func testOpenRequestsForVersion(t *testing.T, h *harness) {
+	open := h.pendingRequest(requester, false, []string{"prod"}, "1.0.0")
+	review := h.pendingRequest(reviewer, true, []string{"sandbox", "staging"}, "1.0.0", "2.0.0")
+	cancelled := h.pendingRequest(requester, false, []string{"prod"}, "1.0.0")
+	ok(t, h.cat.SetRequestStatus(ctx, cancelled.ID, core.RequestCancelled))
+	h.pendingRequest(requester, false, []string{"prod"}, "2.0.0")
+
+	got := must(h.cat.OpenRequestsForVersion(ctx, h.version("1.0.0").ID))
+	if len(got) != 2 || got[0].ID != review.ID || got[1].ID != open.ID || !slices.Equal(got[0].Feeds, []string{"sandbox", "staging"}) ||
+		got[0].Status != core.RequestReview {
+		t.Fatalf("open requests = %+v", got)
+	}
+	if got := must(h.cat.OpenRequestsForVersion(ctx, h.version("3.0.0").ID)); len(got) != 0 {
+		t.Fatalf("unrequested version = %+v", got)
+	}
+}
+
 func itemIDs(es []catalog.QueueEntry) []core.ID {
 	out := make([]core.ID, len(es))
 	for i, e := range es {

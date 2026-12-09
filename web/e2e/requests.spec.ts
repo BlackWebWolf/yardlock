@@ -244,3 +244,31 @@ test('approver queue is keyboard-first: j/k select, a opens approve, Ctrl+Enter 
   await page.keyboard.press('Control+Enter')
   await expect(page.getByRole('status').filter({ hasText: 'approved' })).toHaveText('hashicorp/aws 5.82.0 approved.')
 })
+
+test('a revoked version from a blocked client link: error card before any typing, submit disabled', async ({ page }) => {
+  await signInAs(page, 'bob', '/requests/new?feed=dev&format=oci&package=docker.io%2Flibrary%2Fnode&version=14')
+  const card = page.getByTestId('preflight')
+  await expect(card).toHaveAttribute('data-outcome', 'danger')
+  await expect(page.getByRole('region', { name: 'What happens if you submit' })).toMatchAriaSnapshot({ name: 'request-form-revoked.aria.yml' })
+  const submit = page.getByRole('button', { name: 'Submit request' })
+  await expect(submit).toBeDisabled()
+  await expect(page.getByLabel('Justification (required)')).not.toBeFocused()
+
+  // A version that is not revoked lifts the block.
+  await page.getByLabel('Version(s)').fill('16')
+  await expect(card).toHaveAttribute('data-outcome', 'neutral')
+  await expect(card).toContainText('Not known to Yardlock yet')
+  await expect(submit).toBeEnabled()
+})
+
+test('an approved version shows the pull command; a pending one links its request', async ({ page }) => {
+  await signInAs(page, 'bob', '/requests/new?feed=prod&format=npm&package=lodash&version=4.17.21')
+  const card = page.getByTestId('preflight')
+  await expect(card).toHaveAttribute('data-outcome', 'ok')
+  await expect(card.getByRole('list', { name: 'How to use it' })).toContainText('npm install lodash@4.17.21 --registry http://localhost:4173/prod/npm/')
+
+  await page.getByLabel('Version(s)').fill('4.17.22')
+  await expect(card).toHaveAttribute('data-outcome', 'info')
+  await card.getByRole('link', { name: 'request #101' }).click()
+  await expect(page.getByRole('heading', { name: 'Request #101' })).toBeVisible()
+})

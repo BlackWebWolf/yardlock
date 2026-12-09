@@ -33,6 +33,8 @@ export type PromotableVersion = Schemas['PromotableVersion']
 export type ParseResult = Schemas['ParseResult']
 export type ScanRunSummary = Schemas['ScanRunSummary']
 export type BlockedStat = Schemas['BlockedStat']
+export type VersionPreflight = Schemas['VersionPreflight']
+export type FeedPreflightState = VersionPreflight['feeds'][number]['state']
 
 export const FORMATS: readonly Format[] = ['terraform', 'npm', 'oci', 'raw']
 
@@ -97,6 +99,16 @@ export async function listAllPackageVersions(format: Format, name: string, signa
     cursor = r.next_cursor
   } while (cursor)
   return items
+}
+
+/** What requesting this version into these feeds would run into; reads the catalog only, never upstream. */
+export async function resolveVersion(format: Format, name: string, version: string, feeds: string[], signal?: AbortSignal) {
+  return unwrap(
+    await client.GET('/packages/{format}/{name}/versions/resolve', {
+      params: { path: { format, name }, query: { version, ...(feeds.length ? { feed: feeds } : {}) } },
+      signal,
+    }),
+  )
 }
 
 export async function revokeVersion(id: number, reason: string) {

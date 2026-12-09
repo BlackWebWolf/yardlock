@@ -185,6 +185,10 @@ func TestVersionActions(t *testing.T) {
 		if core.ID(v.ID) == inSandbox && len(v.Actions.PromoteTo) != 0 {
 			t.Fatalf("expired version promotable: %v", v.Actions.PromoteTo)
 		}
+		// Its sandbox row is unrevoked but serves nothing, so sandbox can be requested again.
+		if core.ID(v.ID) == inSandbox && !slices.Equal(v.Actions.RequestFor, []string{"sandbox", "staging", "prod", "locked"}) {
+			t.Fatalf("expired version request_for: %v", v.Actions.RequestFor)
+		}
 	}
 }
 

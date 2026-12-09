@@ -37,6 +37,14 @@ describe('RequestDetailPage', () => {
     expect(screen.queryByRole('button', { name: /^Decide/ })).not.toBeInTheDocument()
   })
 
+  it('says when an approved item\'s version was revoked since', async () => {
+    renderAs('bob', 92)
+    const items = await screen.findByRole('table', { name: 'Items of request 92' })
+    const r = within(items).getAllByRole('row')[1]
+    expect(r).toHaveTextContent('approved')
+    expect(r).toHaveTextContent('version now revoked')
+  })
+
   it('offers decide to approvers but never on their own request', async () => {
     const { unmount } = renderAs('alice', 101)
     expect(await screen.findByRole('button', { name: 'Decide hashicorp/aws 5.82.0' })).toBeInTheDocument()

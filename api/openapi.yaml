@@ -280,6 +280,54 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
 
+  /packages/{format}/{name}/versions/resolve:
+    get:
+      tags: [packages]
+      operationId: resolvePackageVersion
+      summary: What a request for this version into these feeds would run into
+      description: >-
+        Read-only preflight for the request form. Resolves `version` (exact version, OCI digest or OCI tag)
+        against the catalog only: a version the catalog does not hold yet is `known: false` and every feed
+        `unknown` (a request would fetch and scan it first); nothing is fetched from upstream. For a known
+        version each requested feed reports approved (servable now), pending (an open request already holds it
+        for that feed; `request_id`), rejected or expired (a new request may be filed), revoked (terminal,
+        ADR 0004; `revocation` says when, who and why) or requestable. `can_request` is false only when
+        POST /requests would refuse the version (revoked). Same access as reading the package.
+      parameters:
+        - { name: format, in: path, required: true, schema: { $ref: '#/components/schemas/Format' } }
+        - name: name
+          in: path
+          required: true
+          description: URL-encoded package name (e.g. hashicorp%2Faws, docker.io%2Flibrary%2Fnode).
+          schema: { type: string }
+        - { name: version, in: query, required: true, schema: { type: string, minLength: 1 }, description: 'Version, OCI digest or OCI tag.' }
+        - name: feed
+          in: query
+          description: Target feeds to report on, repeated or comma-separated; none = version-level answer only.
+          schema: { type: array, items: { type: string } }
+          style: form
+          explode: true
+      responses:
+        '200':
+          description: The outcome per requested feed
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VersionPreflight' }
+              examples:
+                revokedByTag:
+                  summary: A tag that resolves to a revoked digest
+                  value:
+                    format: oci
+                    package: docker.io/library/node
+                    version: '14'
+                    known: true
+                    resolved: { id: 50, version: 'sha256:5255b2f4d790efdcce180b914e57583e071992381f4ce18d521dab7ce1bd27db', digest: 'sha256:5255b2f4d790efdcce180b914e57583e071992381f4ce18d521dab7ce1bd27db', display_version: '14', state: revoked, expires_at: null }
+                    revocation: { revoked_at: '2026-12-09T10:00:00Z', revoked_by: 'oidc:dana', reason: out of date }
+                    feeds: [ { feed: sandbox, state: revoked, request_id: null } ]
+                    can_request: false
+        '400': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
   /requests:
     get:
       tags: [requests]
@@ -981,6 +1029,55 @@ components:
         revoked_at: { type: [string, 'null'], format: date-time }
         active: { type: boolean }
 
+    VersionPreflight:
+      type: object
+      required: [format, package, version, known, resolved, revocation, feeds, can_request]
+      properties:
+        format: { $ref: '#/components/schemas/Format' }
+        package: { type: string }
+        version: { type: string, description: The version as asked (a tag stays a tag). }
+        known: { type: boolean, description: The catalog holds the version; false = a request fetches and scans it first. }
+        resolved:
+          description: The catalog version the asked version resolves to; null when not known.
+          oneOf:
+            - type: object
+              required: [id, version, digest, display_version, state, expires_at]
+              properties:
+                id: { type: integer, format: int64 }
+                version: { type: string, description: Version string or OCI digest. }
+                digest: { type: [string, 'null'] }
+                display_version: { type: string }
+                state: { $ref: '#/components/schemas/VersionState' }
+                expires_at: { type: [string, 'null'], format: date-time }
+            - type: 'null'
+        revocation:
+          description: Set when the version is revoked.
+          oneOf:
+            - type: object
+              required: [revoked_at, revoked_by, reason]
+              properties:
+                revoked_at: { type: string, format: date-time }
+                revoked_by: { type: [string, 'null'], description: Subject of the revoker; null if not recorded. }
+                reason: { type: string }
+            - type: 'null'
+        feeds:
+          type: array
+          description: One entry per requested feed, in request order.
+          items:
+            type: object
+            required: [feed, state, request_id]
+            properties:
+              feed: { type: string }
+              state:
+                type: string
+                enum: [unknown, requestable, pending, approved, rejected, expired, revoked]
+                description: >-
+                  unknown = not in the catalog yet; requestable = known, not approved in this feed, no open request;
+                  pending = an open request holds it for this feed; approved = servable in this feed now;
+                  rejected / expired = may be requested again; revoked = can never be requested.
+              request_id: { type: [integer, 'null'], format: int64, description: The open request when state is pending. }
+        can_request: { type: boolean, description: False when POST /requests would refuse the version (revoked). }
+
     Version:
       type: object
       required: [id, format, package, version, state]
@@ -1068,8 +1165,9 @@ components:
           type: array
           items: { type: string }
           description: >-
-            Feeds this version is not active in, where the caller may file a normal request with
-            createRequest (any authenticated principal); empty for revoked versions. May overlap promote_to.
+            Feeds this version is not served in (an expired version is served nowhere, even where its
+            approval row is not revoked), where the caller may file a normal request with createRequest
+            (any authenticated principal); empty for revoked versions. May overlap promote_to.
 
     ScanRun:
       type: object

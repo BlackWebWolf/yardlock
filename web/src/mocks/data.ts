@@ -45,7 +45,15 @@ export const mockPackages: Pkg[] = [
   { id: 5, format: 'oci', name: 'docker.io/alpine/terragrunt', upstream: 'registry-1.docker.io' },
   { id: 6, format: 'raw', name: 'github.com/tflint/tflint-linux-amd64', upstream: 'github.com' },
   { id: 7, format: 'oci', name: 'docker.io/library/ruby', upstream: 'registry-1.docker.io' },
+  { id: 8, format: 'oci', name: 'docker.io/library/node', upstream: 'registry-1.docker.io' },
 ]
+
+/** Who revoked which version, when and why, by version id (the server reads this from the revoke decision). */
+export type Revocation = { revoked_at: string; revoked_by: string | null; reason: string }
+export const mockRevocations: Record<number, Revocation> = {
+  15: { revoked_at: '2026-09-01T09:00:00Z', revoked_by: 'oidc:sec@example.com', reason: 'Advisory GHSA-xxxx' },
+  81: { revoked_at: '2026-12-07T15:20:00Z', revoked_by: 'oidc:dana@example.com', reason: 'out of date' },
+}
 
 const D = (n: string) => `sha256:${n.repeat(64).slice(0, 64)}`
 let childId = 900
@@ -127,7 +135,7 @@ export function seedVersions(): VersionRow[] {
     scan: null,
     ...rest,
   })
-  const [aws, random, lodash, node, oci, raw, ruby] = mockPackages
+  const [aws, random, lodash, node, oci, raw, ruby, nodeImage] = mockPackages
   return [
     v(aws, 11, {
       version: '5.80.0',
@@ -257,6 +265,29 @@ export function seedVersions(): VersionRow[] {
     }),
     v(random, 21, { version: '3.6.3', digest: D('3a'), state: 'rejected', upstream_published_at: '2026-11-01T09:00:00Z' }),
     v(node, 41, { version: '22.10.0', upstream_published_at: '2026-11-11T09:00:00Z' }),
+    v(node, 42, {
+      version: '22.9.0',
+      digest: D('42'),
+      upstream_published_at: '2026-09-01T09:00:00Z',
+      state: 'expired',
+      state_changed_at: '2026-12-01T00:00:00Z',
+      expires_at: '2026-12-01T00:00:00Z',
+      // Expiry leaves the feed row unrevoked, like the server: the version state says it is not served.
+      feeds: [ap('dev', '2026-09-03T09:00:00Z')],
+    }),
+    v(nodeImage, 81, {
+      version: D('8a'),
+      digest: D('8a'),
+      upstream_published_at: '2023-04-25T09:00:00Z',
+      state: 'revoked',
+      state_changed_at: '2026-12-07T15:20:00Z',
+      feeds: [ap('dev', '2025-01-10T09:00:00Z', false, '2026-12-07T15:20:00Z')],
+      aliases: ['14'],
+      tags: ['14'],
+      display_version: '14',
+      published_at: '2023-04-25T09:00:00Z',
+      published_at_source: 'registry',
+    }),
     v(raw, 61, { version: 'v0.54.0', upstream_published_at: '2026-08-11T09:00:00Z' }),
   ]
 }
@@ -287,6 +318,7 @@ const specs: Spec[] = [
   { id: 103, requester: alice, status: 'open', feeds: ['dev', 'prod'], created_at: '2026-12-08T08:15:00Z', versions: [41] },
   { id: 90, requester: bob, status: 'decided', feeds: ['dev', 'prod'], created_at: '2026-10-18T10:00:00Z', versions: [11, 14, 31], itemStatus: 'approved' },
   { id: 91, requester: carol, status: 'decided', feeds: ['dev'], created_at: '2026-11-10T10:00:00Z', versions: [12], itemStatus: 'approved' },
+  { id: 92, requester: carol, status: 'decided', feeds: ['dev'], created_at: '2025-01-09T10:00:00Z', versions: [81], itemStatus: 'approved' },
 ]
 
 const FINDINGS: Record<number, ScanVerdict['findings']> = {
