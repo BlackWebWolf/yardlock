@@ -25,7 +25,7 @@ type routedQueue struct {
 }
 
 func newRoutedQueue(pool *pgxpool.Pool, def *queue.Queue) (*routedQueue, error) {
-	c, err := river.NewClient(riverpgxv5.New(pool), &river.Config{MaxAttempts: queue.DefaultMaxAttempts})
+	c, err := river.NewClient(riverpgxv5.New(pool), &river.Config{MaxAttempts: queue.DefaultMaxAttempts, JobTimeout: queue.DefaultJobTimeout})
 	if err != nil {
 		return nil, fmt.Errorf("river scan client: %w", err)
 	}
