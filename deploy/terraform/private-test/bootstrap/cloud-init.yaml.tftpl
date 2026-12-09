@@ -1,0 +1,29 @@
+#cloud-config
+# Rendered by Terraform; contains no secrets (they are read from SSM at runtime).
+write_files:
+  - path: /etc/yardlock/host.env
+    permissions: "0644"
+    content: |
+      ${indent(6, host_env)}
+  - path: /usr/local/lib/yardlock/aws.sh
+    permissions: "0644"
+    encoding: gz+b64
+    content: ${aws_sh}
+  - path: /usr/local/lib/yardlock/host-setup.sh
+    permissions: "0755"
+    encoding: gz+b64
+    content: ${host_setup_sh}
+  - path: /usr/local/lib/yardlock/render-secrets.sh
+    permissions: "0755"
+    encoding: gz+b64
+    content: ${render_secrets}
+  - path: /usr/local/lib/yardlock/tls-cert.sh
+    permissions: "0755"
+    encoding: gz+b64
+    content: ${tls_cert_sh}
+  - path: /usr/local/lib/yardlock/yardlock-host.yaml
+    permissions: "0644"
+    encoding: gz+b64
+    content: ${host_manifest}
+runcmd:
+  - [/usr/local/lib/yardlock/host-setup.sh]
