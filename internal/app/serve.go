@@ -88,6 +88,9 @@ func (g *Gateway) build(ctx context.Context, o GatewayOptions) error {
 		// Anonymous-only: the token endpoint still needs a signing key, so use an ephemeral one.
 		ociAuth.Key = ephemeralKey()
 	}
+	if err := g.checkFeedModes(ctx); err != nil {
+		return err
+	}
 	reg := prometheus.NewRegistry()
 	if g.Adapters, err = g.buildAdapters(reg, ociAuth); err != nil {
 		return err

@@ -15,4 +15,7 @@ func TestRun(t *testing.T) {
 	if got := run([]string{"audit", "verify", "--anchors", "--from", "3"}); got != 2 {
 		t.Fatalf("--anchors with --from exit = %d", got)
 	}
+	if got := run([]string{"shadow-report", "--format", "xml"}); got != 2 {
+		t.Fatalf("shadow-report bad format exit = %d", got)
+	}
 }

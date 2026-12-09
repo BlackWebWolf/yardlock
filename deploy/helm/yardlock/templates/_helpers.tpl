@@ -108,6 +108,13 @@ seccompProfile:
 - {name: YARDLOCK_TERRAFORM_UPSTREAM, value: {{ .Values.config.terraform.upstream | quote }}}
 - {name: YARDLOCK_NPM_UPSTREAM, value: {{ .Values.config.npm.upstream | quote }}}
 - {name: YARDLOCK_NPM_ALLOW_UNSIGNED, value: {{ .Values.config.npm.allowUnsigned | quote }}}
+{{- with .Values.config.feedModes }}
+- name: YARDLOCK_FEED_MODES
+  value: {{ $e := list }}{{ range $k, $v := . }}{{ $e = append $e (printf "%s=%s" $k $v) }}{{ end }}{{ join "," $e | quote }}
+{{- end }}
+{{- if .Values.config.allowShadowProtected }}
+- {name: YARDLOCK_ALLOW_SHADOW_PROTECTED, value: "true"}
+{{- end }}
 {{- with .Values.config.oci.endpoints }}
 - name: YARDLOCK_OCI_ENDPOINTS
   value: {{ $e := list }}{{ range $k, $v := . }}{{ $e = append $e (printf "%s=%s" $k $v) }}{{ end }}{{ join "," $e | quote }}

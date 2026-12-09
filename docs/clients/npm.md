@@ -32,3 +32,5 @@ A package or version that is not approved in the feed gives HTTP 404 with:
 and the header `X-Yardlock-Request-URL`. npm prints the `error` text after `404 Not Found - GET <tarball url>`, so the request URL appears in the install output; open it to request approval. When no version of the package is approved the message reads `no approved version of <name> in this feed`. Semver ranges resolve only among approved versions, so a range can silently stay on an older version.
 
 Status: mounted by `yardlock serve` under `/<feed>/npm/`. Pin registry keys with `YARDLOCK_NPM_KEYS_FILE` (a `/-/npm/v1/keys` document); `YARDLOCK_NPM_ALLOW_UNSIGNED=true` accepts unsigned versions (integrity is still enforced).
+
+A feed in shadow mode serves unapproved versions and only records them; see [shadow mode](../runbooks/shadow-mode.md).

@@ -48,6 +48,8 @@ config:
   requireProtectedRefFeeds: [staging, prod]
   revokerGroups: []       # incident responders: may revoke a version in any feed, never approve
   auditGroups: []         # empty = API default (auditor, admin)
+  feedModes: {}           # feed -> enforce|shadow; unlisted feeds enforce, e.g. {sandbox: shadow}. Feeds must exist
+  allowShadowProtected: false  # true lets prod/staging run in shadow, which serves unapproved bytes there
   terraform:
     hostname: registry.terraform.io
     upstream: https://registry.terraform.io
