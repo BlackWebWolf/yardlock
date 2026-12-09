@@ -28,6 +28,7 @@ func newRoutesHarness(t *testing.T) *routesHarness {
 	rt := &Routes{
 		Login: h.login, Sessions: h.sm, Auth: &Authenticator{Tokens: store, Sessions: h.sm}, PublicOrigin: publicOrigin,
 		ApproverFeeds: func(context.Context, core.Principal) ([]string, error) { return []string{"prod"}, nil },
+		RevokerGroups: []string{"dev"},
 	}
 	mux := http.NewServeMux()
 	rt.Mount(mux)
@@ -157,12 +158,13 @@ func TestLoginMeLogoutFlow(t *testing.T) {
 		Kind          string   `json:"kind"`
 		Groups        []string `json:"groups"`
 		ApproverFeeds []string `json:"approver_feeds"`
+		Revoker       bool     `json:"revoker"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &me); err != nil {
 		t.Fatal(err)
 	}
 	if me.Subject != "oidc:alice-123" || me.Display != "alice@example.com" || me.Kind != "user" ||
-		len(me.Groups) != 2 || len(me.ApproverFeeds) != 1 || me.ApproverFeeds[0] != "prod" {
+		len(me.Groups) != 2 || len(me.ApproverFeeds) != 1 || me.ApproverFeeds[0] != "prod" || !me.Revoker {
 		t.Fatalf("me %+v", me)
 	}
 

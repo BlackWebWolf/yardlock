@@ -39,7 +39,7 @@ rules:
       format: [oci]
       package: ["docker.io/library/*"]
       bump: [patch]
-      scan: {status: [pass, warn]}
+      scan: {status: [pass]}
     action: auto-approve
     expires_in: 90d
     reason: official image patch

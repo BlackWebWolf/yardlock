@@ -1,0 +1,178 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/go-jose/go-jose/v4"
+	"github.com/go-jose/go-jose/v4/jwt"
+
+	"github.com/BlackWebWolf/yardlock/internal/approval"
+	"github.com/BlackWebWolf/yardlock/internal/core"
+)
+
+func asPipelineRef(ref string, protected bool) caller {
+	return func(e *env, r *http.Request) {
+		sig, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: e.key},
+			(&jose.SignerOptions{}).WithType("JWT").WithHeader("kid", "k1"))
+		noErr(e.t, err)
+		p := "false"
+		if protected {
+			p = "true"
+		}
+		raw, err := jwt.Signed(sig).Claims(map[string]any{"iss": e.issuer, "sub": "job", "aud": "yardlock",
+			"exp": time.Now().Add(time.Minute).Unix(), "project_id": "77", "project_path": "acme/app",
+			"ref": ref, "ref_type": "branch", "ref_protected": p, "pipeline_id": "9", "job_id": "10"}).Serialize()
+		noErr(e.t, err)
+		r.Header.Set("Authorization", "Bearer "+raw)
+	}
+}
+
+func errCode(t *testing.T, res result) string {
+	t.Helper()
+	var e struct{ Code string }
+	res.json(t, &e)
+	return e.Code
+}
+
+func TestPipelineProtectedRefFeeds(t *testing.T) {
+	cat, hook := newFakeCatalog(), &recorder{}
+	e := newEnvWith(t, Options{Catalog: cat, Hooks: hook, ProtectedRefFeeds: []string{"staging", "prod"}})
+	cat.addVersion("1.0.0", core.StateDiscovered)
+	create := func(who caller, feed, kind string) result {
+		return e.do(who, "POST", "/requests", map[string]any{"items": []any{ref("1.0.0")}, "feeds": []string{feed}, "kind": kind, "reason": "r"})
+	}
+
+	if res := create(asPipelineRef("feature/x", false), "prod", "break_glass"); res.status != 403 || errCode(t, res) != "protected_ref_required" {
+		t.Fatalf("unprotected break_glass into prod: %d %s", res.status, res.body)
+	}
+	if res := create(asPipeline("77"), "staging", "seed"); res.status != 403 || errCode(t, res) != "protected_ref_required" {
+		t.Fatalf("token without ref_protected: %d %s", res.status, res.body)
+	}
+	if res := create(asPipelineRef("feature/x", false), "prod", "normal"); res.status != 201 {
+		t.Fatalf("unprotected normal request into prod: %d %s", res.status, res.body)
+	}
+	if res := create(asPipelineRef("feature/x", false), "sandbox", "break_glass"); res.status != 201 {
+		t.Fatalf("unprotected ref into sandbox: %d %s", res.status, res.body)
+	}
+	if res := create(asPipelineRef("main", true), "prod", "seed"); res.status != 201 {
+		t.Fatalf("protected ref into prod: %d %s", res.status, res.body)
+	}
+	if res := create(asUser(bob), "prod", "break_glass"); res.status != 201 {
+		t.Fatalf("people are unaffected: %d %s", res.status, res.body)
+	}
+
+	id := cat.addVersion("2.0.0", core.StateApproved)
+	cat.approvals[[2]core.ID{1, id}] = true
+	path := "/versions/" + itoa(int64(id)) + "/promote"
+	if res := e.do(asPipelineRef("feature/x", false), "POST", path, map[string]any{"feed": "staging"}); res.status != 403 ||
+		errCode(t, res) != "protected_ref_required" || cat.approvals[[2]core.ID{2, id}] {
+		t.Fatalf("unprotected promote: %d %s", res.status, res.body)
+	}
+	if res := e.do(asPipelineRef("main", true), "POST", path, map[string]any{"feed": "staging"}); res.status != 200 {
+		t.Fatalf("protected promote: %d %s", res.status, res.body)
+	}
+	d := hook.decisions[len(hook.decisions)-1].Decision
+	if d.CI == nil || d.CI.Ref != "main" || !d.CI.RefProtected || d.CI.ProjectPath != "acme/app" || d.CI.JobID != "10" {
+		t.Fatalf("decision CI = %+v", d.CI)
+	}
+
+	var feeds struct {
+		Items []struct {
+			Name                string `json:"name"`
+			RequireProtectedRef bool   `json:"require_protected_ref"`
+		} `json:"items"`
+	}
+	e.do(asUser(bob), "GET", "/feeds", nil).json(t, &feeds)
+	for _, f := range feeds.Items {
+		if want := f.Name == "staging" || f.Name == "prod"; f.RequireProtectedRef != want {
+			t.Fatalf("feed %s require_protected_ref = %v", f.Name, f.RequireProtectedRef)
+		}
+	}
+}
+
+type pendingPromoter struct {
+	cat *fakeCatalog
+	got []core.Decision
+}
+
+func (p *pendingPromoter) Promote(ctx context.Context, d core.Decision) (approval.PromotionResult, error) {
+	p.got = append(p.got, d)
+	req, err := p.cat.CreateRequest(ctx, core.Request{Requester: d.Decider, Feeds: d.Feeds, Reason: "promotion needs review",
+		Items: []core.RequestItem{{VersionID: d.VersionID}}})
+	if err != nil {
+		return approval.PromotionResult{}, err
+	}
+	return approval.PromotionResult{Pending: &req}, nil
+}
+
+func TestPromotePendingReturnsRequest(t *testing.T) {
+	cat, hook := newFakeCatalog(), &recorder{}
+	pp := &pendingPromoter{cat: cat}
+	e := newEnvWith(t, Options{Catalog: cat, Hooks: hook, Promoter: pp})
+	id := cat.addVersion("1.0.0", core.StateApproved)
+	cat.approvals[[2]core.ID{1, id}] = true
+	res := e.do(asUser(carol), "POST", "/versions/"+itoa(int64(id))+"/promote", map[string]any{"feed": "staging", "reason": "soaked"})
+	if res.status != http.StatusAccepted {
+		t.Fatalf("pending promote: %d %s", res.status, res.body)
+	}
+	var out reqOut
+	res.json(t, &out)
+	if len(out.Feeds) != 1 || out.Feeds[0] != "staging" || len(out.Items) != 1 || cat.approvals[[2]core.ID{2, id}] {
+		t.Fatalf("pending request %s", res.body)
+	}
+	if len(pp.got) != 1 || pp.got[0].SourceFeed != "sandbox" || pp.got[0].CI != nil || len(hook.decisions) != 0 {
+		t.Fatalf("promoter got %+v hooks %+v", pp.got, hook.decisions)
+	}
+}
+
+func TestRevokerGroup(t *testing.T) {
+	revoker := core.Principal{Subject: "oidc:sec", Groups: []string{"incident"}}
+	setup := func(t *testing.T) (*fakeCatalog, *env, core.ID) {
+		cat := newFakeCatalog()
+		e := newEnvWith(t, Options{Catalog: cat, Hooks: &recorder{}, RevokerGroups: []string{"incident"}})
+		id := cat.addVersion("1.0.0", core.StateApproved)
+		cat.approvals[[2]core.ID{1, id}] = true
+		cat.approvals[[2]core.ID{3, id}] = true
+		return cat, e, id
+	}
+
+	t.Run("revokes across feeds", func(t *testing.T) {
+		cat, e, id := setup(t)
+		path := "/versions/" + itoa(int64(id)) + "/revoke"
+		if res := e.do(asUser(revoker), "POST", path, map[string]string{"reason": ""}, true); res.status != 400 {
+			t.Fatalf("reason still required: %d", res.status)
+		}
+		if res := e.do(asUser(revoker), "POST", path, map[string]string{"reason": "CVE-2026-9 incident"}); res.status != 200 {
+			t.Fatalf("revoker revoke: %d %s", res.status, res.body)
+		}
+		if cat.versions[id].State != core.StateRevoked {
+			t.Fatal("not revoked")
+		}
+	})
+
+	t.Run("cannot approve or promote", func(t *testing.T) {
+		cat, e, _ := setup(t)
+		cat.addVersion("2.0.0", core.StateNeedsReview)
+		res := e.do(asUser(alice), "POST", "/requests", map[string]any{"items": []any{ref("2.0.0")}, "feeds": []string{"sandbox"}})
+		var r reqOut
+		res.json(t, &r)
+		if res := e.do(asUser(revoker), "POST", "/requests/"+itoa(r.ID)+"/decision", map[string]any{"kind": "approve", "reason": "x"}); res.status != 403 {
+			t.Fatalf("revoker approve: %d %s", res.status, res.body)
+		}
+		id := cat.addVersion("3.0.0", core.StateApproved)
+		cat.approvals[[2]core.ID{1, id}] = true
+		if res := e.do(asUser(revoker), "POST", "/versions/"+itoa(int64(id))+"/promote", map[string]any{"feed": "staging"}); res.status != 403 {
+			t.Fatalf("revoker promote: %d %s", res.status, res.body)
+		}
+	})
+
+	t.Run("non-revoker still needs every active feed", func(t *testing.T) {
+		_, e, id := setup(t)
+		if res := e.do(asUser(alice), "POST", "/versions/"+itoa(int64(id))+"/revoke", map[string]string{"reason": "x"}); res.status != 403 {
+			t.Fatalf("prod-only approver: %d %s", res.status, res.body)
+		}
+	})
+}

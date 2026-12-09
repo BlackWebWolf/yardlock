@@ -131,7 +131,7 @@ func (p *Pipeline) apply(ctx context.Context, req core.Request, item core.Reques
 		merged.Kind = core.OutcomeAutoApprove
 	case allApprove:
 		merged.Kind = core.OutcomeNeedsReview
-		merged.Reasons = append(merged.Reasons, "auto-approve refused: scans missing, failed or errored")
+		merged.Reasons = append(merged.Reasons, "auto-approve refused: scans missing or not all pass")
 		merged.RuleIDs = append(merged.RuleIDs, "pipeline.scan-guard")
 	case allReject:
 		merged.Kind = core.OutcomeReject

@@ -18,11 +18,13 @@ func buildAuth(
 	sessions auth.SessionStore, approverFeeds func(context.Context, core.Principal) ([]string, error),
 ) (*auth.Routes, error) {
 	a := &auth.Authenticator{Tokens: tokens}
-	rt := &auth.Routes{Auth: a, PublicOrigin: cfg.PublicURL, AdminGroups: cfg.AdminGroups, ApproverFeeds: approverFeeds}
+	rt := &auth.Routes{
+		Auth: a, PublicOrigin: cfg.PublicURL, AdminGroups: cfg.AdminGroups, ApproverFeeds: approverFeeds, RevokerGroups: cfg.RevokerGroups,
+	}
 
 	if cfg.CIJWTIssuer != "" {
 		v, err := auth.NewJWTVerifier(auth.JWTConfig{
-			Issuer: cfg.CIJWTIssuer, Audience: cfg.CIJWTAudience, Namespaces: cfg.CIJWTNamespaces,
+			Issuer: cfg.CIJWTIssuer, Audience: cfg.CIJWTAudience, Namespaces: cfg.CIJWTNamespaces, Groups: cfg.CIJWTGroups,
 		})
 		if err != nil {
 			return nil, err

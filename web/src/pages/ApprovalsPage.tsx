@@ -5,6 +5,7 @@ import {
   approvalQueue,
   listFeeds,
   promotableVersions,
+  promoteNotice,
   promoteVersion,
   type PromotableVersion,
   type QueueItem,
@@ -73,8 +74,7 @@ export function ApprovalsPage() {
 
   const promote = async (versionId: number, feed: string, label: string) => {
     try {
-      await promoteVersion(versionId, feed)
-      finish(`${label} promoted to ${feed}.`)
+      finish(promoteNotice(label, feed, await promoteVersion(versionId, feed)))
     } catch (err) {
       finish(err instanceof ApiError ? `Promotion failed: ${err.message}` : 'Promotion failed.')
     }

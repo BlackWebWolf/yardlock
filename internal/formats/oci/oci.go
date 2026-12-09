@@ -33,6 +33,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/types"
 
 	"github.com/BlackWebWolf/yardlock/internal/core"
+	"github.com/BlackWebWolf/yardlock/internal/formats/blocked"
 )
 
 const (
@@ -53,10 +54,19 @@ func WithPresign(ttl time.Duration) Option { return func(a *Adapter) { a.presign
 
 func WithLogger(l *slog.Logger) Option { return func(a *Adapter) { a.log = l } }
 
+// WithMode selects blocked.Enforce (default) or blocked.Shadow. Shadow needs WithUpstream: unapproved
+// images are fetched through the pinning path, served from quarantine and recorded as would-block.
+func WithMode(m blocked.Mode) Option { return func(a *Adapter) { a.mode = m } }
+
+// WithBaseURL is Yardlock's public URL, used for request URLs when AdapterDeps.RequestURL is nil.
+func WithBaseURL(u string) Option { return func(a *Adapter) { a.baseURL = u } }
+
 type Adapter struct {
 	deps       core.AdapterDeps
 	tags       TagSource
 	presignTTL time.Duration
+	mode       blocked.Mode
+	baseURL    string
 	log        *slog.Logger
 	up         *Upstream
 	fetcher    Fetcher
@@ -98,6 +108,14 @@ func (*Adapter) NotFound(w http.ResponseWriter, _ *http.Request, _ core.VersionK
 	writeError(w, http.StatusNotFound, "MANIFEST_UNKNOWN", "not approved in this feed", requestURL)
 }
 
+func (a *Adapter) shadow() bool { return a.mode.IsShadow() && a.up != nil && a.fetcher != nil }
+
+// refuse answers a not-approved request with the request URL in the message and records it.
+func (a *Adapter) refuse(w http.ResponseWriter, r *http.Request, feed string, ref core.PackageRef, version, code, msg string) {
+	blocked.Log(r.Context(), a.deps.Catalog, a.log, a.deps.Now(), feed, core.VersionKey{Ref: ref, Version: version}, false)
+	writeError(w, http.StatusNotFound, code, msg, a.requestURL(feed, ref, version))
+}
+
 type ociError struct {
 	Code    string         `json:"code"`
 	Message string         `json:"message"`
@@ -107,6 +125,7 @@ type ociError struct {
 func writeError(w http.ResponseWriter, status int, code, msg, requestURL string) {
 	e := ociError{Code: code, Message: msg}
 	if requestURL != "" {
+		e.Message += "; request it at " + requestURL
 		e.Detail = map[string]any{"request_url": requestURL}
 		w.Header().Set("X-Yardlock-Request-URL", requestURL)
 	}
@@ -207,10 +226,14 @@ func (a *Adapter) fail(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 func (a *Adapter) requestURL(feed string, ref core.PackageRef, version string) string {
-	if a.deps.RequestURL == nil {
+	k := core.VersionKey{Ref: ref, Version: version}
+	if a.deps.RequestURL != nil {
+		return a.deps.RequestURL(feed, k)
+	}
+	if a.baseURL == "" {
 		return ""
 	}
-	return a.deps.RequestURL(feed, core.VersionKey{Ref: ref, Version: version})
+	return blocked.RequestURL(a.baseURL, feed, k)
 }
 
 // repo resolves a client name to its package; it writes the error response when absent.
@@ -223,7 +246,7 @@ func (a *Adapter) repo(w http.ResponseWriter, r *http.Request, feed core.Feed, n
 	pkg, err := a.deps.Catalog.GetPackage(r.Context(), ociRef(canon))
 	switch {
 	case errors.Is(err, core.ErrNotFound):
-		writeError(w, http.StatusNotFound, "NAME_UNKNOWN", "repository not approved in this feed", a.requestURL(feed.Name, ociRef(canon), reference))
+		a.refuse(w, r, feed.Name, ociRef(canon), reference, "NAME_UNKNOWN", "repository not approved in this feed")
 		return core.Package{}, false
 	case err != nil:
 		a.fail(w, r, err)
@@ -234,6 +257,39 @@ func (a *Adapter) repo(w http.ResponseWriter, r *http.Request, feed core.Feed, n
 
 func (a *Adapter) approved(ctx context.Context, feed string, pkgID core.ID) ([]core.Version, error) {
 	return a.deps.Catalog.ApprovedVersions(ctx, feed, pkgID, a.deps.Now())
+}
+
+// servable is approved(), widened in shadow mode to every version that was not rejected or revoked.
+func (a *Adapter) servable(ctx context.Context, feed string, pkgID core.ID) ([]core.Version, error) {
+	if !a.shadow() {
+		return a.approved(ctx, feed, pkgID)
+	}
+	var out []core.Version
+	cursor := ""
+	for {
+		vs, next, err := a.deps.Catalog.ListVersions(ctx, core.VersionFilter{PackageID: pkgID, Page: core.Page{Limit: 200, Cursor: cursor}})
+		if err != nil {
+			return nil, err
+		}
+		for _, v := range vs {
+			if !blocked.Denied(v.State) {
+				out = append(out, v)
+			}
+		}
+		if next == "" {
+			return out, nil
+		}
+		cursor = next
+	}
+}
+
+// blobGet reads a blob from the approved zone, and in shadow mode from quarantine.
+func (a *Adapter) blobGet(ctx context.Context, d core.Digest) (io.ReadCloser, core.BlobInfo, error) {
+	rc, info, err := a.deps.Blobs.Get(ctx, core.ZoneApproved, d)
+	if errors.Is(err, core.ErrNotFound) && a.shadow() {
+		return a.deps.Blobs.Get(ctx, core.ZoneQuarantine, d)
+	}
+	return rc, info, err
 }
 
 // paginate applies the n and last query parameters to a sorted copy of items.
@@ -285,7 +341,7 @@ func (a *Adapter) tagList(w http.ResponseWriter, r *http.Request, feed core.Feed
 		return
 	}
 	if len(approved) == 0 {
-		writeError(w, http.StatusNotFound, "NAME_UNKNOWN", "no approved images", a.requestURL(feed.Name, pkg.Ref, ""))
+		a.refuse(w, r, feed.Name, pkg.Ref, "", "NAME_UNKNOWN", "no approved images")
 		return
 	}
 	ids := map[core.ID]bool{}
@@ -364,7 +420,7 @@ type view struct {
 }
 
 func (a *Adapter) newView(ctx context.Context, feed string, pkg core.Package) (*view, error) {
-	vs, err := a.approved(ctx, feed, pkg.ID)
+	vs, err := a.servable(ctx, feed, pkg.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -408,7 +464,7 @@ func (v *view) walk(ctx context.Context, d core.Digest, mt string, depth int) er
 	if !types.MediaType(mt).IsIndex() || depth >= maxIndexDepth {
 		return nil
 	}
-	rc, _, err := v.a.deps.Blobs.Get(ctx, core.ZoneApproved, d)
+	rc, _, err := v.a.blobGet(ctx, d)
 	if errors.Is(err, core.ErrNotFound) {
 		return nil
 	}
@@ -481,6 +537,18 @@ func (a *Adapter) manifest(w http.ResponseWriter, r *http.Request, feed core.Fee
 		writeError(w, http.StatusBadRequest, "MANIFEST_INVALID", "invalid reference", "")
 		return
 	}
+	wouldBlock := false
+	if a.shadow() {
+		var err error
+		if wouldBlock, err = a.shadowEnsure(ctx, feed.Name, name, reference); err != nil {
+			if errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrUpstream) {
+				writeError(w, http.StatusNotFound, "MANIFEST_UNKNOWN", "manifest not available upstream", "")
+				return
+			}
+			a.fail(w, r, err)
+			return
+		}
+	}
 	pkg, ok := a.repo(w, r, feed, name, reference)
 	if !ok {
 		return
@@ -494,7 +562,7 @@ func (a *Adapter) manifest(w http.ResponseWriter, r *http.Request, feed core.Fee
 		if known.ID != 0 && r.Method == http.MethodGet {
 			a.logPull(ctx, feed.Name, known, false)
 		}
-		writeError(w, http.StatusNotFound, "MANIFEST_UNKNOWN", "manifest not approved in this feed", a.requestURL(feed.Name, pkg.Ref, version))
+		a.refuse(w, r, feed.Name, pkg.Ref, version, "MANIFEST_UNKNOWN", "manifest not approved in this feed")
 	}
 
 	var digest core.Digest
@@ -534,7 +602,7 @@ func (a *Adapter) manifest(w http.ResponseWriter, r *http.Request, feed core.Fee
 			return
 		}
 	}
-	rc, info, err := a.deps.Blobs.Get(ctx, core.ZoneApproved, digest)
+	rc, info, err := a.blobGet(ctx, digest)
 	if errors.Is(err, core.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "MANIFEST_UNKNOWN", "manifest not yet promoted", "")
 		return
@@ -557,6 +625,9 @@ func (a *Adapter) manifest(w http.ResponseWriter, r *http.Request, feed core.Fee
 		_, _ = io.Copy(w, rc)
 		if known.ID != 0 {
 			a.logPull(ctx, feed.Name, known, true)
+		}
+		if wouldBlock {
+			blocked.Log(ctx, a.deps.Catalog, a.log, a.deps.Now(), feed.Name, core.VersionKey{Ref: pkg.Ref, Version: reference}, true)
 		}
 	}
 }
@@ -581,7 +652,7 @@ func (a *Adapter) blob(w http.ResponseWriter, r *http.Request, feed core.Feed, n
 		a.fail(w, r, err)
 		return
 	} else if !ok {
-		writeError(w, http.StatusNotFound, "BLOB_UNKNOWN", "blob not part of an approved image", a.requestURL(feed.Name, pkg.Ref, string(d)))
+		a.refuse(w, r, feed.Name, pkg.Ref, string(d), "BLOB_UNKNOWN", "blob not part of an approved image")
 		return
 	}
 	if a.presignTTL > 0 && r.Method == http.MethodGet {
@@ -591,7 +662,7 @@ func (a *Adapter) blob(w http.ResponseWriter, r *http.Request, feed core.Feed, n
 			return
 		}
 	}
-	rc, info, err := a.deps.Blobs.Get(ctx, core.ZoneApproved, d)
+	rc, info, err := a.blobGet(ctx, d)
 	if errors.Is(err, core.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "BLOB_UNKNOWN", "blob not yet promoted", "")
 		return
@@ -613,4 +684,48 @@ func (a *Adapter) blob(w http.ResponseWriter, r *http.Request, feed core.Feed, n
 	if r.Method == http.MethodGet {
 		_, _ = io.Copy(w, rc)
 	}
+}
+
+// shadowEnsure pins an unapproved image through FetchUpstream when it is not in the catalog yet and
+// reports whether the request would be blocked in enforce mode.
+func (a *Adapter) shadowEnsure(ctx context.Context, feed, name, reference string) (bool, error) {
+	canon, ok := canonicalName(name)
+	if !ok {
+		return false, nil
+	}
+	ref := ociRef(canon)
+	var known core.Version
+	pkg, err := a.deps.Catalog.GetPackage(ctx, ref)
+	switch {
+	case err == nil:
+		if d, isDigest := parseDigest(reference); isDigest {
+			known, err = a.deps.Catalog.GetVersion(ctx, core.VersionKey{Ref: ref, Version: string(d)})
+		} else {
+			known, err = a.deps.Catalog.ResolveAlias(ctx, pkg.ID, reference)
+		}
+		if err != nil && !errors.Is(err, core.ErrNotFound) {
+			return false, err
+		}
+	case !errors.Is(err, core.ErrNotFound):
+		return false, err
+	}
+	if known.ID != 0 {
+		if blocked.Denied(known.State) {
+			return false, nil
+		}
+		approved, err := a.approved(ctx, feed, pkg.ID)
+		if err != nil {
+			return false, err
+		}
+		if slices.ContainsFunc(approved, func(v core.Version) bool { return v.ID == known.ID }) {
+			return false, nil
+		}
+		if files, err := a.deps.Catalog.ListFiles(ctx, known.ID); err != nil || len(files) > 0 {
+			return err == nil, err
+		}
+	}
+	if _, err := a.FetchUpstream(ctx, core.VersionKey{Ref: ref, Version: reference}); err != nil {
+		return false, err
+	}
+	return true, nil
 }

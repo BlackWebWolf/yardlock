@@ -6,7 +6,8 @@ Use only when a blocked version must ship now (production outage, security fix) 
 
 - A member of the target feed's approver group (`feeds.approver_groups`; an empty list means nobody can approve, by design). Prod needs a prod approver.
 - Not the requester: `POST /requests/{id}/decision` returns 403 `self_approval` for your own request. Ask a second approver, or have another person file the request.
-- Promotion (`POST /versions/{id}/promote`) is allowed for approvers of the target feed and skips scan and review when the version holds an active approval in the source feed (`promotes_from`: sandbox -> staging -> prod). For an emergency, approve in `sandbox` (no release-age gate), then promote.
+- Promotion (`POST /versions/{id}/promote`) is allowed for approvers of the target feed when the version holds an active approval in the source feed (`promotes_from`: sandbox -> staging -> prod). It does not re-scan, but it re-checks the target feed's release-age gate and policy: if they do not auto-approve, the call returns 202 and files a pending request in the target feed for a second approver. A young emergency version therefore needs a direct approval of a request into the target feed (another approver decides), not a promotion. Promotion never extends the expiry cap of the request that approved the version.
+- Pipelines can promote only into feeds without `require_protected_ref` unless their job runs on a protected ref (403 `protected_ref_required`).
 
 ## Procedure
 
@@ -18,7 +19,7 @@ Use only when a blocked version must ship now (production outage, security fix) 
 
 ## Revert
 
-`POST /versions/{id}/revoke` with `{"reason": "..."}` removes the version from every feed immediately. Revoked is terminal: the same version cannot be re-approved (ADR 0004), so approve a different version or digest if needed. Expiry also removes it (default 365 days prod/staging, 30 days sandbox).
+`POST /versions/{id}/revoke` with `{"reason": "..."}` removes the version from every feed immediately. Approvers of every feed the version is active in may revoke, and so may members of the incident revoker groups (`YARDLOCK_REVOKER_GROUPS`, chart `config.revokerGroups`) in any feed; revokers cannot approve or promote. Revoked is terminal: the same version cannot be re-approved (ADR 0004), so approve a different version or digest if needed. Expiry also removes it (default 365 days prod/staging, 30 days sandbox).
 
 ## Verify the trail
 

@@ -20,6 +20,12 @@ type stubCatalog struct {
 	approved   map[string][]string // feed -> approved version names
 	discovered []string
 	pkgs       map[string]core.ID
+	blocked    []core.BlockedRecord
+}
+
+func (c *stubCatalog) LogBlocked(_ context.Context, b core.BlockedRecord) error {
+	c.blocked = append(c.blocked, b)
+	return nil
 }
 
 func (c *stubCatalog) GetFeed(_ context.Context, name string) (core.Feed, error) {
@@ -180,6 +186,9 @@ func TestHandlerNotFound(t *testing.T) {
 		}
 	}
 	resp, body := f.get(t, "/prod/npm/tiny")
+	if n := len(f.cat.blocked); n == 0 || f.cat.blocked[n-1].Ref.Name != "tiny" || f.cat.blocked[n-1].WouldBlock {
+		t.Fatalf("blocked log = %+v", f.cat.blocked)
+	}
 	if !strings.HasPrefix(resp.Header.Get("X-Yardlock-Request-URL"), "https://yl.example/requests/new?") || !strings.Contains(string(body), "request_url") {
 		t.Fatalf("hint missing: %v %s", resp.Header, body)
 	}

@@ -7,11 +7,11 @@ import { ageLabel, fmtDate } from '../lib/time'
 
 const REQUESTABLE: Version['state'][] = ['discovered', 'rejected', 'expired', 'revoked']
 
-/** Mirrors the server: revoke needs an approved version whose every active feed is one the caller approves. */
+/** Mirrors the server: revoke needs an approved version whose every active feed the caller approves, or a revoker. */
 export function canRevoke(v: VersionRow, me: Me | null): boolean {
   if (!me || v.state !== 'approved') return false
   const active = (v.feeds ?? []).filter((f) => f.active)
-  return active.length > 0 && active.every((f) => me.approver_feeds.includes(f.feed))
+  return active.length > 0 && (me.revoker || active.every((f) => me.approver_feeds.includes(f.feed)))
 }
 
 function FeedStates({ v }: { v: VersionRow }) {

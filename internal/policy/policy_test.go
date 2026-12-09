@@ -88,8 +88,8 @@ func TestStandardPolicy(t *testing.T) {
 			scans: []core.ScanVerdict{pass("trivy")}, want: core.OutcomeHold, rule: "hold-young-release"}),
 		npm(tc{name: "prod patch old clean", feed: "prod", version: "4.17.22", age: 8 * day, approved: []string{"4.17.21"},
 			scans: []core.ScanVerdict{pass("trivy")}, want: core.OutcomeAutoApprove, rule: "patch-minor-clean"}),
-		npm(tc{name: "staging minor with warn", feed: "staging", version: "4.18.0", age: 8 * day, approved: []string{"4.17.21"},
-			scans: []core.ScanVerdict{withSev("osv", core.VerdictWarn, core.SeverityLow)}, want: core.OutcomeAutoApprove, rule: "patch-minor-clean"}),
+		npm(tc{name: "staging minor with warn goes to review", feed: "staging", version: "4.18.0", age: 8 * day, approved: []string{"4.17.21"},
+			scans: []core.ScanVerdict{withSev("osv", core.VerdictWarn, core.SeverityLow)}, want: core.OutcomeNeedsReview, rule: "default"}),
 		npm(tc{name: "major goes to review", feed: "prod", version: "5.0.0", age: 30 * day, approved: []string{"4.17.21"},
 			scans: []core.ScanVerdict{pass("trivy")}, want: core.OutcomeNeedsReview, rule: "default"}),
 		npm(tc{name: "prerelease goes to review", feed: "prod", version: "4.17.22-rc.1", age: 30 * day, approved: []string{"4.17.21"},
@@ -209,6 +209,30 @@ default: {action: review}
 	}
 }
 
+func TestScanFailRejectsUnderAnyRule(t *testing.T) {
+	rs, errs := Compile([]byte(`
+rules:
+  - {id: wait, when: {package: [held]}, action: hold, hold_for: 1h}
+default: {action: review}
+`))
+	if errs != nil {
+		t.Fatal(errs)
+	}
+	eng := NewEngine(rs, Options{})
+	for _, name := range []string{"held", "other"} {
+		out, err := eng.Evaluate(t.Context(), core.PolicyInput{
+			Version: core.Version{Ref: core.PackageRef{Format: core.FormatNPM, Name: name}, Name: "1.0.0"},
+			Feed:    feeds["prod"], Now: now, Scans: []core.ScanVerdict{pass("a"), {Scanner: "b", Status: core.VerdictFail}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out.Kind != core.OutcomeReject || out.Until != nil || !slices.Contains(out.RuleIDs, InvariantScanFail) {
+			t.Fatalf("%s: got %+v", name, out)
+		}
+	}
+}
+
 func TestInvariantsOverEveryAutoApproveRule(t *testing.T) {
 	rs, errs := Compile([]byte(`
 rules:
@@ -230,9 +254,11 @@ default: {action: auto-approve}
 		want  core.OutcomeKind
 		id    string
 	}{
-		{"fail among passes", core.StateQuarantined, []core.ScanVerdict{pass("a"), {Scanner: "b", Status: core.VerdictFail}}, core.OutcomeNeedsReview, InvariantScanFail},
+		{"fail among passes", core.StateQuarantined, []core.ScanVerdict{pass("a"), {Scanner: "b", Status: core.VerdictFail}}, core.OutcomeReject, InvariantScanFail},
+		{"warn", core.StateQuarantined, []core.ScanVerdict{pass("a"), {Scanner: "b", Status: core.VerdictWarn}}, core.OutcomeNeedsReview, InvariantScanWarn},
 		{"missing", core.StateQuarantined, nil, core.OutcomeNeedsReview, InvariantScanMissing},
 		{"error", core.StateQuarantined, []core.ScanVerdict{{Scanner: "a", Status: core.VerdictError}}, core.OutcomeNeedsReview, InvariantScanError},
+		{"error and warn", core.StateQuarantined, []core.ScanVerdict{{Scanner: "a", Status: core.VerdictWarn}, {Scanner: "b", Status: core.VerdictError}}, core.OutcomeNeedsReview, InvariantScanError},
 		{"revoked", core.StateRevoked, []core.ScanVerdict{pass("a")}, core.OutcomeReject, InvariantRevoked},
 		{"clean", core.StateQuarantined, []core.ScanVerdict{pass("a")}, core.OutcomeAutoApprove, "yolo"},
 	}

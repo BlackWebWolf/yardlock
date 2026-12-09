@@ -266,17 +266,24 @@ func (c *Catalog) Promote(ctx context.Context, d core.Decision) (core.Decision, 
 			DecisionID: d.ID, ApprovedAt: now, PromotedFrom: &source.ID}); err != nil {
 			return err
 		}
-		var expires *time.Time
-		if target.DefaultApprovalTTL > 0 {
-			t := now.Add(target.DefaultApprovalTTL)
-			expires = &t
+		expires := core.DefaultExpiry(now, []core.Feed{target})
+		capAt, err := requestExpiryCap(ctx, tx, v.ID)
+		if err != nil {
+			return err
+		}
+		if capAt != nil && (expires == nil || capAt.Before(*expires)) {
+			expires = capAt
 		}
 		if _, err := tx.Exec(ctx, `UPDATE versions SET expires_at = $2 WHERE id = $1`, v.ID, expires); err != nil {
 			return err
 		}
 		d.Kind, d.DecidedAt, d.RequestItemID, d.ExpiresAt = core.DecisionPromotion, now, 0, nil
-		return c.emit(ctx, tx, now, d.Decider.Subject, "version.promote", versionSubject(v), map[string]any{
-			"from": source.Name, "to": target.Name, "decision_id": int64(d.ID), "reason": d.Reason, "expires_at": expiryString(expires)})
+		data := map[string]any{"from": source.Name, "to": target.Name, "decision_id": int64(d.ID), "reason": d.Reason,
+			"expires_at": expiryString(expires)}
+		if d.CI != nil {
+			data["ci"] = ciData(*d.CI)
+		}
+		return c.emit(ctx, tx, now, d.Decider.Subject, "version.promote", versionSubject(v), data)
 	})
 	if err != nil {
 		return core.Decision{}, err
@@ -289,4 +296,9 @@ func expiryString(t *time.Time) any {
 		return nil
 	}
 	return t.UTC().Format(time.RFC3339Nano)
+}
+
+func ciData(ci core.CIContext) map[string]any {
+	return map[string]any{"project_path": ci.ProjectPath, "pipeline_id": ci.PipelineID, "job_id": ci.JobID,
+		"ref": ci.Ref, "ref_type": ci.RefType, "ref_protected": ci.RefProtected}
 }

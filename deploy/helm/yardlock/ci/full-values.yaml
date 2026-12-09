@@ -9,7 +9,9 @@ config:
   oci: {endpoints: {docker.io: mirror.internal:5000}, platforms: [linux/amd64]}
   scan: {trustedKeys: [0000000000000000000000000000000000000000000000000000000000000000]}
   oidc: {issuer: "https://idp.example.com", clientId: yardlock}
-  ciJwt: {issuer: "https://ci.example.com", audience: yardlock, namespaces: [platform]}
+  ciJwt: {issuer: "https://ci.example.com", audience: yardlock, namespaces: [platform], groups: [ci-promoters]}
+  requireProtectedRefFeeds: [staging, prod]
+  revokerGroups: [security-incident]
   auditGroups: [auditor]
   adminGroups: [admin]
   session: {ttl: 10h, idleTimeout: 30m, groupRecheck: 2m}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"slices"
 
 	"github.com/BlackWebWolf/yardlock/internal/core"
 )
@@ -87,6 +88,8 @@ type Routes struct {
 	AdminGroups []string
 	// ApproverFeeds lists feeds the principal may approve into; nil means none.
 	ApproverFeeds func(ctx context.Context, p core.Principal) ([]string, error)
+	// RevokerGroups may revoke in any feed (F23); /me reports membership as "revoker".
+	RevokerGroups []string
 }
 
 func method(m string, h http.HandlerFunc) http.Handler {
@@ -153,5 +156,6 @@ func (rt *Routes) me(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"subject": p.Subject, "display": p.Display, "kind": string(p.Kind),
 		"groups": append([]string{}, p.Groups...), "approver_feeds": feeds,
+		"revoker": p.Kind != core.PrincipalPipeline && slices.ContainsFunc(rt.RevokerGroups, func(g string) bool { return slices.Contains(p.Groups, g) }),
 	})
 }

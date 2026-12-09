@@ -188,10 +188,19 @@ export async function addComment(id: number, body: string) {
   return unwrap(await client.POST('/requests/{id}/comments', { params: { path: { id } }, body: { body }, headers: CSRF }))
 }
 
-export async function promoteVersion(id: number, feed: string, reason?: string) {
-  return unwrap(
-    await client.POST('/versions/{id}/promote', { params: { path: { id } }, body: { feed, reason }, headers: CSRF }),
-  )
+/** A promotion the target feed's policy or release-age gate does not approve comes back (202) as a review request. */
+export type PromoteResult = { pending: false } | { pending: true; request: RequestDetail }
+
+export async function promoteVersion(id: number, feed: string, reason?: string): Promise<PromoteResult> {
+  const res = await client.POST('/versions/{id}/promote', { params: { path: { id } }, body: { feed, reason }, headers: CSRF })
+  const data = unwrap(res)
+  return res.response.status === 202 ? { pending: true, request: data as RequestDetail } : { pending: false }
+}
+
+export function promoteNotice(label: string, feed: string, r: PromoteResult): string {
+  return r.pending
+    ? `${label} needs review before entering ${feed}: sent as request #${r.request.id}.`
+    : `${label} promoted to ${feed}.`
 }
 
 export async function listFeeds(signal?: AbortSignal) {

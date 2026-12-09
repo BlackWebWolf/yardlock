@@ -4,7 +4,7 @@ const NOW = new Date('2026-12-08T12:00:00Z')
 const AWS = '/packages/terraform/hashicorp%2Faws'
 
 /** The mock world lives in sessionStorage, so switching user = set the session value and reload. */
-async function signInAs(page: Page, user: 'alice' | 'bob' | 'carol', path: string) {
+async function signInAs(page: Page, user: 'alice' | 'bob' | 'carol' | 'sec', path: string) {
   await page.clock.setFixedTime(NOW)
   await page.goto('/')
   await page.evaluate((u) => sessionStorage.setItem('yardlock_mock_session', u), user)
@@ -212,4 +212,17 @@ test('the approver queue and promotable list come from the dedicated endpoints',
   expect(calls).toContain('/api/v1/approvals/queue')
   expect(calls).toContain('/api/v1/approvals/promotable')
   expect(calls).not.toContain('/api/v1/requests')
+})
+
+test('an incident revoker revokes in any feed without approving anywhere', async ({ page }) => {
+  await signInAs(page, 'sec', AWS)
+  const revoke = page.getByRole('button', { name: 'Revoke version 5.79.0' }) // infra feed
+  await revoke.click()
+  const dialog = page.getByRole('dialog', { name: 'Revoke 5.79.0' })
+  await dialog.getByLabel('Reason (required)').fill('Incident INC-42')
+  await dialog.getByRole('button', { name: 'Revoke version' }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'revoked' })).toHaveText('Version 5.79.0 revoked.')
+  await page.goto('/requests/101')
+  await expect(page.getByRole('heading', { name: 'Request #101' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /^Decide/ })).toHaveCount(0)
 })

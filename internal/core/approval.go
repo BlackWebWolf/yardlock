@@ -74,9 +74,7 @@ func LatestVerdicts(scans []ScanVerdict) []ScanVerdict {
 	return out
 }
 
-// AutoApproveAllowed re-asserts the policy guarantee: never approve without a verdict, or past a fail or error.
+// AutoApproveAllowed re-asserts the policy guarantee (ADR 0006, F10): only an all-pass set of verdicts auto-approves.
 func AutoApproveAllowed(verdicts []ScanVerdict) bool {
-	return len(verdicts) > 0 && !slices.ContainsFunc(verdicts, func(s ScanVerdict) bool {
-		return s.Status != VerdictPass && s.Status != VerdictWarn
-	})
+	return len(verdicts) > 0 && !slices.ContainsFunc(verdicts, func(s ScanVerdict) bool { return s.Status != VerdictPass })
 }

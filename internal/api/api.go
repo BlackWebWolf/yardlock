@@ -16,6 +16,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/BlackWebWolf/yardlock/internal/approval"
 	"github.com/BlackWebWolf/yardlock/internal/auth"
 	"github.com/BlackWebWolf/yardlock/internal/core"
 )
@@ -64,6 +65,17 @@ type Options struct {
 	Notifier core.Notifier
 	// Queries backs /requests?feed=, /approvals/queue and /approvals/promotable; nil = Catalog when it implements Queries.
 	Queries Queries
+	// Promoter gates promotions on the target feed (F09); nil = Catalog.Promote without the gate.
+	Promoter Promoter
+	// ProtectedRefFeeds accept pipelines only from protected refs (F05).
+	ProtectedRefFeeds []string
+	// RevokerGroups may revoke in any feed without approving anywhere (F23).
+	RevokerGroups []string
+}
+
+// Promoter is satisfied by *approval.Promotions.
+type Promoter interface {
+	Promote(ctx context.Context, d core.Decision) (approval.PromotionResult, error)
 }
 
 type API struct {
@@ -78,10 +90,15 @@ type API struct {
 	auditGroups []string
 	notifier    core.Notifier
 	queries     Queries
+
+	promoter          Promoter
+	protectedRefFeeds []string
+	revokerGroups     []string
 }
 
 func New(o Options) *API {
-	a := &API{cat: o.Catalog, flow: o.Flow, hooks: o.Hooks, log: o.Logger, now: o.Now, verify: o.VerifyScan, audit: o.Audit, auditGroups: o.AuditGroups, notifier: o.Notifier, queries: o.Queries}
+	a := &API{cat: o.Catalog, flow: o.Flow, hooks: o.Hooks, log: o.Logger, now: o.Now, verify: o.VerifyScan, audit: o.Audit, auditGroups: o.AuditGroups,
+		notifier: o.Notifier, queries: o.Queries, promoter: o.Promoter, protectedRefFeeds: o.ProtectedRefFeeds, revokerGroups: o.RevokerGroups}
 	if a.flow == nil {
 		a.flow, _ = o.Catalog.(core.ApprovalFlow)
 	}
@@ -253,6 +270,36 @@ func pathID(r *http.Request) (core.ID, error) {
 
 func isApprover(p core.Principal, f core.Feed) bool {
 	return slices.ContainsFunc(f.ApproverGroups, func(g string) bool { return slices.Contains(p.Groups, g) })
+}
+
+func (a *API) isRevoker(p core.Principal) bool {
+	return slices.ContainsFunc(a.revokerGroups, func(g string) bool { return slices.Contains(p.Groups, g) })
+}
+
+// requireProtectedRef refuses pipelines from unprotected refs on the protected-ref feeds (F05). Only
+// GitLab's ref_protected="true" counts; a token without the claim is unprotected.
+func (a *API) requireProtectedRef(r *http.Request, p core.Principal, feeds []string) error {
+	if p.Kind != core.PrincipalPipeline {
+		return nil
+	}
+	if info, ok := auth.PipelineFrom(r.Context()); ok && info.RefProtected {
+		return nil
+	}
+	for _, f := range feeds {
+		if slices.Contains(a.protectedRefFeeds, f) {
+			return &apiError{http.StatusForbidden, "protected_ref_required", "feed " + f + " accepts pipelines only from protected refs"}
+		}
+	}
+	return nil
+}
+
+func ciContext(r *http.Request) *core.CIContext {
+	info, ok := auth.PipelineFrom(r.Context())
+	if !ok {
+		return nil
+	}
+	return &core.CIContext{ProjectPath: info.ProjectPath, PipelineID: info.PipelineID, JobID: info.JobID,
+		Ref: info.Ref, RefType: info.RefType, RefProtected: info.RefProtected}
 }
 
 // requireApprover fails closed: a feed with no approver groups admits nobody.

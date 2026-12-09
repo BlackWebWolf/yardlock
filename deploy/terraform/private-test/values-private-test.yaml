@@ -1,0 +1,73 @@
+# Private test install: single k3s node (t4g.medium), reachable only on the tailnet.
+# helm install order: -f values-private-test.yaml -f values-infra.yaml -f values-keys.yaml
+#   values-infra.yaml = `terraform output -raw helm_values_infra` (images by digest, buckets, CIDRs, public URL)
+#   values-keys.yaml  = /etc/yardlock/values-keys.yaml from bootstrap/render-secrets.sh (public keys)
+
+image:
+  pullPolicy: IfNotPresent
+imagePullSecrets: []          # GHCR packages public; add [{name: ghcr}] if they are private
+
+config:
+  logLevel: info
+  blobBackend: s3
+  s3:
+    endpoint: ""              # AWS S3 via the VPC gateway endpoint
+  # No vuln-DB mirror image exists yet: vulnDb runs the scanner image with `version` (no-op), so
+  # trivy/osv have no offline DB and stay disabled. Scanning = integrity + npm heuristics only.
+  scan:
+    scanners: [integrity, npm-heuristics]
+  database:
+    manageRoles: true         # `yardlock migrate` creates yardlock_{gateway,jobs,scan,audit} as yardlock_owner
+    setPasswords: true
+  auditAnchor:
+    # Leave empty: a per-object retention is COMPLIANCE mode, which nobody (not even root) can
+    # remove before it expires. The bucket default (GOVERNANCE, 7 days) applies instead.
+    retention: ""
+  # UI login is off here (no oidc.issuer). To enable it, the IdP client must allow the refresh_token grant and
+  # the offline_access scope (config.oidc.scopes defaults to include it): sessions are server-side and group
+  # membership is re-read with the refresh token; a login without one is refused. Needs the existing
+  # yardlock-session secret only; no new secret.
+  adminGroups: []             # groups allowed to POST /api/v1/admin/sessions/revoke
+  extraEnv:
+    # Gateway/jobs must never fetch from the VPC, the pod/service networks or the tailnet (defaults
+    # already deny RFC 1918 + 100.64/10; listed so the intent survives a default change).
+    - {name: YARDLOCK_UPSTREAM_DENY_CIDRS, value: "10.42.0.0/16,10.43.0.0/16,10.70.0.0/16,100.64.0.0/10"}
+
+secrets:
+  apiTokens: {name: yardlock-tokens, key: tokens.json}
+
+worker:
+  replicas: 1
+  vulnDbArgs: ["version"]
+  resources:
+    requests: {cpu: 250m, memory: 512Mi, ephemeral-storage: 1Gi}
+    limits: {cpu: "1", memory: 1536Mi, ephemeral-storage: 4Gi}
+  pdb:
+    enabled: false            # one replica on one node: a PDB would only block drains
+
+gateway:
+  replicas: 1
+  autoscaling:
+    enabled: false
+  pdb:
+    enabled: false
+  resources:
+    requests: {cpu: 200m, memory: 256Mi, ephemeral-storage: 256Mi}
+    limits: {memory: 768Mi, ephemeral-storage: 1Gi}
+  ingress:
+    enabled: true
+    className: traefik        # bundled with k3s; ServiceLB binds :80/:443 on the host, SG admits nothing
+    annotations:
+      traefik.ingress.kubernetes.io/router.entrypoints: websecure
+      traefik.ingress.kubernetes.io/router.tls: "true"
+
+jobs:
+  replicas: 1
+
+networkPolicy:
+  enabled: true               # k3s enforces NetworkPolicy (kube-router)
+  ingressController:
+    namespaceLabels: {kubernetes.io/metadata.name: kube-system}   # traefik runs in kube-system on k3s
+  upstreamRegistryCIDRs: [0.0.0.0/0]   # gateway/jobs need public registries; the app-level deny list above still applies
+  vulnDbMirrorCIDRs: []
+  notifyCIDRs: []

@@ -1,0 +1,12 @@
+# Copy to terraform.tfvars (gitignored) and fill in. Nothing here is secret.
+account_id     = "123456789012"         # the `priv` account; provider refuses any other
+tailnet_domain = "tailXXXXXX.ts.net"    # Tailscale admin > DNS > tailnet name
+
+# k3s: sha256sum-arm64.txt (line "k3s-arm64") or sha256sum-amd64.txt (line "k3s") of the k3s_version release.
+k3s_sha256 = ""
+# Tailscale: https://pkgs.tailscale.com/stable/tailscale_<tailscale_version>_<arch>.tgz.sha256
+tailscale_sha256 = ""
+
+# From the release tag, after `cosign verify` (docs/runbooks/private-test.md, Images).
+gateway_image_digest = "sha256:"
+scanner_image_digest = "sha256:"
