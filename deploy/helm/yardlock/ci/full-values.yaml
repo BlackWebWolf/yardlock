@@ -14,6 +14,10 @@ config:
   revokerGroups: [security-incident]
   auditGroups: [auditor]
   feedModes: {sandbox: shadow, staging: enforce}
+  feeds:
+    sandbox: {approver_groups: [sandbox-approvers], default_ttl: 30d, min_release_age: "0", mode: shadow}
+    staging: {approver_groups: [staging-approvers], default_ttl: 365d, min_release_age: 7d, promotes_from: sandbox, require_protected_ref: true}
+    prod: {approver_groups: [prod-approvers], default_ttl: 365d, min_release_age: 7d, promotes_from: staging, require_protected_ref: true}
   adminGroups: [admin]
   session: {ttl: 10h, idleTimeout: 30m, groupRecheck: 2m}
   extraEnv: [{name: FOO, value: bar}]

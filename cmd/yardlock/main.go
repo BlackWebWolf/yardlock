@@ -19,7 +19,7 @@ import (
 var version = "dev"
 
 func usage() string {
-	names := []string{"version", "serve", "migrate [--print-roles]", "worker --role=scan|jobs", "audit verify|anchor", "shadow-report"}
+	names := []string{"version", "serve", "migrate [--print-roles]", "worker --role=scan|jobs", "audit verify|anchor", "shadow-report", "feeds apply|show"}
 	for _, c := range cli.Commands() {
 		names = append(names, c.Name)
 	}
@@ -49,6 +49,8 @@ func run(args []string) int {
 		return auditCmd(args[1:], os.Stdout, os.Stderr)
 	case "shadow-report":
 		return shadowReportCmd(args[1:], os.Stdout, os.Stderr)
+	case "feeds":
+		return feedsCmd(args[1:], os.Stdout, os.Stderr)
 	case "serve":
 		err = serve()
 	case "migrate":

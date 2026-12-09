@@ -166,3 +166,26 @@ func (a *Adapter) FilterMetadata(_ context.Context, _ string, _ core.PackageRef,
 	doc["versions"] = b
 	return json.Marshal(doc)
 }
+
+// Discover records k in the catalog when the upstream registry publishes it, so it can be requested; it
+// downloads nothing (the fetch job does, with signature checks).
+func (a *Adapter) Discover(ctx context.Context, k core.VersionKey) (core.Version, error) {
+	if a.cfg.Upstream == nil {
+		return core.Version{}, fmt.Errorf("%w: %s", core.ErrNotFound, k)
+	}
+	ns, typ, ok := strings.Cut(k.Ref.Name, "/")
+	if !ok || ns == "" || typ == "" || strings.Contains(typ, "/") || k.Version == "" {
+		return core.Version{}, fmt.Errorf("%w: provider %q version %q", core.ErrInvalid, k.Ref.Name, k.Version)
+	}
+	versions, err := a.cfg.Upstream.ListVersions(ctx, ns, typ)
+	if err != nil {
+		return core.Version{}, err
+	}
+	if !slices.ContainsFunc(versions, func(v upstream.VersionInfo) bool { return v.Version == k.Version }) {
+		return core.Version{}, fmt.Errorf("%w: %s is not published upstream", core.ErrNotFound, k)
+	}
+	if _, err := a.discover(ctx, k); err != nil {
+		return core.Version{}, err
+	}
+	return a.deps.Catalog.GetVersion(ctx, k)
+}

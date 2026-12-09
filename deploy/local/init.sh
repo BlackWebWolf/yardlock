@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# init.sh secrets: generate the local secrets once (deploy/local/.state, 0600) and load them into the secrets volume.
+# init.sh ca:      export Caddy's root certificate to .state/ca.crt and give it to the containers.
+# Secret values are never printed.
+. "$(dirname "$0")/lib.sh"
+umask 077
+
+secrets() {
+	mkdir -p "$STATE_DIR"
+	chmod 0700 "$STATE_DIR"
+	if [ ! -s "$STATE_DIR/secrets.tar" ]; then
+		log "generating secrets into $STATE_DIR"
+		docker run --rm -i --network none yardlock-devidp:local gen-secrets <"$LOCAL_DIR/users.json" >"$STATE_DIR/secrets.tar.tmp"
+		mv "$STATE_DIR/secrets.tar.tmp" "$STATE_DIR/secrets.tar"
+		rm -rf "$STATE_DIR/host"
+		tar -xf "$STATE_DIR/secrets.tar" -C "$STATE_DIR" host
+		for f in passwords tokens.env public.env; do mv "$STATE_DIR/host/$f" "$STATE_DIR/$f"; done
+		rmdir "$STATE_DIR/host"
+	fi
+	chmod 0600 "$STATE_DIR"/secrets.tar "$STATE_DIR"/passwords "$STATE_DIR"/tokens.env "$STATE_DIR"/public.env
+	ensure_secrets_volume
+	sum=$(shasum -a 256 "$STATE_DIR/secrets.tar" | cut -d' ' -f1)
+	if [ "$(volsh 'cat /s/.loaded 2>/dev/null || true' </dev/null)" = "$sum" ]; then
+		return 0
+	fi
+	log "loading secrets into volume $SECRETS_VOLUME"
+	volsh '
+		set -e
+		rm -f /s/.loaded
+		find /s -mindepth 1 -maxdepth 1 ! -name ca -exec rm -rf {} +
+		tar -xf - -C /s
+		rm -rf /s/host
+		mkdir -p /s/ca
+		chown -R 70:70 /s/postgres
+		chown -R 65532:65532 /s/migrate /s/gateway /s/jobs /s/scan /s/audit /s/devidp
+		chown -R 1000:1000 /s/clients
+		chown -R 1000:1000 /s/seaweed
+		for d in /s/*; do [ "$d" = /s/ca ] && continue; chmod 0500 "$d"; find "$d" -type f -exec chmod 0400 {} +; done
+		chmod 0755 /s
+		chmod 0555 /s/ca
+	' <"$STATE_DIR/secrets.tar"
+	echo "$sum" | volsh 'cat >/s/.loaded'
+}
+
+ca() {
+	log "exporting the Caddy root certificate"
+	dc exec -T caddy cat /data/caddy/pki/authorities/local/root.crt >"$STATE_DIR/ca.crt.tmp"
+	grep -q 'BEGIN CERTIFICATE' "$STATE_DIR/ca.crt.tmp"
+	mv "$STATE_DIR/ca.crt.tmp" "$STATE_DIR/ca.crt"
+	chmod 0644 "$STATE_DIR/ca.crt"
+	volsh 'set -e; mkdir -p /s/ca; cat >/s/ca/ca.crt.tmp; chmod 0444 /s/ca/ca.crt.tmp; mv /s/ca/ca.crt.tmp /s/ca/ca.crt' <"$STATE_DIR/ca.crt"
+}
+
+case "${1:-}" in
+secrets) secrets ;;
+ca) ca ;;
+*)
+	echo "usage: $0 secrets|ca" >&2
+	exit 2
+	;;
+esac

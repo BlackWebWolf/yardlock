@@ -2,7 +2,7 @@
 
 - [product.md](product.md), [decisions.md](decisions.md), [adr/](adr/): what we build and why.
 - Client setup: [Terraform](clients/terraform.md), [npm](clients/npm.md), [Docker/OCI](clients/docker.md), [raw downloads](clients/raw.md).
-- Runbooks: [break-glass](runbooks/break-glass.md), [digest mismatch](runbooks/digest-mismatch.md), [restore](runbooks/restore.md), [upgrade](runbooks/upgrade.md), [key rotation](runbooks/key-rotation.md), [signing key changed](runbooks/signing-key-changed.md), [private test deployment](runbooks/private-test.md).
+- Runbooks: [break-glass](runbooks/break-glass.md), [digest mismatch](runbooks/digest-mismatch.md), [restore](runbooks/restore.md), [upgrade](runbooks/upgrade.md), [key rotation](runbooks/key-rotation.md), [signing key changed](runbooks/signing-key-changed.md), [private test deployment](runbooks/private-test.md), [local stack](runbooks/local.md).
 
 ## Implementation status
 

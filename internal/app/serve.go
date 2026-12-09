@@ -91,6 +91,9 @@ func (g *Gateway) build(ctx context.Context, o GatewayOptions) error {
 		// Anonymous-only: the token endpoint still needs a signing key, so use an ephemeral one.
 		ociAuth.Key = ephemeralKey()
 	}
+	if err := g.applyFeedsFile(ctx, log); err != nil {
+		return err
+	}
 	if err := g.checkFeedModes(ctx); err != nil {
 		return err
 	}
@@ -106,6 +109,7 @@ func (g *Gateway) build(ctx context.Context, o GatewayOptions) error {
 		Catalog: g.Catalog, Flow: g.Catalog, Hooks: multiHooks(append([]api.Hooks{g.Notifier, pipeline.RequestHook{Queue: g.Queue}}, o.Hooks...)),
 		Logger: log, Now: g.Now, VerifyScan: verifier(trusted), Audit: g.Audit, AuditGroups: cfg.AuditGroups, Notifier: g.Notifier,
 		Promoter: g.promotions(g.Policy, trusted), ProtectedRefFeeds: cfg.ProtectedRefFeeds, RevokerGroups: cfg.RevokerGroups,
+		Discover: g.discover,
 	})
 	var spa http.Handler
 	if cfg.WebDir != "" {
@@ -188,6 +192,24 @@ func (g *Gateway) approverFeeds(ctx context.Context, p core.Principal) ([]string
 		}
 	}
 	return out, nil
+}
+
+type discoverer interface {
+	Discover(ctx context.Context, k core.VersionKey) (core.Version, error)
+}
+
+// discover lets a request name a Terraform or OCI version the catalog has not seen; those formats
+// have no metadata crawl, so a blocked client would otherwise get a request link that cannot be filed.
+func (g *Gateway) discover(ctx context.Context, k core.VersionKey) (core.Version, error) {
+	ad := g.Adapters[k.Ref.Format]
+	if fm, ok := ad.(*feedModeAdapter); ok {
+		ad = fm.FormatAdapter
+	}
+	d, ok := ad.(discoverer)
+	if !ok {
+		return core.Version{}, fmt.Errorf("%w: %s", core.ErrNotFound, k)
+	}
+	return d.Discover(ctx, k)
 }
 
 // promotions is the F09 gate shared by manual (API) and automatic (feed_promote job) promotion.

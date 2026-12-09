@@ -18,4 +18,9 @@ func TestRun(t *testing.T) {
 	if got := run([]string{"shadow-report", "--format", "xml"}); got != 2 {
 		t.Fatalf("shadow-report bad format exit = %d", got)
 	}
+	for _, args := range [][]string{{"feeds"}, {"feeds", "apply"}, {"feeds", "show", "--format", "xml"}, {"feeds", "delete"}} {
+		if got := run(args); got != 2 {
+			t.Fatalf("%v exit = %d", args, got)
+		}
+	}
 }
