@@ -15,6 +15,22 @@ The chart runs a Job as a `pre-install,pre-upgrade` hook (weight -5, `backoffLim
 
 `yardlock migrate` applies the embedded SQL in `migrations/` and the River queue migrations; it is idempotent and runs as the pre-install/pre-upgrade hook (`migrations.args`, default `["migrate"]`).
 
+### Database roles (security review 2026-12, F04/F14)
+
+Each component connects as its own PostgreSQL role: migrate as the schema owner (`secrets.migrateDatabaseDsn` -> `YARDLOCK_DATABASE_DSN_MIGRATE`), the gateway as `yardlock_gateway` (`secrets.databaseDsn` -> `..._GATEWAY`), the jobs worker as `yardlock_jobs` (`secrets.jobsDatabaseDsn` -> `..._JOBS`), the scan worker as `yardlock_scan` (`secrets.scanDatabaseDsn` -> `..._SCAN`) and the audit-anchor CronJob as `yardlock_audit` (`secrets.auditDatabaseDsn` -> `..._AUDIT`). Role names are `config.database.roles` (`YARDLOCK_DATABASE_ROLE_*`); pick distinct names per database when installs share a cluster, roles are cluster-wide. Every variable also has a `_FILE` form; without a role-specific DSN a process falls back to `YARDLOCK_DATABASE_DSN` (single-role dev installs; the gateway then logs a warning that it owns the audit log, and the scan worker refuses to start unless `YARDLOCK_SCAN_ALLOW_PRIVILEGED_DB=true`).
+
+After the migrations, `yardlock migrate` creates the roles if missing, sets each password from the matching role DSN (the DSN's user must equal the role name; the password is sent as a SCRAM verifier), revokes `CREATE` on the schema from `PUBLIC`, converges the grants and enables row-level security on `river_job`/`river_queue`. It needs `CREATEROLE` and fails closed on unsafe roles (see ADR 0005/0006 addenda). With `config.database.manageRoles: false` (`YARDLOCK_DATABASE_MANAGE_ROLES=false`) it does none of this: run the output of `yardlock migrate --print-roles` as the owner after every upgrade instead. The chart refuses to render if two roles share a Secret key.
+
+Moving an existing single-DSN install:
+
+1. The current DSN's user owns the tables: keep it as the owner. Create `yardlock-db-owner` with that DSN.
+2. Create `yardlock-db` (now the gateway role), `yardlock-jobs-db`, `yardlock-scan-db`, `yardlock-audit-db` with DSNs for the new role names and fresh passwords (`openssl rand -base64 24`, URL-encoded). The roles need not exist yet.
+3. Create `yardlock-audit-anchor-key` (`key` = hex Ed25519 seed, e.g. `openssl genpkey -algorithm ed25519 -outform DER | tail -c 32 | xxd -p -c 64`), and set `config.auditAnchor.trustedKeys` to its public key. Prepare the anchor bucket (Object Lock, see ADR 0005 addendum) and the anchor service account's IAM role; deny the gateway, jobs and scan IAM roles `audit-anchors/*`.
+4. `helm upgrade`: the migrate hook creates the roles before the new pods start. If it fails with `unsafe database role`, fix the named role (e.g. `REASSIGN OWNED`, revoke a membership) and rerun.
+5. Check: gateway and jobs logs have no `owns audit_events` warning, the scan worker is ready, `yardlock audit anchor` ran once (`kubectl create job --from=cronjob/<release>-audit-anchor anchor-now`) and `yardlock audit verify --anchors` passes.
+
+River's daily reindexer needs index ownership, so under the jobs role it logs a permission error once a day; reindex as the owner during maintenance if the River indexes bloat.
+
 Write migrations expand-then-contract so the previous gateway works against the new schema during the rollout. Roll back by redeploying the old image only if no contracting migration ran.
 
 ## Worker
@@ -23,4 +39,4 @@ The scan worker is a separate Deployment (`worker.args`, default `["worker", "--
 
 ## Checks
 
-`yardlock version`, `/readyz` green, `yardlock audit verify` prints `audit chain ok`, and a test `terraform init` or `npm view` against `sandbox` works.
+`yardlock version`, `/readyz` green, `yardlock audit verify --anchors` prints `audit chain ok: ...`, and a test `terraform init` or `npm view` against `sandbox` works.

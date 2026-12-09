@@ -3,6 +3,8 @@ package api
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -167,33 +169,46 @@ func (a *API) fail(w http.ResponseWriter, r *http.Request, err error) {
 	} else {
 		for _, m := range sentinels {
 			if errors.Is(err, m.err) {
-				status, code, msg = m.status, m.code, err.Error()
+				status, code, msg = m.status, m.code, m.message
 				break
 			}
 		}
 	}
-	if status == http.StatusInternalServerError {
-		a.log.ErrorContext(r.Context(), "api error", "err", err, "method", r.Method, "path", r.URL.Path)
+	id := newRequestID()
+	level := slog.LevelWarn
+	if status >= http.StatusInternalServerError {
+		level = slog.LevelError
 	}
-	writeError(w, status, code, msg)
+	a.log.Log(r.Context(), level, "api error", "err", err, "request_id", id, "status", status, "code", code,
+		"method", r.Method, "path", r.URL.Path)
+	w.Header().Set("X-Request-Id", id)
+	writeJSON(w, status, map[string]string{"code": code, "message": msg, "request_id": id})
 }
 
+func newRequestID() string {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
+
+// sentinels maps core errors to stable codes and fixed messages; wrapped detail is logged, never returned.
 var sentinels = []struct {
-	err    error
-	status int
-	code   string
+	err     error
+	status  int
+	code    string
+	message string
 }{
-	{core.ErrNotFound, http.StatusNotFound, "not_found"},
-	{core.ErrAlreadyExists, http.StatusConflict, "already_exists"},
-	{core.ErrInvalid, http.StatusBadRequest, "invalid"},
-	{core.ErrInvalidTransition, http.StatusConflict, "invalid_transition"},
-	{core.ErrNotApproved, http.StatusConflict, "not_approved"},
-	{core.ErrDigestMismatch, http.StatusConflict, "digest_mismatch"},
-	{core.ErrSelfApproval, http.StatusForbidden, "self_approval"},
-	{core.ErrUnauthenticated, http.StatusUnauthorized, "unauthenticated"},
-	{core.ErrForbidden, http.StatusForbidden, "forbidden"},
-	{core.ErrConflict, http.StatusConflict, "conflict"},
-	{core.ErrUpstream, http.StatusBadGateway, "upstream"},
+	{core.ErrNotFound, http.StatusNotFound, "not_found", "not found"},
+	{core.ErrAlreadyExists, http.StatusConflict, "already_exists", "already exists"},
+	{core.ErrInvalid, http.StatusBadRequest, "invalid", "invalid request"},
+	{core.ErrInvalidTransition, http.StatusConflict, "invalid_transition", "invalid state transition"},
+	{core.ErrNotApproved, http.StatusConflict, "not_approved", "not approved"},
+	{core.ErrDigestMismatch, http.StatusConflict, "digest_mismatch", "digest mismatch"},
+	{core.ErrSelfApproval, http.StatusForbidden, "self_approval", "requesters cannot decide their own requests"},
+	{core.ErrUnauthenticated, http.StatusUnauthorized, "unauthenticated", "authentication required"},
+	{core.ErrForbidden, http.StatusForbidden, "forbidden", "forbidden"},
+	{core.ErrConflict, http.StatusConflict, "conflict", "conflict with current state"},
+	{core.ErrUpstream, http.StatusBadGateway, "upstream", "upstream error"},
 }
 
 func writeError(w http.ResponseWriter, status int, code, msg string) {

@@ -1,3 +1,4 @@
+{{- include "yardlock.validateDatabaseSecrets" . }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -35,6 +36,7 @@ spec:
           env:
             {{- include "yardlock.commonEnv" . | nindent 12 }}
             {{- include "yardlock.appEnv" . | nindent 12 }}
+            {{- include "yardlock.secretEnv" (dict "env" "YARDLOCK_DATABASE_DSN_GATEWAY" "ref" .Values.secrets.databaseDsn) | nindent 12 }}
             {{- with .Values.config.webDir }}
             - {name: YARDLOCK_WEB_DIR, value: {{ . | quote }}}
             {{- end }}

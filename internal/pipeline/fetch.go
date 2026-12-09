@@ -1,0 +1,108 @@
+package pipeline
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/BlackWebWolf/yardlock/internal/core"
+)
+
+// HandleFetch moves a requested version to quarantine and starts its scan. Verification failures
+// reject the item; any other error is returned for River to retry.
+func (p *Pipeline) HandleFetch(ctx context.Context, j core.Job) error {
+	if j.Kind != core.JobFetch {
+		return fmt.Errorf("%w: job kind %q", core.ErrInvalid, j.Kind)
+	}
+	req, item, ok, err := p.item(ctx, j)
+	if err != nil || !ok {
+		return err
+	}
+	st := p.cfg.Store
+	v, err := st.GetVersionByID(ctx, item.VersionID)
+	if err != nil {
+		return err
+	}
+	if req.Status == core.RequestOpen {
+		if err := st.SetRequestStatus(ctx, req.ID, core.RequestScanning); err != nil {
+			return err
+		}
+	}
+	switch v.State {
+	case core.StateDiscovered, core.StateRejected, core.StateExpired:
+		if v, err = p.transition(ctx, v, core.StateRequested, fmt.Sprintf("request %d", req.ID)); err != nil {
+			return err
+		}
+	}
+	if v.State == core.StateRequested {
+		if v, err = p.fetch(ctx, req, item, v); err != nil || v.State == core.StateRequested {
+			return err
+		}
+	}
+	if v.State != core.StateQuarantined {
+		return p.enqueueEvaluate(ctx, item, nil, fmt.Sprintf("evaluate:%d", item.ID))
+	}
+	scans, err := st.ListScans(ctx, v.ID)
+	if err != nil {
+		return err
+	}
+	if len(freshVerdicts(scans, v)) > 0 {
+		return p.enqueueEvaluate(ctx, item, nil, fmt.Sprintf("evaluate:%d", item.ID))
+	}
+	err = p.cfg.Queue.Enqueue(ctx, core.Job{Kind: core.JobScan, VersionID: v.ID, RequestItemID: item.ID},
+		core.EnqueueOpts{UniqueKey: fmt.Sprintf("scan:%d:%d", v.ID, item.ID)})
+	if err != nil {
+		return err
+	}
+	// Watchdog: a scan that never reports sends the item to review instead of leaving it quarantined.
+	at := p.now().Add(p.cfg.ScanTimeout)
+	return p.enqueueEvaluate(ctx, item, &at, fmt.Sprintf("evaluate-timeout:%d", item.ID))
+}
+
+// fetch pulls the version from upstream and quarantines it. It returns the version unchanged
+// (still requested) when the item was rejected.
+func (p *Pipeline) fetch(ctx context.Context, req core.Request, item core.RequestItem, v core.Version) (core.Version, error) {
+	ad, ok := p.cfg.Adapters[v.Ref.Format]
+	if !ok {
+		return v, p.rejectFetch(ctx, req, item, v, fmt.Errorf("%w: format %s is not enabled", core.ErrInvalid, v.Ref.Format))
+	}
+	if _, err := ad.FetchUpstream(ctx, core.VersionKey{Ref: v.Ref, Version: v.Name}); err != nil {
+		if p.permanent(err) {
+			return v, p.rejectFetch(ctx, req, item, v, err)
+		}
+		return v, err
+	}
+	cur, err := p.cfg.Store.GetVersionByID(ctx, v.ID)
+	if err != nil {
+		return v, err
+	}
+	if cur.Digest == "" {
+		return v, p.rejectFetch(ctx, req, item, v, fmt.Errorf("%w: adapter pinned no digest", core.ErrInvalid))
+	}
+	return p.transition(ctx, cur, core.StateQuarantined, "fetched and pinned")
+}
+
+func (p *Pipeline) permanent(err error) bool {
+	if errors.Is(err, core.ErrDigestMismatch) || errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrInvalid) {
+		return true
+	}
+	return p.cfg.Permanent != nil && p.cfg.Permanent(err)
+}
+
+func (p *Pipeline) rejectFetch(ctx context.Context, req core.Request, item core.RequestItem, v core.Version, cause error) error {
+	reason := "upstream fetch failed: " + cause.Error()
+	out := core.Outcome{Kind: core.OutcomeReject, Reasons: []string{reason}, RuleIDs: []string{"pipeline.fetch"}}
+	if err := p.cfg.Store.SetItemOutcome(ctx, item.ID, out); err != nil {
+		return err
+	}
+	err := p.cfg.Store.RejectItem(ctx, item.ID, Actor, reason)
+	if errors.Is(err, core.ErrConflict) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	p.notify(ctx, core.Notification{Kind: core.NotifyFetchRejected, RequestID: req.ID, VersionID: v.ID,
+		Subject: fmt.Sprintf("Rejected %s@%s: upstream verification failed", v.Ref, v.Name), Body: reason})
+	return nil
+}

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/BlackWebWolf/yardlock/internal/app"
+	"github.com/BlackWebWolf/yardlock/internal/catalog"
 	"github.com/BlackWebWolf/yardlock/internal/cli"
 	"github.com/BlackWebWolf/yardlock/internal/config"
 	"github.com/BlackWebWolf/yardlock/internal/server"
@@ -18,7 +19,7 @@ import (
 var version = "dev"
 
 func usage() string {
-	names := []string{"version", "serve", "migrate", "worker --role=scan|jobs", "audit verify"}
+	names := []string{"version", "serve", "migrate [--print-roles]", "worker --role=scan|jobs", "audit verify|anchor"}
 	for _, c := range cli.Commands() {
 		names = append(names, c.Name)
 	}
@@ -49,6 +50,9 @@ func run(args []string) int {
 	case "serve":
 		err = serve()
 	case "migrate":
+		if len(args) > 1 && args[1] == "--print-roles" {
+			return printRoles(os.Stdout, os.Stderr)
+		}
 		err = migrate()
 	case "worker":
 		role, perr := parseRole(args[1:], os.Stderr)
@@ -102,6 +106,27 @@ func migrate() error {
 	}
 	log.Info("migrations applied")
 	return nil
+}
+
+// printRoles prints the role SQL `yardlock migrate` runs, for DBAs who manage roles themselves
+// (YARDLOCK_DATABASE_MANAGE_ROLES=false): apply it as the schema owner after migrating, then set
+// the role passwords out of band.
+func printRoles(stdout, stderr io.Writer) int {
+	cfg, err := config.Load(os.Getenv)
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "migrate:", err)
+		return 1
+	}
+	r := cfg.DatabaseRoles
+	stmts, err := catalog.RoleStatements(catalog.Roles{Gateway: r.Gateway, Jobs: r.Jobs, Scan: r.Scan, Audit: r.Audit}, "public")
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "migrate:", err)
+		return 1
+	}
+	for _, s := range stmts {
+		_, _ = fmt.Fprintf(stdout, "%s;\n", s)
+	}
+	return 0
 }
 
 func serve() error {

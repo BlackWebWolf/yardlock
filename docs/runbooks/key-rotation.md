@@ -18,6 +18,16 @@ Each scan worker signs verdicts with an Ed25519 key (ADR 0006). The chart mounts
 
 Rotation: add the new public key (hex) to `YARDLOCK_SCAN_TRUSTED_KEYS` on the gateway (chart: `config.scan.trustedKeys`), deploy workers (`yardlock worker --role=scan`) with the new private key, then remove the old public key once nothing you need still depends on it (old rows stay verifiable while their key is listed).
 
+## Audit anchor key
+
+The audit-anchor CronJob signs chain heads with an Ed25519 seed from `secrets.auditAnchorKey` (`YARDLOCK_AUDIT_ANCHOR_KEY_FILE`, ADR 0005 addendum). Verification trusts the public keys in `YARDLOCK_AUDIT_ANCHOR_TRUSTED_KEYS` (chart: `config.auditAnchor.trustedKeys`), and every stored anchor must verify, so never drop a retired key while anchors signed by it exist.
+
+Rotation: append the new public key to the trusted list, replace the Secret's seed, and let the next run sign with it. After a suspected key theft, rotate at once and record the time: anchors signed by the stolen key after that time are not evidence; earlier ones still are (Object Lock).
+
+## Database role passwords
+
+Each role DSN Secret (`secrets.databaseDsn`, `jobsDatabaseDsn`, `scanDatabaseDsn`, `auditDatabaseDsn`) carries the role's password; with `config.database.setPasswords` the migrate hook sets it. Rotate by updating the Secret, running `helm upgrade` (the hook sets the new password) and then `kubectl rollout restart` on the gateway, jobs and worker Deployments: env from a Secret is read at pod start, and pods with the old password cannot open new connections. Rotate the owner password (`secrets.migrateDatabaseDsn`) with your DBA tooling.
+
 ## CI JWT namespaces
 
 `YARDLOCK_CI_JWT_NAMESPACES` is a comma-separated allowlist of GitLab group or project paths. A pipeline is accepted if its `project_path` equals an entry or sits below it. It is required whenever `YARDLOCK_CI_JWT_ISSUER` is set, and the issuer requires `YARDLOCK_CI_JWT_AUDIENCE`.

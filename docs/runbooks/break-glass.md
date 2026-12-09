@@ -22,6 +22,6 @@ Use only when a blocked version must ship now (production outage, security fix) 
 
 ## Verify the trail
 
-`yardlock audit verify` (needs `YARDLOCK_DATABASE_DSN`) must print `audit chain ok`.
+`yardlock audit verify --anchors` (needs `YARDLOCK_DATABASE_DSN_AUDIT`, the blob store settings and `YARDLOCK_AUDIT_ANCHOR_TRUSTED_KEYS`; see [restore](restore.md)) must print `audit chain ok: ...`.
 
 Status: the REST endpoints are served by `yardlock serve` under `/api/v1` (`yardlock approve` etc. in the CLI).

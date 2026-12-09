@@ -42,9 +42,9 @@ spec:
             - {name: metrics, containerPort: {{ .Values.config.metricsPort }}}
           env:
             {{- include "yardlock.commonEnv" . | nindent 12 }}
-            # Scan role only: no upstream, OIDC or session credentials (ADR 0006).
-            - name: YARDLOCK_DATABASE_DSN
-              valueFrom: {secretKeyRef: {name: {{ .Values.secrets.scanDatabaseDsn.name }}, key: {{ .Values.secrets.scanDatabaseDsn.key }}}}
+            # Scan role only: no upstream, OIDC or session credentials (ADR 0006). The worker refuses
+            # to start if this role can write approvals or read requests.
+            {{- include "yardlock.secretEnv" (dict "env" "YARDLOCK_DATABASE_DSN_SCAN" "ref" .Values.secrets.scanDatabaseDsn) | nindent 12 }}
             - {name: YARDLOCK_SCAN_KEY_FILE, value: /var/run/yardlock/scan-key/key}
             - {name: YARDLOCK_SCANNERS, value: {{ join "," .Values.config.scan.scanners | quote }}}
             - {name: YARDLOCK_SCAN_TIMEOUT, value: {{ .Values.config.scan.timeout | quote }}}

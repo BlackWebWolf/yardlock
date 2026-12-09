@@ -36,6 +36,11 @@ func TestRequire(t *testing.T) {
 		{"migrate needs dsn only", map[string]string{"YARDLOCK_DATABASE_DSN": "postgres://x"}, RoleMigrate, ""},
 		{"scan needs key and scanners", serveEnv(nil), RoleScan, "SCAN_KEY_FILE"},
 		{"scan ok", serveEnv(map[string]string{"YARDLOCK_SCAN_KEY_FILE": "/k", "YARDLOCK_SCANNERS": "noop"}), RoleScan, ""},
+		{"scan role dsn alone", serveEnv(map[string]string{"YARDLOCK_DATABASE_DSN": "", "YARDLOCK_DATABASE_DSN_SCAN": "postgres://s",
+			"YARDLOCK_SCAN_KEY_FILE": "/k", "YARDLOCK_SCANNERS": "noop"}), RoleScan, ""},
+		{"gateway dsn missing", serveEnv(map[string]string{"YARDLOCK_DATABASE_DSN": "", "YARDLOCK_DATABASE_DSN_SCAN": "postgres://s"}),
+			RoleServe, "YARDLOCK_DATABASE_DSN_GATEWAY"},
+		{"audit needs dsn only", map[string]string{"YARDLOCK_DATABASE_DSN_AUDIT": "postgres://a"}, RoleAudit, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -48,6 +53,31 @@ func TestRequire(t *testing.T) {
 				t.Fatalf("err = %v, want %q", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestDatabaseRoles(t *testing.T) {
+	c, err := Load(env(map[string]string{"YARDLOCK_DATABASE_DSN": "postgres://all", "YARDLOCK_DATABASE_DSN_SCAN": "postgres://scan",
+		"YARDLOCK_DATABASE_ROLE_SCAN": "ylk_scan"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.DSN(RoleScan) != "postgres://scan" || c.DSN(RoleServe) != "postgres://all" || c.DSN(RoleMigrate) != "postgres://all" {
+		t.Fatalf("dsn fallback: %q %q", c.DSN(RoleScan), c.DSN(RoleServe))
+	}
+	if c.DatabaseRoles != (DatabaseRoles{Gateway: "yardlock_gateway", Jobs: "yardlock_jobs", Scan: "ylk_scan", Audit: "yardlock_audit"}) || !c.DatabaseManageRoles {
+		t.Fatalf("roles: %+v manage=%v", c.DatabaseRoles, c.DatabaseManageRoles)
+	}
+	for name, e := range map[string]map[string]string{
+		"bad name":  {"YARDLOCK_DATABASE_ROLE_JOBS": "Jobs; DROP"},
+		"duplicate": {"YARDLOCK_DATABASE_ROLE_JOBS": "yardlock_gateway"},
+	} {
+		if _, err := Load(env(e)); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+	if c, err := Load(env(map[string]string{"YARDLOCK_DATABASE_MANAGE_ROLES": "false"})); err != nil || c.DatabaseManageRoles {
+		t.Fatalf("manage roles off: %v %v", c.DatabaseManageRoles, err)
 	}
 }
 

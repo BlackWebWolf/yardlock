@@ -652,6 +652,9 @@ components:
           enum: [not_found, already_exists, invalid, invalid_transition, not_approved,
                  digest_mismatch, self_approval, unauthenticated, forbidden, conflict, upstream, internal]
         message: { type: string }
+        request_id:
+          type: string
+          description: Correlates with the server log entry for this error.
 
     Format:
       type: string

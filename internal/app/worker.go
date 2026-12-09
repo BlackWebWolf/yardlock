@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -18,7 +17,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/riverqueue/river"
-	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
 	"github.com/BlackWebWolf/yardlock/internal/approval"
 	"github.com/BlackWebWolf/yardlock/internal/catalog"
@@ -26,7 +24,6 @@ import (
 	"github.com/BlackWebWolf/yardlock/internal/core"
 	"github.com/BlackWebWolf/yardlock/internal/notify"
 	"github.com/BlackWebWolf/yardlock/internal/queue"
-	"github.com/BlackWebWolf/yardlock/internal/scan"
 	"github.com/BlackWebWolf/yardlock/internal/scan/integrity"
 	"github.com/BlackWebWolf/yardlock/internal/scan/noop"
 	"github.com/BlackWebWolf/yardlock/internal/scan/npmheur"
@@ -34,12 +31,13 @@ import (
 	"github.com/BlackWebWolf/yardlock/internal/schedule"
 )
 
-// Migrate applies the catalog and River migrations; both are idempotent.
+// Migrate applies the catalog and River migrations as the owner role, then creates and grants the
+// restricted runtime roles (unless YARDLOCK_DATABASE_MANAGE_ROLES=false); all steps are idempotent.
 func Migrate(ctx context.Context, cfg config.Config) error {
 	if err := cfg.Require(config.RoleMigrate); err != nil {
 		return err
 	}
-	pool, err := pgxpool.New(ctx, cfg.DatabaseDSN)
+	pool, err := pgxpool.New(ctx, cfg.DSN(config.RoleMigrate))
 	if err != nil {
 		return fmt.Errorf("database: %w", err)
 	}
@@ -47,13 +45,23 @@ func Migrate(ctx context.Context, cfg config.Config) error {
 	if err := catalog.Migrate(ctx, pool); err != nil {
 		return err
 	}
-	return queue.Migrate(ctx, pool)
+	if err := queue.Migrate(ctx, pool); err != nil {
+		return err
+	}
+	if !cfg.DatabaseManageRoles {
+		return nil
+	}
+	roles, err := managedRoles(cfg)
+	if err != nil {
+		return err
+	}
+	return catalog.EnsureRoles(ctx, pool, roles)
 }
 
 // WorkerOptions are the worker-role seams.
 type WorkerOptions struct {
 	Options
-	// RegisterJobs adds River workers for further default-queue kinds (fetch, evaluate) in the jobs role.
+	// RegisterJobs adds River workers for further default-queue kinds in the jobs role; fetch and evaluate are built in.
 	RegisterJobs func(w *river.Workers, d *Deps, a Adapters) error
 }
 
@@ -78,56 +86,28 @@ func NewWorker(ctx context.Context, cfg config.Config, log *slog.Logger, role co
 	}
 	w := &Worker{Role: role, reg: prometheus.NewRegistry()}
 	workers := river.NewWorkers()
+	if role == config.RoleScan {
+		if err := w.buildScan(ctx, cfg, log, o.Options, workers); err != nil {
+			return nil, err
+		}
+		return w, nil
+	}
 	if role == config.RoleJobs {
 		o.Workers = workers
 		o.Periodic = schedule.PeriodicJobs(schedule.PeriodicConfig{
 			ExpireEvery: cfg.ExpireEvery, PromoteEvery: cfg.PromoteEvery, RecheckHour: cfg.RecheckHour,
 		})
 	}
-	d, err := open(ctx, cfg, log, o.Options)
+	d, err := open(ctx, cfg, role, log, o.Options)
 	if err != nil {
 		return nil, err
 	}
 	w.Deps = d
-	if role == config.RoleScan {
-		err = w.buildScan(workers)
-	} else {
-		err = w.buildJobs(workers, o)
-	}
-	if err != nil {
+	if err = w.buildJobs(workers, o); err != nil {
 		d.Close()
 		return nil, err
 	}
 	return w, nil
-}
-
-func (w *Worker) buildScan(workers *river.Workers) error {
-	cfg := w.Config
-	key, err := scan.LoadKey(cfg.ScanKeyFile)
-	if err != nil {
-		return fmt.Errorf("scan key: %w", err)
-	}
-	scanners, err := buildScanners(cfg, w.Provenance)
-	if err != nil {
-		return err
-	}
-	r := &scan.Runner{
-		Source: w.Catalog, Blobs: w.Blobs, Key: key, Scanners: scanners, Timeout: cfg.ScanTimeout, Log: w.Log,
-		Sink: &failureSink{VerdictSink: w.Catalog, versions: w.Catalog, notifier: w.Notifier, log: w.Log},
-	}
-	if err := r.Register(workers); err != nil {
-		return err
-	}
-	client, err := river.NewClient(riverpgxv5.New(w.Pool), &river.Config{
-		MaxAttempts: queue.DefaultMaxAttempts, Workers: workers,
-		Queues: map[string]river.QueueConfig{ScanQueue: {MaxWorkers: cfg.ScanConcurrency}},
-	})
-	if err != nil {
-		return fmt.Errorf("river scan worker: %w", err)
-	}
-	w.start, w.stop = client.Start, client.Stop
-	w.Log.Info("scan worker ready", "key_id", scan.KeyID(key.Public().(ed25519.PublicKey)), "scanners", cfg.Scanners)
-	return nil
 }
 
 func buildScanners(cfg config.Config, src integrity.Source) ([]core.Scanner, error) {
@@ -163,33 +143,6 @@ func buildScanners(cfg config.Config, src integrity.Source) ([]core.Scanner, err
 	return out, nil
 }
 
-// failureSink reports error/fail verdicts after storing them.
-type failureSink struct {
-	scan.VerdictSink
-	versions interface {
-		GetVersionByID(ctx context.Context, id core.ID) (core.Version, error)
-	}
-	notifier *notify.Notifier
-	log      *slog.Logger
-}
-
-func (s *failureSink) SaveScan(ctx context.Context, id core.ID, v core.ScanVerdict) error {
-	if err := s.VerdictSink.SaveScan(ctx, id, v); err != nil {
-		return err
-	}
-	if v.Status != core.VerdictError && v.Status != core.VerdictFail {
-		return nil
-	}
-	ver, err := s.versions.GetVersionByID(ctx, id)
-	if err == nil {
-		err = s.notifier.ScanFailed(ctx, ver, v)
-	}
-	if err != nil {
-		s.log.ErrorContext(ctx, "scan failure notification", "version", id, "err", err)
-	}
-	return nil
-}
-
 func (w *Worker) buildJobs(workers *river.Workers, o WorkerOptions) error {
 	pol, err := openPolicy(w.Deps)
 	if err != nil {
@@ -220,6 +173,13 @@ func (w *Worker) buildJobs(workers *river.Workers, o WorkerOptions) error {
 			return err
 		}
 	}
+	pl, err := w.newPipeline(pol, w.Adapters)
+	if err != nil {
+		return err
+	}
+	if err := pl.Register(workers); err != nil {
+		return err
+	}
 	if o.RegisterJobs != nil {
 		if err := o.RegisterJobs(workers, w.Deps, w.Adapters); err != nil {
 			return err
@@ -227,7 +187,11 @@ func (w *Worker) buildJobs(workers *river.Workers, o WorkerOptions) error {
 	}
 	rq := w.Queue.(*routedQueue)
 	w.start, w.stop = rq.def.Start, rq.def.Stop
-	w.bg = pol.Run
+	w.bg = func(ctx context.Context) error {
+		go w.notifyScanFailures(ctx)
+		go w.enqueueEvaluations(ctx)
+		return pol.Run(ctx)
+	}
 	w.Log.Info("jobs worker ready")
 	return nil
 }
