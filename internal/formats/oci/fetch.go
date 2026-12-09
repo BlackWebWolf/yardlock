@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
@@ -15,9 +16,18 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/types"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/BlackWebWolf/yardlock/internal/catalog"
 	"github.com/BlackWebWolf/yardlock/internal/core"
 	"github.com/BlackWebWolf/yardlock/internal/pinning"
 )
+
+// structureStore records image structure and pending tags; *catalog.Catalog implements it. Without
+// it, index children, image creation times and tags resolved before the fetch are not recorded.
+type structureStore interface {
+	RecordIndexChildren(ctx context.Context, indexID core.ID, children []catalog.IndexChild) error
+	RecordImageCreated(ctx context.Context, versionID core.ID, created time.Time) error
+	ObserveAlias(ctx context.Context, a core.VersionAlias) error
+}
 
 // Fetcher is satisfied by *pinning.Fetcher.
 type Fetcher interface {
@@ -40,7 +50,8 @@ const (
 // Layout: every manifest is its own catalog version named by its digest, holding the manifest,
 // config and layer blobs. An index version additionally lists every blob of its children, so
 // scanning and promoting the index covers the whole image. A tag only becomes an alias after the
-// whole image is pinned; a moved tag is audited as "oci.tag_moved".
+// whole image is pinned; a moved tag is audited as "oci.tag_moved". A fetch by digest also applies
+// the tags Discover resolved to that digest (see applyObservedTags).
 func (a *Adapter) FetchUpstream(ctx context.Context, k core.VersionKey) (core.UpstreamVersion, error) {
 	if a.fetcher == nil {
 		return core.UpstreamVersion{}, fmt.Errorf("%w: oci upstream pulling is not configured", core.ErrUpstream)
@@ -55,7 +66,7 @@ func (a *Adapter) FetchUpstream(ctx context.Context, k core.VersionKey) (core.Up
 		return core.UpstreamVersion{}, err
 	}
 	run := &fetchRun{a: a, ref: k.Ref, repo: repo, seen: map[core.Digest]bool{}, sem: make(chan struct{}, a.up.cfg.Concurrency)}
-	root, rows, err := run.manifest(ctx, core.Digest(desc.Digest.String()), string(desc.MediaType), desc.Size, 0)
+	root, rows, _, err := run.manifest(ctx, core.Digest(desc.Digest.String()), string(desc.MediaType), desc.Size, 0)
 	if err != nil {
 		return core.UpstreamVersion{}, err
 	}
@@ -65,6 +76,8 @@ func (a *Adapter) FetchUpstream(ctx context.Context, k core.VersionKey) (core.Up
 		if err := a.recordTag(ctx, k.Ref, pkg.ID, tag, root); err != nil {
 			return core.UpstreamVersion{}, err
 		}
+	} else if aliases, err = a.applyObservedTags(ctx, k.Ref, pkg.ID, root); err != nil {
+		return core.UpstreamVersion{}, err
 	}
 	a.audit(ctx, "oci.fetched", "version:"+k.Ref.String()+"@"+root.Name, map[string]any{
 		"reference": k.Version, "files": len(rows), "bytes": run.total,
@@ -124,16 +137,52 @@ func (a *Adapter) head(ctx context.Context, k core.VersionKey) (upstreamHead, er
 }
 
 // Discover records the digest k resolves to upstream as a discovered version so it can be requested.
-// It fetches nothing; a tag becomes an alias only once the fetch job has pinned the image.
+// It fetches nothing. A tag becomes the alias at once when the digest is already pinned; otherwise it
+// is recorded in the alias history and applied when the fetch job has pinned the image.
 func (a *Adapter) Discover(ctx context.Context, k core.VersionKey) (core.Version, error) {
 	h, err := a.head(ctx, k)
 	if err != nil {
 		return core.Version{}, err
 	}
-	if _, err := a.deps.Catalog.UpsertPackage(ctx, k.Ref, h.upstream); err != nil {
+	pkg, err := a.deps.Catalog.UpsertPackage(ctx, k.Ref, h.upstream)
+	if err != nil {
 		return core.Version{}, err
 	}
-	return a.deps.Catalog.DiscoverVersion(ctx, core.Version{Ref: k.Ref, Name: h.desc.Digest.String()})
+	v, err := a.deps.Catalog.DiscoverVersion(ctx, core.Version{Ref: k.Ref, Name: h.desc.Digest.String()})
+	if err != nil || h.tag == "" {
+		return v, err
+	}
+	if v.Digest != "" {
+		return v, a.recordTag(ctx, k.Ref, pkg.ID, h.tag, v)
+	}
+	if st, ok := a.deps.Catalog.(structureStore); ok {
+		return v, st.ObserveAlias(ctx, core.VersionAlias{PackageID: pkg.ID, Alias: h.tag, VersionID: v.ID})
+	}
+	return v, nil
+}
+
+// applyObservedTags makes v the current target of every tag whose newest observation is v.
+func (a *Adapter) applyObservedTags(ctx context.Context, ref core.PackageRef, pkgID core.ID, v core.Version) ([]string, error) {
+	hist, err := a.deps.Catalog.AliasHistory(ctx, pkgID, "")
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, o := range hist {
+		if seen[o.Alias] {
+			continue
+		}
+		seen[o.Alias] = true
+		if o.VersionID != v.ID {
+			continue
+		}
+		if err := a.recordTag(ctx, ref, pkgID, o.Alias, v); err != nil {
+			return nil, err
+		}
+		out = append(out, o.Alias)
+	}
+	return out, nil
 }
 
 func (a *Adapter) recordTag(ctx context.Context, ref core.PackageRef, pkgID core.ID, tag string, v core.Version) error {
@@ -244,42 +293,47 @@ func (r *fetchRun) readManifest(ctx context.Context, d core.Digest) ([]byte, err
 	return io.ReadAll(io.LimitReader(rc, maxManifestSize+1))
 }
 
-// manifest pins one manifest version and everything below it, returning the version and its file rows.
-func (r *fetchRun) manifest(ctx context.Context, d core.Digest, mt string, size int64, depth int) (core.Version, []core.VersionFile, error) {
+// manifest pins one manifest version and everything below it, returning the version, its file rows
+// and the image creation time from the config (the newest of the children for an index).
+func (r *fetchRun) manifest(ctx context.Context, d core.Digest, mt string, size int64, depth int) (core.Version, []core.VersionFile, *time.Time, error) {
 	if size > maxManifestSize || depth > maxIndexDepth {
-		return core.Version{}, nil, fmt.Errorf("%w: manifest %s too large or too deeply nested", core.ErrUpstream, d)
+		return core.Version{}, nil, nil, fmt.Errorf("%w: manifest %s too large or too deeply nested", core.ErrUpstream, d)
 	}
 	cat := r.a.deps.Catalog
 	ver, err := cat.DiscoverVersion(ctx, core.Version{Ref: r.ref, Name: string(d)})
 	if err != nil {
-		return ver, nil, err
+		return ver, nil, nil, err
 	}
 	if err := cat.PinDigest(ctx, ver.ID, d, size); err != nil {
-		return ver, nil, err
+		return ver, nil, nil, err
 	}
 	self, err := r.pin(ctx, ver, "manifest", "manifests", d, size, mt)
 	if err != nil {
-		return ver, nil, err
+		return ver, nil, nil, err
 	}
 	rows := []core.VersionFile{self}
 	raw, err := r.readManifest(ctx, d)
 	if err != nil {
-		return ver, nil, err
+		return ver, nil, nil, err
 	}
 	if int64(len(raw)) > maxManifestSize {
-		return ver, nil, fmt.Errorf("%w: manifest %s too large", core.ErrUpstream, d)
+		return ver, nil, nil, fmt.Errorf("%w: manifest %s too large", core.ErrUpstream, d)
 	}
 
 	if types.MediaType(mt).IsIndex() {
 		idx, err := v1.ParseIndexManifest(strings.NewReader(string(raw)))
 		if err != nil {
-			return ver, nil, fmt.Errorf("%w: index %s: %v", core.ErrUpstream, d, err)
+			return ver, nil, nil, fmt.Errorf("%w: index %s: %v", core.ErrUpstream, d, err)
 		}
 		children, err := r.children(ctx, idx, depth)
 		if err != nil {
-			return ver, nil, err
+			return ver, nil, nil, err
 		}
+		var created *time.Time
 		for _, c := range children {
+			if c.created != nil && (created == nil || c.created.After(*created)) {
+				created = c.created
+			}
 			for _, f := range c.rows {
 				f.VersionID = ver.ID
 				f.Path = strings.TrimPrefix(c.digest, "sha256:")[:12] + "/" + f.Path
@@ -287,14 +341,17 @@ func (r *fetchRun) manifest(ctx context.Context, d core.Digest, mt string, size 
 			}
 		}
 		if err := cat.PutFiles(ctx, ver.ID, rows[1:]); err != nil {
-			return ver, nil, err
+			return ver, nil, nil, err
 		}
-		return ver, rows, nil
+		if err := r.recordIndex(ctx, ver, children, created); err != nil {
+			return ver, nil, nil, err
+		}
+		return ver, rows, created, nil
 	}
 
 	m, err := v1.ParseManifest(strings.NewReader(string(raw)))
 	if err != nil {
-		return ver, nil, fmt.Errorf("%w: manifest %s: %v", core.ErrUpstream, d, err)
+		return ver, nil, nil, fmt.Errorf("%w: manifest %s: %v", core.ErrUpstream, d, err)
 	}
 	type blobRef struct {
 		path string
@@ -317,14 +374,18 @@ func (r *fetchRun) manifest(ctx context.Context, d core.Digest, mt string, size 
 		})
 	}
 	if err := g.Wait(); err != nil {
-		return ver, nil, err
+		return ver, nil, nil, err
 	}
-	return ver, append(rows, out...), nil
+	created, err := r.recordCreated(ctx, ver, core.Digest(m.Config.Digest.String()))
+	return ver, append(rows, out...), created, err
 }
 
 type childRows struct {
-	digest string
-	rows   []core.VersionFile
+	digest   string
+	version  core.Version
+	platform *v1.Platform
+	created  *time.Time
+	rows     []core.VersionFile
 }
 
 func (r *fetchRun) children(ctx context.Context, idx *v1.IndexManifest, depth int) ([]childRows, error) {
@@ -345,10 +406,52 @@ func (r *fetchRun) children(ctx context.Context, idx *v1.IndexManifest, depth in
 	g, gctx := errgroup.WithContext(ctx)
 	for i, m := range want {
 		g.Go(func() error {
-			_, rows, err := r.manifest(gctx, core.Digest(m.Digest.String()), string(m.MediaType), m.Size, depth+1)
-			out[i] = childRows{digest: m.Digest.String(), rows: rows}
+			ver, rows, created, err := r.manifest(gctx, core.Digest(m.Digest.String()), string(m.MediaType), m.Size, depth+1)
+			out[i] = childRows{digest: m.Digest.String(), version: ver, platform: m.Platform, created: created, rows: rows}
 			return err
 		})
 	}
 	return out, g.Wait()
+}
+
+func (r *fetchRun) recordIndex(ctx context.Context, ver core.Version, children []childRows, created *time.Time) error {
+	st, ok := r.a.deps.Catalog.(structureStore)
+	if !ok {
+		return nil
+	}
+	list := make([]catalog.IndexChild, 0, len(children))
+	for _, c := range children {
+		ch := catalog.IndexChild{VersionID: c.version.ID, Digest: core.Digest(c.digest)}
+		if p := c.platform; p != nil {
+			ch.OS, ch.Arch, ch.Variant = p.OS, p.Architecture, p.Variant
+		}
+		list = append(list, ch)
+	}
+	if err := st.RecordIndexChildren(ctx, ver.ID, list); err != nil {
+		return err
+	}
+	if created == nil {
+		return nil
+	}
+	return st.RecordImageCreated(ctx, ver.ID, *created)
+}
+
+// recordCreated reads the pinned image config for its `created` time. The config is publisher
+// controlled, so the time is display only; an unparsable config or a time at or before the Unix
+// epoch (reproducible builds) records nothing.
+func (r *fetchRun) recordCreated(ctx context.Context, ver core.Version, config core.Digest) (*time.Time, error) {
+	st, ok := r.a.deps.Catalog.(structureStore)
+	if !ok {
+		return nil, nil
+	}
+	raw, err := r.readManifest(ctx, config)
+	if err != nil {
+		return nil, err
+	}
+	cf, err := v1.ParseConfigFile(strings.NewReader(string(raw)))
+	if err != nil || cf.Created.Unix() <= 0 {
+		return nil, nil
+	}
+	t := cf.Created.UTC()
+	return &t, st.RecordImageCreated(ctx, ver.ID, t)
 }

@@ -129,7 +129,7 @@ func (a *API) requestView(r *http.Request, req core.Request, detail bool) (map[s
 	for i, it := range req.Items {
 		vids[i] = it.VersionID
 	}
-	if err := en.preloadPulls(vids); err != nil {
+	if err := en.preload(vids); err != nil {
 		return nil, err
 	}
 	for _, it := range req.Items {

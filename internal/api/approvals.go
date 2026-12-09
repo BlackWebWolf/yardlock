@@ -162,7 +162,7 @@ func (a *API) promotable(w http.ResponseWriter, r *http.Request) {
 	for i, e := range entries {
 		ids[i] = e.Version.ID
 	}
-	if err := en.preloadPulls(ids); err != nil {
+	if err := en.preload(ids); err != nil {
 		a.fail(w, r, err)
 		return
 	}

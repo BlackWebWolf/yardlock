@@ -141,7 +141,7 @@ func (a *API) expiringStats(w http.ResponseWriter, r *http.Request) {
 	for i, v := range vs {
 		ids[i] = v.ID
 	}
-	if err := en.preloadPulls(ids); err != nil {
+	if err := en.preload(ids); err != nil {
 		a.fail(w, r, err)
 		return
 	}
