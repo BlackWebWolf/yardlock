@@ -9,4 +9,10 @@ func TestRun(t *testing.T) {
 	if got := run(nil); got != 2 {
 		t.Fatalf("no args exit = %d", got)
 	}
+	if got := run([]string{"migrate", "--print-roles"}); got != 0 {
+		t.Fatalf("print-roles exit = %d", got)
+	}
+	if got := run([]string{"audit", "verify", "--anchors", "--from", "3"}); got != 2 {
+		t.Fatalf("--anchors with --from exit = %d", got)
+	}
 }

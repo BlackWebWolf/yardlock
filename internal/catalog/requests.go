@@ -332,13 +332,18 @@ func (c *Catalog) checkItemDecision(ctx context.Context, tx pgx.Tx, d *core.Deci
 	if _, err := tx.Exec(ctx, `UPDATE request_items SET status = 'approved' WHERE id = $1`, d.RequestItemID); err != nil {
 		return err
 	}
-	expires := d.ExpiresAt
-	if expires == nil {
-		expires = core.DefaultExpiry(now, targets)
+	// An explicit expiry may only shorten the feeds' default TTL and the request's cap; this holds for versions
+	// that are already approved too, so the decision never records a longer window than the rules allow.
+	bound := core.DefaultExpiry(now, targets)
+	if reqExpires != nil && (bound == nil || reqExpires.Before(*bound)) {
+		bound = reqExpires
 	}
-	if reqExpires != nil && (expires == nil || reqExpires.Before(*expires)) {
-		expires = reqExpires
-		d.ExpiresAt = expires
+	expires := d.ExpiresAt
+	if bound != nil && (expires == nil || expires.After(*bound)) {
+		if d.ExpiresAt != nil || bound == reqExpires {
+			d.ExpiresAt = bound
+		}
+		expires = bound
 	}
 	_, err = tx.Exec(ctx, `UPDATE versions SET expires_at = $2 WHERE id = $1 AND state <> 'approved'`, d.VersionID, expires)
 	return err

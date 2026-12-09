@@ -70,6 +70,7 @@ func setup(t *testing.T) *env {
 	p := &Promoter{Blobs: blobs}
 	w := river.NewWorkers()
 	must(t, p.Register(w))
+	must(t, queue.Register(w, core.JobFetch, func(context.Context, core.Job) error { return nil }))
 	q, err := queue.New(pool, queue.WithWorkers(w), queue.WithMaxAttempts(5))
 	must(t, err)
 	cat := catalog.New(pool, catalog.WithAudit(audit.AppendTx), catalog.WithQueue(q))

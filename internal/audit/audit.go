@@ -129,7 +129,8 @@ func (l *Log) Verify(ctx context.Context, fromSeq, toSeq int64) error {
 	if fromSeq > 1 {
 		err := l.pool.QueryRow(ctx, `SELECT hash FROM audit_events WHERE seq = $1`, fromSeq-1).Scan(&prev)
 		if errors.Is(err, pgx.ErrNoRows) {
-			prev = nil
+			// Without its predecessor the first row could carry any prev_hash (F14).
+			return &BrokenError{Seq: fromSeq - 1, Reason: "missing predecessor"}
 		} else if err != nil {
 			return fmt.Errorf("audit predecessor: %w", err)
 		}
@@ -139,7 +140,7 @@ func (l *Log) Verify(ctx context.Context, fromSeq, toSeq int64) error {
 		if r.Seq != next {
 			return &BrokenError{Seq: next, Reason: "missing event"}
 		}
-		if prev != nil && !bytes.Equal(r.PrevHash, prev) {
+		if !bytes.Equal(r.PrevHash, prev) {
 			return &BrokenError{Seq: r.Seq, Reason: "prev_hash mismatch"}
 		}
 		want, err := computeHash(r.PrevHash, hashedFields{
