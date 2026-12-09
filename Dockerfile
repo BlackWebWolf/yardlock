@@ -1,7 +1,8 @@
 # syntax=docker/dockerfile:1.7
-# Every base image is pinned by digest; bump tag and digest together.
+# Every base image is pinned by digest (multi-arch index); bump tag and digest together.
+# Go and Node stages run on the build platform; Go cross-compiles via GOOS/GOARCH, so no emulation is needed.
 
-FROM node:22-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694 AS web
+FROM --platform=$BUILDPLATFORM node:22-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694 AS web
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --ignore-scripts
@@ -9,16 +10,19 @@ COPY web/ ./
 COPY api/ /src/api/
 RUN npm run build
 
-FROM golang:1.26-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS build
+FROM --platform=$BUILDPLATFORM golang:1.26-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS build
 ARG VERSION=dev
+ARG TARGETOS
+ARG TARGETARCH
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/yardlock ./cmd/yardlock
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/yardlock ./cmd/yardlock
 
-# Download stage for the scanner variant: distroless has no shell or curl.
-FROM golang:1.26-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS scanner-tools
+# Download stage for the scanner variant (distroless has no shell or curl). Runs on the build platform and only
+# fetches the TARGETARCH binaries, which are checksum-verified and never executed here.
+FROM --platform=$BUILDPLATFORM golang:1.26-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS scanner-tools
 ARG TARGETARCH
 ARG TRIVY_VERSION=0.77.0
 ARG TRIVY_SHA256_AMD64=c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6

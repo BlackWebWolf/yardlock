@@ -158,6 +158,14 @@ worker:
   tmpSizeLimit: 4Gi
   vulnDbSizeLimit: 2Gi
   vulnDbArgs: ["--dest=/var/cache/yardlock/vuln"]
+  # Alternative to the mirror init container: pull the daily signed OCI artifact published by
+  # .github/workflows/vuln-db.yml (docs/runbooks/vuln-db-artifact.md). Needs image.vulnDb.repository + digest.
+  vulnDbArtifact:
+    enabled: false
+    toolsImage: {repository: "", digest: ""}   # digest-pinned image with sh, tar, oras and cosign
+    certificateIdentity: ""                    # https://github.com/<org>/<repo>/.github/workflows/vuln-db.yml@refs/heads/main
+    certificateOidcIssuer: https://token.actions.githubusercontent.com
+    registryAuthSecret: ""                     # optional kubernetes.io/dockerconfigjson Secret for a private registry
   podAnnotations: {}
   nodeSelector: {}
   tolerations: []

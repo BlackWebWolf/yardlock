@@ -25,6 +25,35 @@ spec:
       imagePullSecrets: {{- toYaml . | nindent 8 }}
       {{- end }}
       initContainers:
+        {{- if .Values.worker.vulnDbArtifact.enabled }}
+        {{- $a := .Values.worker.vulnDbArtifact }}
+        # Verifies the cosign signature of the pinned vuln-db artifact, then unpacks it; scanners run offline (ADR 0006).
+        - name: vuln-db
+          image: {{ printf "%s@%s" (required "worker.vulnDbArtifact.toolsImage.repository is required" $a.toolsImage.repository) (required "worker.vulnDbArtifact.toolsImage.digest is required" $a.toolsImage.digest) | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              cosign verify --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" "$REF" >/dev/null
+              oras pull -o /tmp/vuln-db "$REF"
+              tar -xzf /tmp/vuln-db/vuln-db.tar.gz -C /var/cache/yardlock/vuln
+              rm -rf /tmp/vuln-db
+          env:
+            - {name: REF, value: {{ printf "%s@%s" (required "image.vulnDb.repository is required" .Values.image.vulnDb.repository) (required "image.vulnDb.digest is required" .Values.image.vulnDb.digest) | quote }}}
+            - {name: IDENTITY, value: {{ required "worker.vulnDbArtifact.certificateIdentity is required" $a.certificateIdentity | quote }}}
+            - {name: ISSUER, value: {{ $a.certificateOidcIssuer | quote }}}
+            - {name: HOME, value: /tmp}
+            {{- if $a.registryAuthSecret }}
+            - {name: DOCKER_CONFIG, value: /etc/vuln-db-auth}
+            {{- end }}
+          securityContext: {{- include "yardlock.containerSecurityContext" . | nindent 12 }}
+          volumeMounts:
+            - {name: vuln-db, mountPath: /var/cache/yardlock/vuln}
+            - {name: tmp, mountPath: /tmp}
+            {{- if $a.registryAuthSecret }}
+            - {name: vuln-db-auth, mountPath: /etc/vuln-db-auth, readOnly: true}
+            {{- end }}
+        {{- else }}
         # Seeds offline vulnerability DBs from the internal mirror; scanners run offline (ADR 0006).
         - name: vuln-db
           image: {{ include "yardlock.image" (dict "img" .Values.image.vulnDb "ctx" .) | quote }}
@@ -33,6 +62,7 @@ spec:
           securityContext: {{- include "yardlock.containerSecurityContext" . | nindent 12 }}
           volumeMounts:
             - {name: vuln-db, mountPath: /var/cache/yardlock/vuln}
+        {{- end }}
       containers:
         - name: worker
           image: {{ include "yardlock.image" (dict "img" .Values.image.scanner "ctx" .) | quote }}
@@ -68,6 +98,13 @@ spec:
           emptyDir: {sizeLimit: {{ .Values.worker.tmpSizeLimit }}}
         - name: vuln-db
           emptyDir: {sizeLimit: {{ .Values.worker.vulnDbSizeLimit }}}
+        {{- if and .Values.worker.vulnDbArtifact.enabled .Values.worker.vulnDbArtifact.registryAuthSecret }}
+        - name: vuln-db-auth
+          secret:
+            secretName: {{ .Values.worker.vulnDbArtifact.registryAuthSecret }}
+            items:
+              - {key: .dockerconfigjson, path: config.json}
+        {{- end }}
         - name: scan-key
           secret:
             secretName: {{ .Values.secrets.scanSigningKey.name }}
