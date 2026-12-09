@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BlackWebWolf/yardlock/internal/approval"
 	"github.com/BlackWebWolf/yardlock/internal/core"
 )
 
@@ -69,6 +70,12 @@ func (a *API) createRequest(w http.ResponseWriter, r *http.Request) {
 	for _, f := range b.Feeds {
 		if !slices.ContainsFunc(feeds, func(x core.Feed) bool { return x.Name == f }) {
 			a.fail(w, r, badRequest("unknown feed "+f))
+			return
+		}
+	}
+	if b.Kind != core.RequestNormal {
+		if err := a.requireProtectedRef(r, p, b.Feeds); err != nil {
+			a.fail(w, r, err)
 			return
 		}
 	}
@@ -311,6 +318,10 @@ func (a *API) promote(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, err)
 		return
 	}
+	if err := a.requireProtectedRef(r, p, []string{target.Name}); err != nil {
+		a.fail(w, r, err)
+		return
+	}
 	if target.PromotesFrom == nil {
 		a.fail(w, r, badRequest("feed "+target.Name+" has no promotes_from"))
 		return
@@ -325,8 +336,21 @@ func (a *API) promote(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, err)
 		return
 	}
-	d, err := a.cat.Promote(r.Context(), core.Decision{VersionID: id, Kind: core.DecisionPromotion, Decider: p,
-		Feeds: []string{target.Name}, SourceFeed: feeds[j].Name, Reason: b.Reason, DecidedAt: a.now().UTC()})
+	in := core.Decision{VersionID: id, Kind: core.DecisionPromotion, Decider: p, Feeds: []string{target.Name},
+		SourceFeed: feeds[j].Name, Reason: b.Reason, DecidedAt: a.now().UTC(), CI: ciContext(r)}
+	var d core.Decision
+	if a.promoter == nil {
+		d, err = a.cat.Promote(r.Context(), in)
+	} else {
+		var res approval.PromotionResult
+		if res, err = a.promoter.Promote(r.Context(), in); err == nil && res.Pending != nil {
+			a.respondRequest(w, r, http.StatusAccepted, *res.Pending, true)
+			return
+		}
+		if err == nil {
+			d = *res.Decision
+		}
+	}
 	if err != nil {
 		a.fail(w, r, err)
 		return

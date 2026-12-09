@@ -43,6 +43,10 @@ spec:
             {{- with .Values.config.auditGroups }}
             - {name: YARDLOCK_AUDIT_GROUPS, value: {{ join "," . | quote }}}
             {{- end }}
+            - {name: YARDLOCK_REQUIRE_PROTECTED_REF_FEEDS, value: {{ join "," (.Values.config.requireProtectedRefFeeds | default (list "none")) | quote }}}
+            {{- with .Values.config.revokerGroups }}
+            - {name: YARDLOCK_REVOKER_GROUPS, value: {{ join "," . | quote }}}
+            {{- end }}
             - {name: YARDLOCK_OCI_ANONYMOUS_PULL, value: {{ .Values.config.oci.anonymousPull | quote }}}
             {{- if .Values.config.oidc.issuer }}
             - {name: YARDLOCK_OIDC_ISSUER, value: {{ .Values.config.oidc.issuer | quote }}}
@@ -55,6 +59,9 @@ spec:
             - {name: YARDLOCK_CI_JWT_ISSUER, value: {{ .Values.config.ciJwt.issuer | quote }}}
             - {name: YARDLOCK_CI_JWT_AUDIENCE, value: {{ .Values.config.ciJwt.audience | quote }}}
             - {name: YARDLOCK_CI_JWT_NAMESPACES, value: {{ join "," (required "config.ciJwt.namespaces is required with config.ciJwt.issuer" .Values.config.ciJwt.namespaces) | quote }}}
+            {{- with .Values.config.ciJwt.groups }}
+            - {name: YARDLOCK_CI_JWT_GROUPS, value: {{ join "," . | quote }}}
+            {{- end }}
             {{- end }}
             - name: YARDLOCK_SESSION_KEY
               valueFrom: {secretKeyRef: {name: {{ .Values.secrets.sessionKey.name }}, key: {{ .Values.secrets.sessionKey.key }}, optional: true}}

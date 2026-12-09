@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -223,6 +224,19 @@ func TestPipeline(t *testing.T) {
 		e.scanned(v, core.VerdictError)
 		e.evaluate(r)
 		if it := e.item(r); e.state(v) != core.StateNeedsReview || it.Status != core.ItemPending || it.Outcome.Kind != core.OutcomeNeedsReview {
+			t.Fatalf("state %s item %+v %+v", e.state(v), it, it.Outcome)
+		}
+	})
+
+	t.Run("auto-approve is refused past a warn verdict (ADR 0006)", func(t *testing.T) {
+		e.pol = approve
+		r, v := e.request("sandbox")
+		e.fetch(r)
+		e.scanned(v, core.VerdictWarn)
+		e.evaluate(r)
+		it := e.item(r)
+		if e.state(v) != core.StateNeedsReview || it.Status != core.ItemPending || it.Outcome.Kind != core.OutcomeNeedsReview ||
+			!slices.Contains(it.Outcome.RuleIDs, "pipeline.scan-guard") {
 			t.Fatalf("state %s item %+v %+v", e.state(v), it, it.Outcome)
 		}
 	})

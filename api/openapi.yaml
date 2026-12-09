@@ -206,7 +206,9 @@ paths:
       description: >-
         Request approval of one version or a batch into one or more feeds. kind break_glass needs a
         non-empty reason and is flagged in audit (request.break_glass) and notifications; it still needs an
-        approver other than the requester.
+        approver other than the requester. A pipeline from an unprotected ref may file normal requests
+        anywhere, but not seed or break_glass requests targeting a feed with require_protected_ref
+        (403 code protected_ref_required).
       parameters:
         - $ref: '#/components/parameters/CSRF'
       requestBody:
@@ -221,6 +223,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Request' }
         '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
 
@@ -326,7 +329,11 @@ paths:
     post:
       tags: [packages]
       operationId: revokeVersion
-      description: Revoke an approved version in all feeds (e.g. after an advisory). Terminal.
+      description: >-
+        Revoke an approved version in all feeds (e.g. after an advisory). Terminal. Allowed for approvers
+        of every feed the version is active in, and for members of the revoker groups
+        (YARDLOCK_REVOKER_GROUPS, Me.revoker) in any feed; revoker membership grants no approval rights.
+        Pipelines cannot revoke.
       parameters:
         - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
         - $ref: '#/components/parameters/CSRF'
@@ -345,6 +352,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Version' }
+        '403': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
 
@@ -354,8 +362,14 @@ paths:
       operationId: promoteVersion
       description: >-
         Promote an approved version into `feed` from that feed's `promotes_from` feed, where it must
-        hold an active approval. No new scan or review; recorded as a Decision of kind `promotion`.
-        Does not extend the version's global expiry. 409 code not_approved if the source approval is missing.
+        hold an active approval. No new scan; the target feed's release-age gate and policy are
+        re-checked over the version's verified verdicts. When they auto-approve, the promotion is a
+        Decision of kind `promotion` (200) and the global expiry becomes the target feed's default,
+        capped by the expires_at of the requests that approved the version. Otherwise (review, hold
+        or reject) nothing is approved: the version becomes a pending item of a new request in the
+        target feed, filed by the caller, and the request is returned (202); an open one is reused.
+        409 code not_approved if the source approval is missing. A pipeline promoting into a feed
+        with require_protected_ref needs a protected ref (403 code protected_ref_required).
       parameters:
         - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
         - $ref: '#/components/parameters/CSRF'
@@ -375,6 +389,11 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Decision' }
+        '202':
+          description: Target-feed policy or release-age gate did not approve; sent to review as a request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RequestDetail' }
         '403': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
@@ -650,7 +669,8 @@ components:
           type: string
           description: Stable machine code mapped from core sentinel errors.
           enum: [not_found, already_exists, invalid, invalid_transition, not_approved,
-                 digest_mismatch, self_approval, unauthenticated, forbidden, conflict, upstream, internal]
+                 digest_mismatch, self_approval, unauthenticated, forbidden, protected_ref_required,
+                 conflict, upstream, internal]
         message: { type: string }
         request_id:
           type: string
@@ -682,7 +702,7 @@ components:
 
     Me:
       type: object
-      required: [subject, kind, groups, approver_feeds]
+      required: [subject, kind, groups, approver_feeds, revoker]
       properties:
         subject: { type: string }
         display: { type: string }
@@ -692,6 +712,7 @@ components:
           type: array
           items: { type: string }
           description: Feeds whose approver_groups intersect groups; the caller may approve or promote into these.
+        revoker: { type: boolean, description: "Member of a revoker group: may revoke in any feed (never approve). Always false for pipelines." }
 
     Package:
       type: object
@@ -978,6 +999,7 @@ components:
         promotion_mode: { type: string, enum: [manual, auto] }
         promotion_min_age_seconds: { type: integer, format: int64, description: For auto promotion. }
         approver_groups: { type: array, items: { type: string }, description: Groups allowed to approve or promote into this feed; empty = nobody. }
+        require_protected_ref: { type: boolean, description: "Pipelines may promote into this feed, or file seed/break_glass requests for it, only from a protected ref (GitLab ref_protected=true); normal requests and people are unaffected." }
         created_at: { type: string, format: date-time }
 
     AuditEvent:

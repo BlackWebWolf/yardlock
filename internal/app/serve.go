@@ -99,6 +99,7 @@ func (g *Gateway) build(ctx context.Context, o GatewayOptions) error {
 	a := api.New(api.Options{
 		Catalog: g.Catalog, Flow: g.Catalog, Hooks: multiHooks(append([]api.Hooks{g.Notifier, pipeline.RequestHook{Queue: g.Queue}}, o.Hooks...)),
 		Logger: log, Now: g.Now, VerifyScan: verifier(trusted), Audit: g.Audit, AuditGroups: cfg.AuditGroups, Notifier: g.Notifier,
+		Promoter: g.promotions(g.Policy, trusted), ProtectedRefFeeds: cfg.ProtectedRefFeeds, RevokerGroups: cfg.RevokerGroups,
 	})
 	var spa http.Handler
 	if cfg.WebDir != "" {
@@ -181,6 +182,11 @@ func (g *Gateway) approverFeeds(ctx context.Context, p core.Principal) ([]string
 		}
 	}
 	return out, nil
+}
+
+// promotions is the F09 gate shared by manual (API) and automatic (feed_promote job) promotion.
+func (d *Deps) promotions(pol core.PolicyEngine, trusted map[string]ed25519.PublicKey) *approval.Promotions {
+	return &approval.Promotions{Store: d.Catalog, Policy: pol, VerifyScan: verifier(trusted), Notifier: d.Notifier, Now: d.Now, Log: d.Log}
 }
 
 func openPolicy(d *Deps) (*policy.Engine, error) {

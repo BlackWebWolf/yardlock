@@ -72,6 +72,14 @@ describe('PackagePage', () => {
     expect(screen.queryByRole('button', { name: 'Revoke version 5.70.0' })).not.toBeInTheDocument() // already revoked
   })
 
+  it('shows Revoke to incident revokers in any feed', async () => {
+    renderPage(AWS, { ...mockMe, approver_feeds: [], revoker: true })
+    await screen.findByRole('table', { name: 'Versions of hashicorp/aws' })
+    expect(screen.getByRole('button', { name: 'Revoke version 5.79.0' })).toBeInTheDocument() // infra feed
+    expect(screen.getByRole('button', { name: 'Revoke version 5.81.0' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Revoke version 5.70.0' })).not.toBeInTheDocument() // already revoked
+  })
+
   it('hides Revoke for non-approvers and offers requests for requestable versions', async () => {
     renderPage(AWS, { ...mockMe, approver_feeds: [] })
     await screen.findByRole('table', { name: 'Versions of hashicorp/aws' })

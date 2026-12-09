@@ -162,6 +162,7 @@ const (
 	InvariantRevoked     = "invariant:revoked"
 	InvariantScanMissing = "invariant:scan-missing"
 	InvariantScanFail    = "invariant:scan-fail"
+	InvariantScanWarn    = "invariant:scan-warn"
 	InvariantScanError   = "invariant:scan-error"
 )
 
@@ -199,7 +200,16 @@ func build(r *rule, in core.PolicyInput) core.Outcome {
 	return o
 }
 
+// applyInvariants enforces the ADR 0006 verdict mapping over any rule: fail rejects; only pass may
+// auto-approve, so warn, error or no verdict at all go to review.
 func applyInvariants(o core.Outcome, in core.PolicyInput) core.Outcome {
+	has := func(st core.VerdictStatus) bool {
+		return slices.ContainsFunc(in.Scans, func(v core.ScanVerdict) bool { return v.Status == st })
+	}
+	if has(core.VerdictFail) && o.Kind != core.OutcomeReject {
+		return core.Outcome{Kind: core.OutcomeReject, Reasons: append(o.Reasons, "a scanner reported fail"),
+			RuleIDs: append(o.RuleIDs, InvariantScanFail)}
+	}
 	if o.Kind != core.OutcomeAutoApprove {
 		return o
 	}
@@ -210,16 +220,15 @@ func applyInvariants(o core.Outcome, in core.PolicyInput) core.Outcome {
 		o.RuleIDs = append(o.RuleIDs, id)
 		return o
 	}
-	if len(in.Scans) == 0 {
+	switch {
+	case len(in.Scans) == 0:
 		return downgrade(InvariantScanMissing, "auto-approve blocked: no scan results")
-	}
-	if slices.ContainsFunc(in.Scans, func(v core.ScanVerdict) bool { return v.Status == core.VerdictFail }) {
-		return downgrade(InvariantScanFail, "auto-approve blocked: a scanner reported fail")
-	}
-	if slices.ContainsFunc(in.Scans, func(v core.ScanVerdict) bool {
+	case slices.ContainsFunc(in.Scans, func(v core.ScanVerdict) bool {
 		return v.Status != core.VerdictPass && v.Status != core.VerdictWarn
-	}) {
-		return downgrade(InvariantScanError, "auto-approve blocked: a scanner did not produce a pass or warn verdict")
+	}):
+		return downgrade(InvariantScanError, "auto-approve blocked: a scanner did not produce a verdict")
+	case has(core.VerdictWarn):
+		return downgrade(InvariantScanWarn, "auto-approve blocked: a scanner reported warn")
 	}
 	return o
 }

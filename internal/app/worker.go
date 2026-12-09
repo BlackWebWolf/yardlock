@@ -152,6 +152,12 @@ func (w *Worker) buildJobs(workers *river.Workers, o WorkerOptions) error {
 		return err
 	}
 	s := &schedule.Scheduler{Catalog: w.Catalog, Policy: pol, Queue: w.Queue, Now: w.Now, Logger: w.Log}
+	trusted, err := trustedKeys(w.Config.ScanTrustedKeys)
+	if err != nil {
+		return err
+	}
+	ps := *s
+	ps.Catalog = approval.GatedCatalog{Catalog: w.Catalog, Promotions: w.promotions(pol, trusted)}
 	deliver, err := notify.NewDeliverer(w.sinks, notify.DelivererOptions{Logger: w.Log, Now: w.Now})
 	if err != nil {
 		return fmt.Errorf("notify: %w", err)
@@ -163,7 +169,7 @@ func (w *Worker) buildJobs(workers *river.Workers, o WorkerOptions) error {
 	}{
 		{core.JobRecheckHold, s.HandleHold},
 		{core.JobExpire, func(ctx context.Context, _ core.Job) error { return w.expire(ctx, s) }},
-		{core.JobFeedPromote, func(ctx context.Context, _ core.Job) error { return s.PromoteDue(ctx) }},
+		{core.JobFeedPromote, func(ctx context.Context, _ core.Job) error { return ps.PromoteDue(ctx) }},
 		{core.JobAdvisoryRecheck, func(ctx context.Context, _ core.Job) error { return w.recheck(ctx, s) }},
 		{core.JobNotify, deliver.Handle},
 		{core.JobPromote, promoter.Handle},
