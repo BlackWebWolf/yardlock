@@ -15,15 +15,21 @@
       "version": {
         "aliases": [],
         "digest": "sha256:c00",
+        "display_version": "2.0.0",
         "expires_at": null,
         "feeds": [],
         "format": "npm",
         "id": 2,
         "last_pulled": null,
         "package": "@scope/util",
+        "parent_id": null,
+        "platforms": [],
+        "published_at": null,
+        "published_at_source": null,
         "size": 0,
         "state": "needs_review",
         "state_changed_at": "2026-12-08T10:00:00Z",
+        "tags": [],
         "upstream_published_at": null,
         "version": "2.0.0"
       }
@@ -35,15 +41,21 @@
       "version": {
         "aliases": [],
         "digest": "sha256:b00",
+        "display_version": "1.3.0",
         "expires_at": null,
         "feeds": [],
         "format": "npm",
         "id": 1,
         "last_pulled": null,
         "package": "left-pad",
+        "parent_id": null,
+        "platforms": [],
+        "published_at": null,
+        "published_at_source": null,
         "size": 0,
         "state": "needs_review",
         "state_changed_at": "2026-12-08T10:00:00Z",
+        "tags": [],
         "upstream_published_at": null,
         "version": "1.3.0"
       }

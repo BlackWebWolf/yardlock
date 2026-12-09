@@ -95,7 +95,8 @@ func (a *API) getPackage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) listPackageVersions(w http.ResponseWriter, r *http.Request) {
-	if _, err := principal(r); err != nil {
+	p, err := principal(r)
+	if err != nil {
 		a.fail(w, r, err)
 		return
 	}
@@ -109,7 +110,15 @@ func (a *API) listPackageVersions(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, err)
 		return
 	}
-	f := core.VersionFilter{Feed: r.URL.Query().Get("feed"), Page: page}
+	f := core.VersionFilter{Feed: r.URL.Query().Get("feed"), Page: page, ExcludeChildren: true}
+	switch r.URL.Query().Get("include_children") {
+	case "", "false":
+	case "true":
+		f.ExcludeChildren = false
+	default:
+		a.fail(w, r, badRequest("include_children must be true or false"))
+		return
+	}
 	for _, s := range r.URL.Query()["state"] {
 		for _, st := range strings.Split(s, ",") {
 			if !core.VersionState(st).Valid() {
@@ -142,7 +151,12 @@ func (a *API) listPackageVersions(w http.ResponseWriter, r *http.Request) {
 	for i, v := range vs {
 		ids[i] = v.ID
 	}
-	if err := en.preloadPulls(ids); err != nil {
+	if err := en.preload(ids); err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	feeds, err := a.cat.ListFeeds(ctx)
+	if err != nil {
 		a.fail(w, r, err)
 		return
 	}
@@ -153,6 +167,7 @@ func (a *API) listPackageVersions(w http.ResponseWriter, r *http.Request) {
 			a.fail(w, r, err)
 			return
 		}
+		m["actions"] = a.actions(r, p, v, feeds, en.aps[v.ID])
 		scans, err := a.cat.ListScans(ctx, v.ID)
 		if err != nil {
 			a.fail(w, r, err)

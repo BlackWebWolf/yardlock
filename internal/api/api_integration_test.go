@@ -98,6 +98,17 @@ func TestRequestDecisionAuditChain(t *testing.T) {
 	if strings.Contains(buf.String(), "oidc:bob") {
 		t.Error("denied decision was audited as a state change")
 	}
+
+	noErr(t, cat.SaveScan(ctx, ids[1], core.ScanVerdict{Scanner: "osv", Status: core.VerdictWarn, StartedAt: t0, FinishedAt: t0,
+		Findings: []core.Finding{{ID: "GHSA-1", Severity: core.SeverityHigh, Title: "lodash@4.17.21: prototype pollution"}}}))
+	if res := e.do(asUser(bob), "GET", "/versions/"+itoa(int64(ids[1]))+"/scans", nil); res.status != 200 ||
+		!strings.Contains(string(res.body), `"installed_version":"4.17.21"`) {
+		t.Fatalf("scans: %d %s", res.status, res.body)
+	}
+	if res := e.do(asUser(carol), "GET", "/packages/npm/lodash/versions", nil); res.status != 200 ||
+		!strings.Contains(string(res.body), `"display_version":"4.17.21"`) || !strings.Contains(string(res.body), `"request_for":["staging","sandbox"]`) {
+		t.Fatalf("versions: %d %s", res.status, res.body)
+	}
 }
 
 func decide2(e *env, who caller, id int64, body map[string]any) result {

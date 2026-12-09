@@ -18,6 +18,7 @@ import (
 
 	"github.com/BlackWebWolf/yardlock/internal/approval"
 	"github.com/BlackWebWolf/yardlock/internal/auth"
+	"github.com/BlackWebWolf/yardlock/internal/catalog"
 	"github.com/BlackWebWolf/yardlock/internal/core"
 )
 
@@ -98,6 +99,18 @@ type API struct {
 	protectedRefFeeds []string
 	revokerGroups     []string
 	discover          func(ctx context.Context, k core.VersionKey) (core.Version, error)
+	meta              MetaSource
+	scanRuns          ScanRunSource
+}
+
+// MetaSource supplies the OCI structure of versions; *catalog.Catalog implements it.
+type MetaSource interface {
+	VersionMeta(ctx context.Context, ids []core.ID) (map[core.ID]catalog.VersionMeta, error)
+}
+
+// ScanRunSource lists a version's verdicts with their run ids, oldest first; *catalog.Catalog implements it.
+type ScanRunSource interface {
+	ListScanRuns(ctx context.Context, versionID core.ID) ([]catalog.ScanRun, error)
 }
 
 func New(o Options) *API {
@@ -109,6 +122,8 @@ func New(o Options) *API {
 	if a.queries == nil {
 		a.queries, _ = o.Catalog.(Queries)
 	}
+	a.meta, _ = o.Catalog.(MetaSource)
+	a.scanRuns, _ = o.Catalog.(ScanRunSource)
 	if len(a.auditGroups) == 0 {
 		a.auditGroups = defaultAuditGroups
 	}
@@ -152,6 +167,8 @@ func (a *API) Mount(r chi.Router) {
 		r.Post("/requests/{id}/decision", a.decide)
 		r.Post("/requests/{id}/comments", a.addComment)
 		r.Post("/versions/{id}/promote", a.promote)
+		r.Get("/versions/{id}/scans", a.listVersionScans)
+		r.Get("/versions/{id}/scans/{scan}/findings", a.listScanFindings)
 	})
 }
 

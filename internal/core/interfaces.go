@@ -54,7 +54,9 @@ type VersionFilter struct {
 	PackageID ID
 	States    []VersionState // empty = all
 	Feed      string         // non-empty = only versions with an active approval in this feed
-	Page      Page
+	// ExcludeChildren hides OCI manifests listed in an index that were never requested themselves.
+	ExcludeChildren bool
+	Page            Page
 }
 
 type RequestFilter struct {

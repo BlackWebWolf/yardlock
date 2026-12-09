@@ -160,6 +160,7 @@ func TestCatalog(t *testing.T) {
 		"approval queue":              testApprovalQueue,
 		"promotable versions":         testPromotable,
 		"requests by feed":            testListRequestsByFeed,
+		"oci structure":               testOCIStructure,
 	}
 	for name, fn := range tests {
 		run(t, name, func(t *testing.T) { fn(t, newHarness(t)) })
