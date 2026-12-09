@@ -48,7 +48,7 @@ services:
 
   seaweedfs:
     image: chrislusf/seaweedfs:4.57@sha256:ac75168c58bd25cb9a01ae7e41647373c53a20894ed5696f3aa2d17f12a29e6f
-    command: ["server", "-dir=/data", "-ip=seaweedfs", "-ip.bind=0.0.0.0", "-volume.max=8", "-master.volumeSizeLimitMB=256",
+    command: ["server", "-dir=/data", "-ip=seaweedfs", "-ip.bind=0.0.0.0", "-volume.max=0", "-master.volumeSizeLimitMB=1024",
       "-s3", "-s3.port=8333", "-s3.config=/run/secrets/seaweed/s3.json"]
     volumes:
       - seaweed:/data
@@ -168,7 +168,7 @@ services:
       - {type: bind, source: ./npm-keys.json, target: /etc/yardlock/npm-keys.json, read_only: true}
       - {type: volume, source: secrets, target: /run/yardlock-ca, read_only: true, volume: {subpath: ca}}
       - {type: volume, source: secrets, target: /run/secrets/yardlock, read_only: true, volume: {subpath: jobs}}
-    tmpfs: ["/tmp:size=256m,uid=65532,gid=65532"]
+      - {type: volume, source: jobs_tmp, target: /tmp}
     depends_on:
       migrate: {condition: service_completed_successfully}
       s3-init: {condition: service_completed_successfully}
@@ -191,7 +191,7 @@ services:
     volumes:
       - {type: volume, source: secrets, target: /run/yardlock-ca, read_only: true, volume: {subpath: ca}}
       - {type: volume, source: secrets, target: /run/secrets/yardlock, read_only: true, volume: {subpath: scan}}
-    tmpfs: ["/tmp:size=512m,uid=65532,gid=65532"]
+      - {type: volume, source: scan_tmp, target: /tmp}
     depends_on:
       migrate: {condition: service_completed_successfully}
       s3-init: {condition: service_completed_successfully}
@@ -244,3 +244,5 @@ volumes:
   caddy_data: {}
   caddy_config: {}
   secrets: {}
+  jobs_tmp: {}
+  scan_tmp: {}

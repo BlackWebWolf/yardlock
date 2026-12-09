@@ -111,7 +111,7 @@ func (w *Worker) buildScan(ctx context.Context, cfg config.Config, log *slog.Log
 		return fail(err)
 	}
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
-		MaxAttempts: queue.DefaultMaxAttempts, Workers: workers,
+		MaxAttempts: queue.DefaultMaxAttempts, Workers: workers, JobTimeout: cfg.ScanTimeout + time.Minute,
 		Queues: map[string]river.QueueConfig{ScanQueue: {MaxWorkers: cfg.ScanConcurrency}},
 		// Maintenance (cleaner, rescuer, scheduler) needs the whole river_job table; the jobs worker leads.
 		LeaderElectionDisabled: true,

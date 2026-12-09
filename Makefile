@@ -1,6 +1,6 @@
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
-.PHONY: build test test-integration lint licenses fmt tidy
+.PHONY: build test test-integration lint licenses fmt tidy verify-tools
 
 build:
 	go build -ldflags "-X main.version=$(VERSION)" -o bin/yardlock ./cmd/yardlock
@@ -21,10 +21,15 @@ endif
 lint:
 	go tool golangci-lint run --build-tags integration,devidp
 
-# Fails on GPL/LGPL/AGPL/SSPL/BUSL or unrecognised licences in binary and test deps; MPL-2.0 allowed.
+# Denies copyleft (forbidden/restricted) and unclassified licences in binary and test deps; MPL-2.0 allowed.
+# go-licenses types: Commons-Clause = forbidden; SSPL-1.0 and Elastic-2.0 = unknown; BUSL-1.1 is not recognised, so unknown.
 licenses:
 	GOFLAGS=-tags=integration go tool go-licenses check ./... --include_tests \
 		--disallowed_types=forbidden,restricted,unknown --ignore github.com/BlackWebWolf/yardlock
+
+# Re-runs the provenance checks for trivy, osv-scanner and terraform (cosign, slsa-verifier, gpg); containerised on macOS.
+verify-tools:
+	sh hack/verify-tools.sh
 
 fmt:
 	go tool golangci-lint fmt

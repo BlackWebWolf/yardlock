@@ -18,6 +18,9 @@ import (
 
 const DefaultMaxAttempts = 8
 
+// DefaultJobTimeout covers fetching and promoting multi-GB images.
+const DefaultJobTimeout = 30 * time.Minute
+
 type payload struct {
 	Job       core.Job `json:"job"`
 	UniqueKey string   `json:"unique_key,omitempty"`
@@ -131,11 +134,15 @@ type config struct {
 	workers     *river.Workers
 	queues      map[string]river.QueueConfig
 	periodic    []*river.PeriodicJob
+	jobTimeout  time.Duration
 }
 
 type Option func(*config)
 
 func WithMaxAttempts(n int) Option { return func(c *config) { c.maxAttempts = n } }
+
+// WithJobTimeout bounds one job run; River's own default (1 minute) is too short for image layers.
+func WithJobTimeout(d time.Duration) Option { return func(c *config) { c.jobTimeout = d } }
 
 // WithWorkers makes the queue process jobs; without it the client only inserts.
 func WithWorkers(w *river.Workers) Option {
@@ -161,12 +168,13 @@ func Periodic(s river.PeriodicSchedule, j core.Job, opts *river.PeriodicJobOpts)
 }
 
 func New(pool *pgxpool.Pool, opts ...Option) (*Queue, error) {
-	cfg := config{maxAttempts: DefaultMaxAttempts}
+	cfg := config{maxAttempts: DefaultMaxAttempts, jobTimeout: DefaultJobTimeout}
 	for _, o := range opts {
 		o(&cfg)
 	}
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
 		MaxAttempts:  cfg.maxAttempts,
+		JobTimeout:   cfg.jobTimeout,
 		Workers:      cfg.workers,
 		Queues:       cfg.queues,
 		PeriodicJobs: cfg.periodic,

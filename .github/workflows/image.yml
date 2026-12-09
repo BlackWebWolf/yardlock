@@ -4,7 +4,7 @@ on:
   push:
     tags: ['v*']
   pull_request:
-    paths: ['Dockerfile', '.dockerignore', 'deploy/**', 'web/**', 'go.*', 'cmd/**', 'internal/**', '.github/workflows/image.yml']
+    paths: ['Dockerfile', '.dockerignore', 'deploy/**', 'hack/**', 'web/**', 'go.*', 'cmd/**', 'internal/**', '.github/workflows/image.yml']
 
 permissions: {}
 

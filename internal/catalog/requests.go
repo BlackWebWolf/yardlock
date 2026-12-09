@@ -412,6 +412,19 @@ func (c *Catalog) SaveScan(ctx context.Context, versionID core.ID, v core.ScanVe
 }
 
 func (c *Catalog) ListScans(ctx context.Context, versionID core.ID) ([]core.ScanVerdict, error) {
+	runs, err := c.ListScanRuns(ctx, versionID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]core.ScanVerdict, len(runs))
+	for i, r := range runs {
+		out[i] = r.Verdict
+	}
+	return out, nil
+}
+
+// ListScanRuns is ListScans with the run ids, oldest first.
+func (c *Catalog) ListScanRuns(ctx context.Context, versionID core.ID) ([]ScanRun, error) {
 	rows, err := c.pool.Query(ctx, `SELECT id, scanner, status, summary, started_at, finished_at, digest, key_id, signed_at, signature FROM scan_runs
 		WHERE version_id = $1 ORDER BY id`, versionID)
 	if err != nil {
@@ -443,7 +456,7 @@ func (c *Catalog) ListScans(ctx context.Context, versionID core.ID) ([]core.Scan
 	if err != nil {
 		return nil, mapErr(err)
 	}
-	out := make([]core.ScanVerdict, 0, len(runs))
+	out := make([]ScanRun, 0, len(runs))
 	for _, x := range runs {
 		frows, err := c.pool.Query(ctx, `SELECT rule_id, severity, title, description, location, fixed_in, url
 			FROM findings WHERE scan_run_id = $1 ORDER BY id`, x.id)
@@ -463,7 +476,7 @@ func (c *Catalog) ListScans(ctx context.Context, versionID core.ID) ([]core.Scan
 		if err != nil {
 			return nil, mapErr(err)
 		}
-		out = append(out, x.v)
+		out = append(out, ScanRun{ID: x.id, Verdict: x.v})
 	}
 	return out, nil
 }

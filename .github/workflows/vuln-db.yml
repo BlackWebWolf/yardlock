@@ -33,37 +33,37 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      # Tool versions and sha256 values are read from the Dockerfile scanner stage, the single pinned source.
-      - name: Install pinned Trivy and OSV-Scanner
+      - uses: oras-project/setup-oras@22ce207df3b08e061f537244349aac6ae1d214f6 # v1.2.4
+        with:
+          version: ${{ env.ORAS_VERSION }}
+      # Versions and sha256 pins come from hack/tools.env; hack/fetch-tools.sh also verifies the upstream signatures.
+      - name: Install pinned Trivy and OSV-Scanner (verified)
         run: |
           set -euo pipefail
-          arg() { sed -n "s/^ARG $1=//p" Dockerfile; }
-          tv=$(arg TRIVY_VERSION); ts=$(arg TRIVY_SHA256_AMD64); ov=$(arg OSV_VERSION); os=$(arg OSV_SHA256_AMD64)
-          mkdir -p "$RUNNER_TEMP/bin"
-          curl -fsSL -o "$RUNNER_TEMP/trivy.tgz" "https://github.com/aquasecurity/trivy/releases/download/v${tv}/trivy_${tv}_Linux-64bit.tar.gz"
-          echo "${ts}  $RUNNER_TEMP/trivy.tgz" | sha256sum -c -
-          tar -xzf "$RUNNER_TEMP/trivy.tgz" -C "$RUNNER_TEMP/bin" trivy
-          curl -fsSL -o "$RUNNER_TEMP/bin/osv-scanner" "https://github.com/google/osv-scanner/releases/download/v${ov}/osv-scanner_linux_amd64"
-          echo "${os}  $RUNNER_TEMP/bin/osv-scanner" | sha256sum -c -
-          chmod 0555 "$RUNNER_TEMP/bin/trivy" "$RUNNER_TEMP/bin/osv-scanner"
+          sh hack/fetch-tools.sh amd64 "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      # Same invocations as internal/scan/vuln (Trivy.UpdateDB, OSV.UpdateDB); layout: trivy/ and osv/ under one root.
+      # Upstream DBs are unsigned (no cosign signature or referrers), so the moving tag is resolved once and the DB is
+      # pulled by that digest; the digest is recorded in SOURCES and as an artifact annotation.
       - name: Download databases
+        id: dbs
         run: |
           set -euo pipefail
           root="$RUNNER_TEMP/db"
           mkdir -p "$root/trivy" "$root/osv" "$RUNNER_TEMP/stub"
-          trivy image --download-db-only --quiet --disable-telemetry --cache-dir "$root/trivy"
+          tdb=$(oras resolve "ghcr.io/aquasecurity/trivy-db:2")
+          [[ "$tdb" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "bad trivy-db digest: $tdb" >&2; exit 1; }
+          trivy image --download-db-only --quiet --disable-telemetry --cache-dir "$root/trivy" \
+            --db-repository "ghcr.io/aquasecurity/trivy-db@${tdb}"
           printf '{"name":"yardlock-db-refresh","version":"0.0.0","lockfileVersion":3,"requires":true,"packages":{"":{"name":"yardlock-db-refresh","version":"0.0.0"}}}\n' > "$RUNNER_TEMP/stub/package-lock.json"
           rc=0
           OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY="$root/osv" osv-scanner scan source --format json --verbosity error \
             --offline-vulnerabilities --download-offline-databases -r "$RUNNER_TEMP/stub" >/dev/null || rc=$?
           [ "$rc" -le 1 ] || exit "$rc"
           test -n "$(ls -A "$root/trivy")" && test -n "$(ls -A "$root/osv")"
-          tar --sort=name --owner=0 --group=0 --numeric-owner -C "$root" -czf "$RUNNER_TEMP/vuln-db.tar.gz" trivy osv
-      - uses: oras-project/setup-oras@22ce207df3b08e061f537244349aac6ae1d214f6 # v1.2.4
-        with:
-          version: ${{ env.ORAS_VERSION }}
+          cp deploy/vuln-db/NOTICE "$root/NOTICE"
+          printf 'trivy-db: ghcr.io/aquasecurity/trivy-db@%s\n' "$tdb" > "$root/SOURCES"
+          echo "trivy_db=${tdb}" >> "$GITHUB_OUTPUT"
+          tar --sort=name --owner=0 --group=0 --numeric-owner -C "$root" -czf "$RUNNER_TEMP/vuln-db.tar.gz" NOTICE SOURCES trivy osv
       - name: Log in to registry
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
@@ -72,17 +72,31 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Push OCI artifact
         id: push
+        env:
+          TRIVY_DB: ${{ steps.dbs.outputs.trivy_db }}
         run: |
           set -euo pipefail
           tag=$(date -u +%Y-%m-%d)
           cd "$RUNNER_TEMP"
           oras push --artifact-type "$ARTIFACT_TYPE" \
             --annotation "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --annotation "io.yardlock.vuln-db.trivy-db=ghcr.io/aquasecurity/trivy-db@${TRIVY_DB}" \
             "${IMAGE}:${tag}" "vuln-db.tar.gz:${MEDIA_TYPE}"
           digest=$(oras resolve "${IMAGE}:${tag}")
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "bad digest: $digest" >&2; exit 1; }
           echo "digest=${digest}" >> "$GITHUB_OUTPUT"
           echo "Pushed ${IMAGE}@${digest} (tag ${tag})" >> "$GITHUB_STEP_SUMMARY"
+      # Package visibility is a GHCR setting, not workflow state: an anonymous pull must fail, or the run fails.
+      - name: Assert package is private
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          set -euo pipefail
+          repo="${IMAGE#ghcr.io/}"
+          tok=$(curl -fsS "https://ghcr.io/token?scope=repository:${repo}:pull" | jq -r '.token // empty')
+          code=$(curl -sS -o /dev/null -w '%{http_code}' ${tok:+-H "Authorization: Bearer ${tok}"} \
+            -H 'Accept: application/vnd.oci.image.manifest.v1+json' "https://ghcr.io/v2/${repo}/manifests/${DIGEST}")
+          [ "$code" != 200 ] || { echo "::error::${IMAGE} is publicly readable; set the package to private (docs/runbooks/vuln-db-artifact.md)"; exit 1; }
       - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
       - name: Sign artifact (keyless, by digest)
         env:

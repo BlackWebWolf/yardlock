@@ -152,7 +152,9 @@ func (c *Catalog) ListVersions(ctx context.Context, f core.VersionFilter) ([]cor
 		  AND ($3 = '' OR EXISTS (SELECT 1 FROM feed_versions fv JOIN feeds f ON f.id = fv.feed_id
 		       WHERE fv.version_id = v.id AND f.name = $3 AND fv.revoked_at IS NULL))
 		  AND (NOT $4 OR v.id > $5)
-		ORDER BY v.id LIMIT $6`, f.PackageID, states, f.Feed, hasAfter, after, limit+1)
+		  AND (NOT $7 OR NOT EXISTS (SELECT 1 FROM oci_index_children c WHERE c.child_id = v.id)
+		       OR EXISTS (SELECT 1 FROM request_items ri WHERE ri.version_id = v.id))
+		ORDER BY v.id LIMIT $6`, f.PackageID, states, f.Feed, hasAfter, after, limit+1, f.ExcludeChildren)
 	if err != nil {
 		return nil, "", mapErr(err)
 	}
