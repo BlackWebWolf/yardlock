@@ -282,3 +282,12 @@ on stop; Tailscale does not care). EBS keeps billing. RDS can be stopped for up 
   `networkPolicy.ingressController.namespaceLabels` to that controller's namespace.
 - **Scanners:** build and mirror the vuln-DB image, re-enable `trivy`/`osv`, set `vulnDbMirrorCIDRs`.
 - HPA/PDB/replicas back to chart defaults; `worker.keda` if KEDA runs in the cluster.
+
+## UI login (optional)
+
+Not configured in this install. To enable OIDC login set `config.oidc.issuer`/`clientId` and the `oidc-client-secret` and
+`yardlock-session` secrets (`render-secrets.sh` already creates the session key). UI sessions are server-side (table
+`sessions`, migration 0010): the IdP client must allow the `refresh_token` grant and the `offline_access` scope, because
+group membership is re-read with the refresh token every 5 minutes and a login without one is refused. Sessions last
+12h, idle 1h (`config.session`). `config.adminGroups` may end a user's sessions with `POST /api/v1/admin/sessions/revoke`.
+No new secret is needed.

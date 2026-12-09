@@ -28,6 +28,6 @@ State lives in PostgreSQL (catalog, requests, decisions, scan runs, audit log, R
 
 ## After restore
 
-- Sessions stay valid if `YARDLOCK_SESSION_KEY` is unchanged.
+- Sessions live in the database: those in the restored snapshot stay valid if `YARDLOCK_SESSION_KEY` is unchanged and they are inside their lifetime; revocations made after the restore point are lost, so revoke again anyone offboarded since (`POST /api/v1/admin/sessions/revoke`).
 - API tokens are stored as SHA-256 hashes and come back with the database. There is no DB-backed token store yet: `yardlock serve` loads hashed tokens from `YARDLOCK_API_TOKENS_FILE` (chart: `secrets.apiTokens`) into memory, so restore that secret too.
 - Approvals made after the restore point are lost; re-approve them. The restored audit log is authoritative.

@@ -196,6 +196,7 @@ func (w *Worker) buildJobs(workers *river.Workers, o WorkerOptions) error {
 	w.bg = func(ctx context.Context) error {
 		go w.notifyScanFailures(ctx)
 		go w.enqueueEvaluations(ctx)
+		go w.sweepSessions(ctx)
 		return pol.Run(ctx)
 	}
 	w.Log.Info("jobs worker ready")

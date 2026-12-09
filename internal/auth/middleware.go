@@ -69,7 +69,11 @@ func (a *Authenticator) authenticate(r *http.Request) (core.Principal, *Pipeline
 		return p, &info, nil
 	}
 	if a.Sessions != nil {
-		if p, err := a.Sessions.FromRequest(r); err == nil {
+		p, err := a.Sessions.FromRequest(r)
+		if errors.Is(err, ErrSessionStore) {
+			return core.Principal{}, nil, err
+		}
+		if err == nil {
 			if err := csrf.Check(r); err != nil {
 				return core.Principal{}, nil, ErrCrossOrigin
 			}
@@ -84,6 +88,10 @@ func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 		p, info, err := a.authenticate(r)
 		if errors.Is(err, ErrCrossOrigin) {
 			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		if errors.Is(err, ErrSessionStore) {
+			http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 			return
 		}
 		if err != nil {

@@ -309,41 +309,36 @@ func TestJWKSOversizedRejected(t *testing.T) {
 func TestSessionKeyRotationAndBounds(t *testing.T) {
 	oldKey, newKey := make([]byte, 32), make([]byte, 32)
 	newKey[0] = 1
-	old, _ := NewSessionManager(oldKey, time.Hour)
-	v, _ := old.Encode(core.Principal{Subject: "oidc:a"})
+	store := NewMemorySessionStore()
+	old, _ := NewSessionManager(store, oldKey, time.Hour)
+	v, _ := old.Issue(t.Context(), core.Principal{Subject: "oidc:a"}, "", "")
 
-	rotated, err := NewSessionManager(newKey, time.Hour, oldKey)
+	rotated, err := NewSessionManager(store, newKey, time.Hour, oldKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rotated.Decode(v); err != nil {
+	if _, err := rotated.Resolve(t.Context(), v); err != nil {
 		t.Fatalf("session signed with previous key rejected: %v", err)
 	}
-	dropped, _ := NewSessionManager(newKey, time.Hour)
-	if _, err := dropped.Decode(v); err == nil {
+	dropped, _ := NewSessionManager(store, newKey, time.Hour)
+	if _, err := dropped.Resolve(t.Context(), v); err == nil {
 		t.Fatal("session signed with retired key accepted")
 	}
 
-	if _, err := NewSessionManager(newKey, time.Hour, []byte("short")); err == nil {
+	if _, err := NewSessionManager(NewMemorySessionStore(), newKey, time.Hour, []byte("short")); err == nil {
 		t.Fatal("short previous key accepted")
 	}
 	for _, ttl := range []time.Duration{0, -time.Minute, 25 * time.Hour} {
-		if _, err := NewSessionManager(newKey, ttl); err == nil {
+		if _, err := NewSessionManager(NewMemorySessionStore(), newKey, ttl); err == nil {
 			t.Fatalf("ttl %v accepted", ttl)
 		}
-	}
-
-	long, _ := NewSessionManager(oldKey, 24*time.Hour)
-	lv, _ := long.Encode(core.Principal{Subject: "oidc:a"})
-	if _, err := old.Decode(lv); err == nil {
-		t.Fatal("session outliving the configured TTL accepted")
 	}
 }
 
 func TestSessionCookieFlags(t *testing.T) {
-	sm, _ := NewSessionManager(make([]byte, 32), time.Hour)
+	sm, _ := NewSessionManager(NewMemorySessionStore(), make([]byte, 32), time.Hour)
 	w := httptest.NewRecorder()
-	if err := sm.SetCookie(w, core.Principal{Subject: "oidc:a"}); err != nil {
+	if err := sm.Start(w, httptest.NewRequest(http.MethodGet, "/", nil), core.Principal{Subject: "oidc:a"}, ""); err != nil {
 		t.Fatal(err)
 	}
 	c := w.Result().Cookies()[0]
@@ -360,8 +355,8 @@ func TestMiddlewareCSRFAndPrecedence(t *testing.T) {
 	store := NewMemTokenStore()
 	tok, _ := GenerateToken()
 	_ = store.Put(t.Context(), TokenRecord{Hash: HashToken(tok), Principal: core.Principal{Subject: "token:a", Groups: []string{"admin"}}})
-	sm, _ := NewSessionManager(make([]byte, 32), time.Hour)
-	sess, _ := sm.Encode(core.Principal{Subject: "oidc:alice", Groups: []string{"admin"}})
+	sm, _ := NewSessionManager(NewMemorySessionStore(), make([]byte, 32), time.Hour)
+	sess, _ := sm.Issue(t.Context(), core.Principal{Subject: "oidc:alice", Groups: []string{"admin"}}, "", "")
 	a := &Authenticator{Tokens: store, Sessions: sm}
 	var got string
 	h := a.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

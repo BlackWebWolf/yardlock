@@ -65,9 +65,17 @@ type Config struct {
 	// SessionKey signs sessions; SessionKeysPrevious still verify them during rotation.
 	SessionKey          []byte
 	SessionKeysPrevious [][]byte
+	// SessionTTL is the absolute session lifetime; SessionIdleTimeout ends idle sessions;
+	// SessionGroupRecheck is how often groups are re-read from the IdP.
 	SessionTTL          time.Duration
-	ShutdownTimeout     time.Duration
-	RequestTimeout      time.Duration
+	SessionIdleTimeout  time.Duration
+	SessionGroupRecheck time.Duration
+	// OIDCScopes default to openid, profile, email, offline_access.
+	OIDCScopes []string
+	// AdminGroups may end any user's sessions.
+	AdminGroups     []string
+	ShutdownTimeout time.Duration
+	RequestTimeout  time.Duration
 	// APITokensFile lists hashed static API tokens (JSON); the store is in memory.
 	APITokensFile string
 	// AuditGroups may read the audit log through the API; empty = the API default.
@@ -292,7 +300,11 @@ func load(l *loader) (Config, error) {
 		ProtectedRefFeeds:      list(l.str("REQUIRE_PROTECTED_REF_FEEDS", "staging,prod")),
 		RevokerGroups:          list(l.str("REVOKER_GROUPS", "")),
 		PublicURL:              strings.TrimRight(l.str("PUBLIC_URL", ""), "/"),
-		SessionTTL:             l.dur("SESSION_TTL", 8*time.Hour),
+		SessionTTL:             l.dur("SESSION_TTL", 12*time.Hour),
+		SessionIdleTimeout:     l.dur("SESSION_IDLE_TIMEOUT", time.Hour),
+		SessionGroupRecheck:    l.dur("SESSION_GROUP_RECHECK", 5*time.Minute),
+		OIDCScopes:             list(l.str("OIDC_SCOPES", "")),
+		AdminGroups:            list(l.str("ADMIN_GROUPS", "")),
 		ShutdownTimeout:        l.dur("SHUTDOWN_TIMEOUT", 30*time.Second),
 		RequestTimeout:         l.dur("REQUEST_TIMEOUT", 60*time.Second),
 		APITokensFile:          l.str("API_TOKENS_FILE", ""),
@@ -470,6 +482,12 @@ func (c Config) validate() []error {
 	}
 	if c.SessionTTL > maxSessionTTL {
 		add("%sSESSION_TTL: must not exceed %s", prefix, maxSessionTTL)
+	}
+	if c.SessionIdleTimeout > c.SessionTTL {
+		add("%sSESSION_IDLE_TIMEOUT: must not exceed SESSION_TTL (%s)", prefix, c.SessionTTL)
+	}
+	if c.SessionGroupRecheck > c.SessionIdleTimeout {
+		add("%sSESSION_GROUP_RECHECK: must not exceed SESSION_IDLE_TIMEOUT (%s)", prefix, c.SessionIdleTimeout)
 	}
 	if slices.Contains(c.ProtectedRefFeeds, "none") {
 		add("%sREQUIRE_PROTECTED_REF_FEEDS: \"none\" cannot be combined with feed names", prefix)

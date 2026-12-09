@@ -2,13 +2,13 @@
 
 ## Session keys
 
-Variables: `YARDLOCK_SESSION_KEY` (signs new sessions) and `YARDLOCK_SESSION_KEYS_PREVIOUS` (comma-separated; still verified). Each is base64 of at least 32 random bytes (`openssl rand -base64 32`). `YARDLOCK_SESSION_KEYS_PREVIOUS` without `YARDLOCK_SESSION_KEY` is a startup error. Sessions last `YARDLOCK_SESSION_TTL` (default 8h, max 24h).
+Variables: `YARDLOCK_SESSION_KEY` (signs new sessions) and `YARDLOCK_SESSION_KEYS_PREVIOUS` (comma-separated; still verified). Each is base64 of at least 32 random bytes (`openssl rand -base64 32`). `YARDLOCK_SESSION_KEYS_PREVIOUS` without `YARDLOCK_SESSION_KEY` is a startup error. Sessions last at most `YARDLOCK_SESSION_TTL` (default 12h, max 24h) and end after `YARDLOCK_SESSION_IDLE_TIMEOUT` (default 1h) without requests. The cookie is an opaque id signed with the key; stored IdP refresh tokens are sealed under it too.
 
 1. Generate the new key.
 2. Set `YARDLOCK_SESSION_KEY=<new>` and `YARDLOCK_SESSION_KEYS_PREVIOUS=<old>` (append older keys if several are live). Roll the gateway.
 3. After one `YARDLOCK_SESSION_TTL` remove the old key from `..._PREVIOUS` and roll again.
 
-To force everyone to log in again (suspected leak), do not keep the old key as previous.
+To force everyone to log in again (suspected leak), do not keep the old key as previous; the stored sessions then become unreadable. To end one person's sessions without a key change use `POST /api/v1/admin/sessions/revoke` (`YARDLOCK_ADMIN_GROUPS`) or `DELETE FROM sessions WHERE subject = ...` as the schema owner.
 
 The chart reads `secrets.sessionKey` into `YARDLOCK_SESSION_KEY` and `secrets.sessionKeysPrevious` into `YARDLOCK_SESSION_KEYS_PREVIOUS`; every secret variable also accepts a `<NAME>_FILE` form naming a mounted file.
 

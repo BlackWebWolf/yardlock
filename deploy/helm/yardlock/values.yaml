@@ -38,6 +38,12 @@ config:
     issuer: ""
     clientId: ""
     groupsClaim: groups
+    scopes: []            # empty = openid, profile, email, offline_access (the refresh token drives group re-checks)
+  session:
+    ttl: 12h              # absolute lifetime, at most 24h
+    idleTimeout: 1h       # at most ttl
+    groupRecheck: 5m      # IdP group re-check interval, at most idleTimeout
+  adminGroups: []         # may end any user's sessions (POST /api/v1/admin/sessions/revoke); empty = nobody
   ciJwt:
     issuer: ""
     audience: ""

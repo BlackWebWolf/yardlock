@@ -84,6 +84,8 @@ type Routes struct {
 	Sessions     *SessionManager
 	Auth         *Authenticator
 	PublicOrigin string
+	// AdminGroups may end any subject's sessions (POST /api/v1/admin/sessions/revoke); empty disables it.
+	AdminGroups []string
 	// ApproverFeeds lists feeds the principal may approve into; nil means none.
 	ApproverFeeds func(ctx context.Context, p core.Principal) ([]string, error)
 	// RevokerGroups may revoke in any feed (F23); /me reports membership as "revoker".
@@ -121,11 +123,15 @@ func (rt *Routes) Mount(r core.Router) {
 	}
 	r.Handle("/auth/logout", logout)
 	r.Handle("/api/v1/me", rt.Protect(method(http.MethodGet, rt.me)))
+	rt.mountSessions(r)
 }
 
-func (rt *Routes) logout(w http.ResponseWriter, _ *http.Request) {
+func (rt *Routes) logout(w http.ResponseWriter, r *http.Request) {
 	if rt.Sessions != nil {
-		rt.Sessions.ClearCookie(w)
+		if err := rt.Sessions.Logout(w, r); err != nil {
+			writeError(w, http.StatusServiceUnavailable, "unavailable", "session store unavailable")
+			return
+		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

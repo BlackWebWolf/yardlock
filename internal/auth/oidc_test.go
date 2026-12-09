@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -34,19 +35,30 @@ type fakeIdP struct {
 
 	mu    sync.Mutex
 	codes map[string]pendingCode
+	// refresh holds the live refresh tokens; groups, when set, replaces the groups claim from the next
+	// issuance on; refreshStatus, when non-zero, makes the refresh grant fail with that status;
+	// noRefreshIDToken makes refresh answers omit the ID token so groups come from userinfo.
+	refresh          map[string]bool
+	refreshSeq       int
+	refreshCalls     int
+	groups           []string
+	refreshStatus    int
+	noRefreshIDToken bool
+	noRefreshOnLogin bool
 	// idToken builds the ID token returned for a code; defaults to a valid token.
 	idToken func(nonce string) string
 }
 
 func newFakeIdP(t *testing.T) *fakeIdP {
 	t.Helper()
-	f := &fakeIdP{key: rsaKey(t, 2048), codes: map[string]pendingCode{}}
+	f := &fakeIdP{key: rsaKey(t, 2048), codes: map[string]pendingCode{}, refresh: map[string]bool{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"issuer":                                f.srv.URL,
 			"authorization_endpoint":                f.srv.URL + "/authorize",
 			"token_endpoint":                        f.srv.URL + "/token",
+			"userinfo_endpoint":                     f.srv.URL + "/userinfo",
 			"jwks_uri":                              f.srv.URL + "/jwks",
 			"id_token_signing_alg_values_supported": []string{"RS256", "HS256"},
 		})
@@ -65,6 +77,10 @@ func newFakeIdP(t *testing.T) *fakeIdP {
 		if !ok {
 			id, secret = r.PostForm.Get("client_id"), r.PostForm.Get("client_secret")
 		}
+		if r.PostForm.Get("grant_type") == "refresh_token" {
+			f.refreshGrant(w, r, id == oidcClientID && secret == oidcSecret)
+			return
+		}
 		f.mu.Lock()
 		pc, found := f.codes[r.PostForm.Get("code")]
 		delete(f.codes, r.PostForm.Get("code"))
@@ -77,9 +93,23 @@ func newFakeIdP(t *testing.T) *fakeIdP {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"access_token": "at", "token_type": "Bearer", "expires_in": 300, "id_token": f.idToken(pc.nonce),
-		})
+		out := map[string]any{"access_token": "at", "token_type": "Bearer", "expires_in": 300, "id_token": f.idToken(pc.nonce)}
+		f.mu.Lock()
+		skip := f.noRefreshOnLogin
+		f.mu.Unlock()
+		if !skip {
+			out["refresh_token"] = f.newRefresh()
+		}
+		_ = json.NewEncoder(w).Encode(out)
+	})
+	mux.HandleFunc("/userinfo", func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+			http.Error(w, "no token", http.StatusUnauthorized)
+			return
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{"sub": "alice-123", "groups": f.currentGroups()})
 	})
 	f.srv = httptest.NewServer(mux)
 	t.Cleanup(f.srv.Close)
@@ -87,12 +117,56 @@ func newFakeIdP(t *testing.T) *fakeIdP {
 	return f
 }
 
+func (f *fakeIdP) newRefresh() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.refreshSeq++
+	tok := "rt-" + strconv.Itoa(f.refreshSeq)
+	f.refresh[tok] = true
+	return tok
+}
+
+func (f *fakeIdP) currentGroups() []string {
+	if f.groups != nil {
+		return f.groups
+	}
+	return []string{"prod-approvers", "dev"}
+}
+
+func (f *fakeIdP) refreshGrant(w http.ResponseWriter, r *http.Request, clientOK bool) {
+	f.mu.Lock()
+	f.refreshCalls++
+	rt := r.PostForm.Get("refresh_token")
+	known, status, noID := f.refresh[rt], f.refreshStatus, f.noRefreshIDToken
+	delete(f.refresh, rt)
+	f.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	if status != 0 {
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(`{"error":"server_error"}`))
+		return
+	}
+	if !clientOK || !known {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":"invalid_grant"}`))
+		return
+	}
+	out := map[string]any{"access_token": "at2", "token_type": "Bearer", "expires_in": 300, "refresh_token": f.newRefresh()}
+	if !noID {
+		out["id_token"] = f.idToken("")
+	}
+	_ = json.NewEncoder(w).Encode(out)
+}
+
 func (f *fakeIdP) claims(nonce string) map[string]any {
 	now := time.Now()
+	f.mu.Lock()
+	groups := f.currentGroups()
+	f.mu.Unlock()
 	return map[string]any{
 		"iss": f.srv.URL, "sub": "alice-123", "aud": oidcClientID, "nonce": nonce,
-		"iat": now.Unix(), "exp": now.Add(5 * time.Minute).Unix(),
-		"email": "alice@example.com", "groups": []string{"prod-approvers", "dev"},
+		"iat": now.Unix(), "exp": now.Add(time.Hour).Unix(),
+		"email": "alice@example.com", "groups": groups,
 	}
 }
 
@@ -118,7 +192,7 @@ type oidcHarness struct {
 func newOIDCHarness(t *testing.T) *oidcHarness {
 	t.Helper()
 	idp := newFakeIdP(t)
-	sm, err := NewSessionManager(make([]byte, 32), time.Hour)
+	sm, err := NewSessionManager(NewMemorySessionStore(), make([]byte, 32), time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +288,7 @@ func TestOIDCCallbackSuccess(t *testing.T) {
 	if sc == nil {
 		t.Fatal("no session cookie")
 	}
-	p, err := h.sm.Decode(sc.Value)
+	p, err := h.sm.Resolve(t.Context(), sc.Value)
 	if err != nil {
 		t.Fatal(err)
 	}

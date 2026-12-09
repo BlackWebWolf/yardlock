@@ -89,6 +89,14 @@ func RoleStatements(r Roles, schema string) ([]string, error) {
 		"REVOKE UPDATE, DELETE ON audit_events FROM "+app,
 		"REVOKE INSERT, UPDATE, DELETE ON schema_migrations, river_migration FROM "+app,
 
+		// Sessions (F20): the gateway creates and revokes and may change only the mutable columns; the jobs
+		// role only sweeps. Neither can rewrite subject, id_hash or lifetimes, and the jobs role reads no secrets.
+		"REVOKE ALL ON sessions FROM "+app,
+		"GRANT SELECT, INSERT ON sessions TO "+q(r.Gateway),
+		"GRANT UPDATE (last_seen_at, groups, refresh_token_enc, groups_checked_at, groups_verified_at, revoked_at, revoked_by, revoke_reason) ON sessions TO "+q(r.Gateway),
+		"GRANT SELECT (revoked_at, expires_at, last_seen_at) ON sessions TO "+q(r.Jobs),
+		"GRANT DELETE ON sessions TO "+q(r.Jobs),
+
 		// Scan: read what a scan needs, insert verdicts, work its own River queue (RLS below).
 		"GRANT SELECT ON "+strings.Join(scanReadTables, ", ")+" TO "+scan,
 		"GRANT SELECT (id), INSERT ("+scanRunInsertCols+") ON scan_runs TO "+scan,

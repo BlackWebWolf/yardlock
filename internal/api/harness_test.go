@@ -57,7 +57,7 @@ func newEnvWith(t *testing.T, o Options) *env {
 	ver, err := auth.NewJWTVerifier(auth.JWTConfig{Issuer: jwks.URL, Audience: "yardlock", Namespaces: []string{"acme"},
 		Groups: []string{"prod-approvers", "staging-approvers"}})
 	noErr(t, err)
-	sm, err := auth.NewSessionManager(bytes.Repeat([]byte("k"), 32), time.Hour)
+	sm, err := auth.NewSessionManager(auth.NewMemorySessionStore(), bytes.Repeat([]byte("k"), 32), time.Hour)
 	noErr(t, err)
 	sm.Secure = false
 	tokens := auth.NewMemTokenStore()
@@ -81,7 +81,7 @@ func newEnvWith(t *testing.T, o Options) *env {
 func asUser(p core.Principal) caller {
 	return func(e *env, r *http.Request) {
 		p.Kind = core.PrincipalUser
-		v, err := e.sm.Encode(p)
+		v, err := e.sm.Issue(context.Background(), p, "", "")
 		noErr(e.t, err)
 		r.AddCookie(&http.Cookie{Name: e.sm.CookieName(), Value: v})
 		r.Header.Set("X-Yardlock-CSRF", "1")

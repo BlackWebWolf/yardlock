@@ -17,6 +17,7 @@ const publicOrigin = "https://yardlock.example"
 type routesHarness struct {
 	*oidcHarness
 	mux   *http.ServeMux
+	rt    *Routes
 	store *MemTokenStore
 }
 
@@ -31,7 +32,7 @@ func newRoutesHarness(t *testing.T) *routesHarness {
 	}
 	mux := http.NewServeMux()
 	rt.Mount(mux)
-	return &routesHarness{oidcHarness: h, mux: mux, store: store}
+	return &routesHarness{oidcHarness: h, mux: mux, rt: rt, store: store}
 }
 
 func (h *routesHarness) do(method, path string, hdr map[string]string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
@@ -190,7 +191,7 @@ func TestCSRFHeaderRequirement(t *testing.T) {
 	h := newRoutesHarness(t)
 	tok, _ := GenerateToken()
 	_ = h.store.Put(t.Context(), TokenRecord{Hash: HashToken(tok), Principal: core.Principal{Subject: "token:a"}})
-	sess, _ := h.sm.Encode(core.Principal{Subject: "oidc:alice"})
+	sess, _ := h.sm.Issue(t.Context(), core.Principal{Subject: "oidc:alice"}, "", "")
 	cookie := &http.Cookie{Name: SessionCookie, Value: sess}
 
 	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })

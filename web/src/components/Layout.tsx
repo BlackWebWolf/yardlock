@@ -20,6 +20,7 @@ export function Layout({ user }: { user: Me }) {
         <strong>Yardlock</strong>
         <span className="spacer" />
         <span data-testid="current-user">{user.display ?? user.subject}</span>
+        <NavLink to="/account">Account</NavLink>
         <button type="button" onClick={() => void logout()}>
           Log out
         </button>

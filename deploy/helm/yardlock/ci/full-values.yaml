@@ -14,6 +14,8 @@ config:
   revokerGroups: [security-incident]
   auditGroups: [auditor]
   feedModes: {sandbox: shadow, staging: enforce}
+  adminGroups: [admin]
+  session: {ttl: 10h, idleTimeout: 30m, groupRecheck: 2m}
   extraEnv: [{name: FOO, value: bar}]
   database: {roles: {gateway: ylk_gw, jobs: ylk_jobs, scan: ylk_scan, audit: ylk_audit}}
   auditAnchor: {trustedKeys: [1111111111111111111111111111111111111111111111111111111111111111], bucket: yardlock-anchors, retention: 9000h}

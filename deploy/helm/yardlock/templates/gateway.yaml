@@ -43,6 +43,9 @@ spec:
             {{- with .Values.config.auditGroups }}
             - {name: YARDLOCK_AUDIT_GROUPS, value: {{ join "," . | quote }}}
             {{- end }}
+            {{- with .Values.config.adminGroups }}
+            - {name: YARDLOCK_ADMIN_GROUPS, value: {{ join "," . | quote }}}
+            {{- end }}
             - {name: YARDLOCK_REQUIRE_PROTECTED_REF_FEEDS, value: {{ join "," (.Values.config.requireProtectedRefFeeds | default (list "none")) | quote }}}
             {{- with .Values.config.revokerGroups }}
             - {name: YARDLOCK_REVOKER_GROUPS, value: {{ join "," . | quote }}}
@@ -52,6 +55,9 @@ spec:
             - {name: YARDLOCK_OIDC_ISSUER, value: {{ .Values.config.oidc.issuer | quote }}}
             - {name: YARDLOCK_OIDC_CLIENT_ID, value: {{ .Values.config.oidc.clientId | quote }}}
             - {name: YARDLOCK_OIDC_GROUPS_CLAIM, value: {{ .Values.config.oidc.groupsClaim | quote }}}
+            {{- with .Values.config.oidc.scopes }}
+            - {name: YARDLOCK_OIDC_SCOPES, value: {{ join "," . | quote }}}
+            {{- end }}
             - name: YARDLOCK_OIDC_CLIENT_SECRET
               valueFrom: {secretKeyRef: {name: {{ .Values.secrets.oidcClientSecret.name }}, key: {{ .Values.secrets.oidcClientSecret.key }}}}
             {{- end }}

@@ -26,3 +26,17 @@ test('log in, search, open a package page, log out', async ({ page }) => {
   await page.getByRole('button', { name: 'Log out' }).click()
   await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
 })
+
+test('account page lists sessions and logs out everywhere', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await page.getByRole('link', { name: 'Account' }).click()
+
+  await expect(page.getByRole('heading', { name: 'Account' })).toBeVisible()
+  const sessions = page.getByRole('table', { name: 'Active sessions' })
+  await expect(sessions.getByRole('rowheader', { name: /Firefox on macOS.*this session/ })).toBeVisible()
+  await expect(sessions.getByRole('rowheader', { name: 'Chrome on Linux' })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Log out everywhere' }).click()
+  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
+})

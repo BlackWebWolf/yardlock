@@ -11,6 +11,7 @@ import { ApprovalsPage } from './pages/ApprovalsPage'
 import { RequestDetailPage } from './pages/RequestDetailPage'
 import { RequestFormPage } from './pages/RequestFormPage'
 import { RequestsPage } from './pages/RequestsPage'
+import { AccountPage } from './pages/AccountPage'
 import { Placeholder } from './pages/Placeholder'
 
 type Auth = { state: 'loading' } | { state: 'anonymous' } | { state: 'error' } | { state: 'user'; user: Me }
@@ -40,6 +41,7 @@ export function App() {
         <Route path="requests/:id" element={<RequestDetailPage />} />
         <Route path="approvals" element={<ApprovalsPage />} />
         <Route path="dashboards" element={<DashboardsPage />} />
+        <Route path="account" element={<AccountPage />} />
         <Route path="*" element={<Placeholder title="Not found" />} />
       </Route>
     </Routes>
