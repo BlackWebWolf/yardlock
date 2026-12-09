@@ -38,6 +38,77 @@ paths:
         '401': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
 
+  /me/sessions:
+    get:
+      tags: [session]
+      operationId: listMySessions
+      description: >-
+        The caller's active browser sessions, newest first. Only signed-in users have sessions (403 for tokens
+        and pipelines).
+      responses:
+        '200':
+          description: Active sessions
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessionList' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /me/sessions/revoke-all:
+    post:
+      tags: [session]
+      operationId: revokeMySessions
+      description: >-
+        Ends every session of the caller, including this one, and clears the cookie. Takes effect on the next
+        request of each session. Audited as session.revoke_all.
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      responses:
+        '204':
+          description: All sessions revoked
+          headers:
+            Set-Cookie: { schema: { type: string }, description: Expires yardlock_session }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /admin/sessions/revoke:
+    post:
+      tags: [session]
+      operationId: revokeSubjectSessions
+      description: >-
+        Ends every session of a subject (e.g. `oidc:<sub>`). Requires one of the groups in
+        YARDLOCK_ADMIN_GROUPS; 403 for everyone when none are configured. Audited as session.admin_revoke.
+        API tokens and pipeline credentials are unaffected.
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [subject]
+              additionalProperties: false
+              properties:
+                subject: { type: string, minLength: 1, maxLength: 512 }
+                reason: { type: string, maxLength: 512 }
+      responses:
+        '200':
+          description: Sessions ended
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revoked]
+                properties:
+                  revoked: { type: integer, minimum: 0 }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
   /auth/login:
     servers: [ { url: / } ]
     get:
@@ -86,8 +157,8 @@ paths:
       tags: [session]
       operationId: logout
       description: >-
-        Clears the session cookie. Cookie-authenticated, so it requires the X-Yardlock-CSRF header (ADR 0008).
-        Idempotent: succeeds without a session too.
+        Revokes the server-side session and clears the cookie. Cookie-authenticated, so it requires the
+        X-Yardlock-CSRF header (ADR 0008). Idempotent: succeeds without a session too.
       parameters:
         - $ref: '#/components/parameters/CSRF'
       responses:
@@ -611,7 +682,8 @@ components:
       in: cookie
       name: yardlock_session
       description: >-
-        Browser session set by /auth/callback. Every state-changing request (POST/PUT/PATCH/DELETE)
+        Browser session set by /auth/callback; the cookie is an opaque signed id of a server-side session
+        (ADR 0008, F20). Every state-changing request (POST/PUT/PATCH/DELETE)
         authenticated by this cookie must carry the X-Yardlock-CSRF header, else 403 code forbidden (ADR 0008).
 
   parameters:
@@ -650,7 +722,7 @@ components:
           type: string
           description: Stable machine code mapped from core sentinel errors.
           enum: [not_found, already_exists, invalid, invalid_transition, not_approved,
-                 digest_mismatch, self_approval, unauthenticated, forbidden, conflict, upstream, internal]
+                 digest_mismatch, self_approval, unauthenticated, forbidden, conflict, upstream, internal, unavailable]
         message: { type: string }
         request_id:
           type: string
@@ -692,6 +764,22 @@ components:
           type: array
           items: { type: string }
           description: Feeds whose approver_groups intersect groups; the caller may approve or promote into these.
+
+    SessionList:
+      type: object
+      required: [sessions]
+      properties:
+        sessions:
+          type: array
+          items:
+            type: object
+            required: [created_at, last_seen_at, expires_at, user_agent, current]
+            properties:
+              created_at: { type: string, format: date-time }
+              last_seen_at: { type: string, format: date-time }
+              expires_at: { type: string, format: date-time, description: Absolute end of the session. }
+              user_agent: { type: string }
+              current: { type: boolean, description: This request's own session. }
 
     Package:
       type: object

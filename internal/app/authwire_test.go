@@ -16,7 +16,7 @@ func TestBuildAuthMinimalConfigServesAnonymous401(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rt, err := buildAuth(t.Context(), cfg, slog.Default(), auth.NewMemTokenStore(), nil)
+	rt, err := buildAuth(t.Context(), cfg, slog.Default(), auth.NewMemTokenStore(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +38,7 @@ func TestBuildAuthCIJWT(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rt, err := buildAuth(t.Context(), cfg, slog.Default(), auth.NewMemTokenStore(), nil)
+	rt, err := buildAuth(t.Context(), cfg, slog.Default(), auth.NewMemTokenStore(), nil, nil)
 	if err != nil || rt.Auth.JWT == nil {
 		t.Fatalf("jwt verifier not built: %v", err)
 	}

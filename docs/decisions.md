@@ -28,6 +28,7 @@
 | Approver groups | `feeds.approver_groups`; empty = nobody may approve/promote into the feed (fail closed) |
 | UI session routes | `GET /api/v1/me`, `GET /auth/login?return_to=` (same-origin relative path only), `GET /auth/callback`, `POST /auth/logout` |
 | CSRF | SameSite=Lax session cookie + required `X-Yardlock-CSRF` header on cookie-authenticated unsafe methods; bearer requests exempt (ADR 0008) |
+| UI sessions | Server-side in Postgres (`sessions`); cookie = opaque 256-bit id, signed with `YARDLOCK_SESSION_KEY` (+ `_PREVIOUS`), stored as SHA-256. Absolute 12 h, idle 1 h, IdP group re-check every 5 min via refresh token (all configurable); IdP refusal ends the session. Self revoke `POST /me/sessions/revoke-all`, admin revoke `POST /admin/sessions/revoke` (`YARDLOCK_ADMIN_GROUPS`); all audited (F20, ADR 0008) |
 | Adapter routing | `/{feed}/{format}/...` for terraform, npm, raw; OCI is `/v2/{feed}/{repository...}` with the Docker token handshake at `/v2/token`; `FilterMetadata` gets the feed explicitly after T25b merges (ADR 0009) |
 | Policy baseline | Callers put the versions currently approved per feed in `PolicyInput.Approved` (feed name -> versions); bump rules use `Approved[Feed.Name]`, falling back to `policy.Options.Baseline` when the key is absent |
 | Blob deletion | `BlobStore.Delete(zone, digest)` is idempotent; pinning deletes a quarantine blob after a failed verify unless `Catalog.DigestReferenced` says another version uses it |

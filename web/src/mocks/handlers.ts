@@ -13,6 +13,11 @@ import {
 } from './data'
 import { SESSION_KEY } from './key'
 
+const mockSessions = [
+  { created_at: '2026-12-08T09:00:00Z', last_seen_at: '2026-12-08T11:55:00Z', expires_at: '2026-12-08T21:00:00Z', user_agent: 'Firefox on macOS', current: true },
+  { created_at: '2026-12-08T06:00:00Z', last_seen_at: '2026-12-08T11:10:00Z', expires_at: '2026-12-08T18:00:00Z', user_agent: 'Chrome on Linux', current: false },
+]
+
 export const mockUser = mockMe
 
 const STATE_KEY = 'yardlock_mock_state'
@@ -77,6 +82,16 @@ export const handlers = [
   http.get('*/api/v1/me', () => {
     const me = sessionUser()
     return me ? HttpResponse.json(me) : err(401, 'unauthenticated', 'no session')
+  }),
+  http.get('*/api/v1/me/sessions', () => {
+    if (!sessionUser()) return err(401, 'unauthenticated', 'no session')
+    return HttpResponse.json({ sessions: mockSessions })
+  }),
+  http.post('*/api/v1/me/sessions/revoke-all', ({ request }) => {
+    const g = guard(request)
+    if ('res' in g) return g.res
+    globalThis.sessionStorage?.removeItem(SESSION_KEY)
+    return new HttpResponse(null, { status: 204 })
   }),
   http.post('*/auth/logout', () => {
     globalThis.sessionStorage?.removeItem(SESSION_KEY)

@@ -20,6 +20,7 @@ func TestSpecValid(t *testing.T) {
 	for _, op := range []struct{ path, method string }{
 		{"/requests", "POST"}, {"/requests/{id}/decision", "POST"}, {"/requests/{id}/comments", "POST"},
 		{"/versions/{id}/revoke", "POST"}, {"/versions/{id}/promote", "POST"}, {"/auth/logout", "POST"},
+		{"/me/sessions/revoke-all", "POST"}, {"/admin/sessions/revoke", "POST"},
 	} {
 		o := doc.Paths.Find(op.path).GetOperation(op.method)
 		if o == nil || !slices.ContainsFunc(o.Parameters, func(p *openapi3.ParameterRef) bool {

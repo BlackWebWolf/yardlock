@@ -17,7 +17,9 @@ import (
 
 	"github.com/BlackWebWolf/yardlock/internal/api"
 	"github.com/BlackWebWolf/yardlock/internal/approval"
+	"github.com/BlackWebWolf/yardlock/internal/audit"
 	"github.com/BlackWebWolf/yardlock/internal/auth"
+	"github.com/BlackWebWolf/yardlock/internal/auth/pgsession"
 	"github.com/BlackWebWolf/yardlock/internal/config"
 	"github.com/BlackWebWolf/yardlock/internal/core"
 	"github.com/BlackWebWolf/yardlock/internal/formats/oci"
@@ -79,7 +81,8 @@ func (g *Gateway) build(ctx context.Context, o GatewayOptions) error {
 			return err
 		}
 	}
-	routes, err := buildAuth(ctx, cfg, log, tokens, g.approverFeeds)
+	sessions := &pgsession.Store{Pool: g.Pool, Audit: audit.AppendTx}
+	routes, err := buildAuth(ctx, cfg, log, tokens, sessions, g.approverFeeds)
 	if err != nil {
 		return fmt.Errorf("auth: %w", err)
 	}

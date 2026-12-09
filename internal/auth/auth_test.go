@@ -188,7 +188,7 @@ func TestMiddleware(t *testing.T) {
 	store := NewMemTokenStore()
 	tok, _ := GenerateToken()
 	_ = store.Put(t.Context(), TokenRecord{Hash: HashToken(tok), Principal: core.Principal{Subject: "token:a", Groups: []string{"reader"}}})
-	sm, err := NewSessionManager(make([]byte, 32), time.Hour)
+	sm, err := NewSessionManager(NewMemorySessionStore(), make([]byte, 32), time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +234,7 @@ func TestMiddleware(t *testing.T) {
 		t.Fatalf("principal not in context: %q %v", gotSubject, gotPipeline)
 	}
 
-	sess, err := sm.Encode(core.Principal{Subject: "oidc:alice", Groups: []string{"admin"}})
+	sess, err := sm.Issue(t.Context(), core.Principal{Subject: "oidc:alice", Groups: []string{"admin"}}, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,13 +250,13 @@ func TestMiddleware(t *testing.T) {
 }
 
 func TestSessionExpiry(t *testing.T) {
-	sm, _ := NewSessionManager(make([]byte, 32), time.Minute)
-	v, _ := sm.Encode(core.Principal{Subject: "x"})
+	sm, _ := NewSessionManager(NewMemorySessionStore(), make([]byte, 32), time.Minute)
+	v, _ := sm.Issue(t.Context(), core.Principal{Subject: "x"}, "", "")
 	sm.Now = func() time.Time { return time.Now().Add(2 * time.Minute) }
-	if _, err := sm.Decode(v); err == nil {
+	if _, err := sm.Resolve(t.Context(), v); err == nil {
 		t.Fatal("expired session accepted")
 	}
-	if _, err := NewSessionManager([]byte("short"), time.Minute); err == nil {
+	if _, err := NewSessionManager(NewMemorySessionStore(), []byte("short"), time.Minute); err == nil {
 		t.Fatal("short key accepted")
 	}
 }

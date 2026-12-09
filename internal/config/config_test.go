@@ -51,7 +51,7 @@ func TestLoad(t *testing.T) {
 		{name: "oidc partial", env: map[string]string{"YARDLOCK_OIDC_ISSUER": "https://x"}, wantErr: true},
 		{name: "ci partial", env: map[string]string{"YARDLOCK_CI_JWT_AUDIENCE": "a"}, wantErr: true},
 		{name: "oidc full", env: oidcEnv(nil), check: func(t *testing.T, c Config) {
-			if c.OIDCClientSecret != "sec" || c.PublicURL != "https://y.example" || len(c.SessionKey) != 32 || c.SessionTTL != 8*time.Hour || c.OIDCGroupsClaim != "groups" {
+			if c.OIDCClientSecret != "sec" || c.PublicURL != "https://y.example" || len(c.SessionKey) != 32 || c.SessionTTL != 12*time.Hour || c.SessionIdleTimeout != time.Hour || c.SessionGroupRecheck != 5*time.Minute || c.OIDCGroupsClaim != "groups" {
 				t.Fatalf("unexpected: %+v", c)
 			}
 		}},
@@ -80,6 +80,16 @@ func TestLoad(t *testing.T) {
 				t.Fatal(c.SessionTTL)
 			}
 		}},
+		{name: "session idle and recheck", env: oidcEnv(map[string]string{
+			"YARDLOCK_SESSION_IDLE_TIMEOUT": "30m", "YARDLOCK_SESSION_GROUP_RECHECK": "1m", "YARDLOCK_ADMIN_GROUPS": "root, ops",
+			"YARDLOCK_OIDC_SCOPES": "openid,offline_access",
+		}), check: func(t *testing.T, c Config) {
+			if c.SessionIdleTimeout != 30*time.Minute || c.SessionGroupRecheck != time.Minute || len(c.AdminGroups) != 2 || len(c.OIDCScopes) != 2 {
+				t.Fatalf("%+v", c)
+			}
+		}},
+		{name: "idle longer than ttl", env: oidcEnv(map[string]string{"YARDLOCK_SESSION_TTL": "30m"}), wantErr: true},
+		{name: "recheck longer than idle", env: oidcEnv(map[string]string{"YARDLOCK_SESSION_GROUP_RECHECK": "2h"}), wantErr: true},
 		{name: "ci needs namespaces", env: map[string]string{"YARDLOCK_CI_JWT_ISSUER": "https://gl", "YARDLOCK_CI_JWT_AUDIENCE": "a"}, wantErr: true},
 		{name: "ci with namespaces", env: map[string]string{
 			"YARDLOCK_CI_JWT_ISSUER": "https://gl", "YARDLOCK_CI_JWT_AUDIENCE": "a", "YARDLOCK_CI_JWT_NAMESPACES": " g1 , g2/sub,,",

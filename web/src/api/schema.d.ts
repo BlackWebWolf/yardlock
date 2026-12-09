@@ -21,6 +21,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/me/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The caller's active browser sessions, newest first. Only signed-in users have sessions (403 for tokens and pipelines). */
+        get: operations["listMySessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/sessions/revoke-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Ends every session of the caller, including this one, and clears the cookie. Takes effect on the next request of each session. Audited as session.revoke_all. */
+        post: operations["revokeMySessions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/sessions/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Ends every session of a subject (e.g. `oidc:<sub>`). Requires one of the groups in YARDLOCK_ADMIN_GROUPS; 403 for everyone when none are configured. Audited as session.admin_revoke. API tokens and pipeline credentials are unaffected. */
+        post: operations["revokeSubjectSessions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/login": {
         parameters: {
             query?: never;
@@ -64,7 +115,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Clears the session cookie. Cookie-authenticated, so it requires the X-Yardlock-CSRF header (ADR 0008). Idempotent: succeeds without a session too. */
+        /** @description Revokes the server-side session and clears the cookie. Cookie-authenticated, so it requires the X-Yardlock-CSRF header (ADR 0008). Idempotent: succeeds without a session too. */
         post: operations["logout"];
         delete?: never;
         options?: never;
@@ -419,7 +470,7 @@ export interface components {
              * @description Stable machine code mapped from core sentinel errors.
              * @enum {string}
              */
-            code: "not_found" | "already_exists" | "invalid" | "invalid_transition" | "not_approved" | "digest_mismatch" | "self_approval" | "unauthenticated" | "forbidden" | "conflict" | "upstream" | "internal";
+            code: "not_found" | "already_exists" | "invalid" | "invalid_transition" | "not_approved" | "digest_mismatch" | "self_approval" | "unauthenticated" | "forbidden" | "conflict" | "upstream" | "internal" | "unavailable";
             message: string;
             /** @description Correlates with the server log entry for this error. */
             request_id?: string;
@@ -449,6 +500,22 @@ export interface components {
             groups: string[];
             /** @description Feeds whose approver_groups intersect groups; the caller may approve or promote into these. */
             approver_feeds: string[];
+        };
+        SessionList: {
+            sessions: {
+                /** Format: date-time */
+                created_at: string;
+                /** Format: date-time */
+                last_seen_at: string;
+                /**
+                 * Format: date-time
+                 * @description Absolute end of the session.
+                 */
+                expires_at: string;
+                user_agent: string;
+                /** @description This request's own session. */
+                current: boolean;
+            }[];
         };
         Package: {
             /** Format: int64 */
@@ -796,6 +863,91 @@ export interface operations {
                 };
             };
             401: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listMySessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Active sessions */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionList"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    revokeMySessions: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required on cookie-authenticated state-changing requests (ADR 0008); any non-empty value, the UI sends "1". */
+                "X-Yardlock-CSRF"?: components["parameters"]["CSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description All sessions revoked */
+            204: {
+                headers: {
+                    /** @description Expires yardlock_session */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    revokeSubjectSessions: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required on cookie-authenticated state-changing requests (ADR 0008); any non-empty value, the UI sends "1". */
+                "X-Yardlock-CSRF"?: components["parameters"]["CSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    subject: string;
+                    reason?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Sessions ended */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        revoked: number;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };

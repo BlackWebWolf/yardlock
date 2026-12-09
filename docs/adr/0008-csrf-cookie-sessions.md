@@ -22,8 +22,16 @@ SameSite=Lax cookie plus a required custom header:
 - Additionally, reject cookie-authenticated unsafe requests whose `Origin` (or `Referer` when
   `Origin` is absent) is present and not the configured public origin.
 
+## Amendment 2026-12-09 (F20): server-side sessions
+The cookie no longer carries claims. It holds a random 256-bit session id plus an HMAC under the session key
+(previous keys still verify); Postgres stores the id's SHA-256 with subject, groups, lifetime and an
+AES-GCM-sealed IdP refresh token. A request is accepted only while the row is not revoked, before its absolute
+expiry (12 h) and within the idle timeout (1 h). Groups are re-read from the IdP at most every 5 minutes; the
+IdP refusing the refresh ends the session. `POST /auth/logout`, `POST /me/sessions/revoke-all` and
+`POST /admin/sessions/revoke` revoke rows and are audited. CSRF rules above are unchanged.
+
 ## Consequences
-- No token state to store or rotate; the UI's fetch wrapper adds one header.
+- ~~No token state to store or rotate~~ (superseded by the amendment); the UI's fetch wrapper adds one header.
 - Relies on the server never answering CORS preflights with credentials allowed; that is a
   configuration invariant to test.
 - A same-origin XSS defeats this, as it defeats every CSRF scheme.

@@ -197,3 +197,17 @@ export async function promoteVersion(id: number, feed: string, reason?: string) 
 export async function listFeeds(signal?: AbortSignal) {
   return unwrap(await client.GET('/feeds', { signal })).items
 }
+
+export type SessionInfo = Schemas['SessionList']['sessions'][number]
+
+export async function listMySessions(signal?: AbortSignal) {
+  return unwrap(await client.GET('/me/sessions', { signal })).sessions
+}
+
+export async function revokeMySessions() {
+  const { error, response } = await client.POST('/me/sessions/revoke-all', { headers: CSRF })
+  if (!response.ok) {
+    const e = (error ?? {}) as Partial<Schemas['Error']>
+    throw new ApiError(response.status, e.code ?? 'internal', e.message ?? response.statusText)
+  }
+}

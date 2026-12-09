@@ -103,6 +103,9 @@ seccompProfile:
 {{/* env of the gateway and the jobs worker (both hold gateway credentials) */}}
 {{- define "yardlock.appEnv" -}}
 - {name: YARDLOCK_PUBLIC_URL, value: {{ .Values.config.publicUrl | quote }}}
+- {name: YARDLOCK_SESSION_TTL, value: {{ .Values.config.session.ttl | quote }}}
+- {name: YARDLOCK_SESSION_IDLE_TIMEOUT, value: {{ .Values.config.session.idleTimeout | quote }}}
+- {name: YARDLOCK_SESSION_GROUP_RECHECK, value: {{ .Values.config.session.groupRecheck | quote }}}
 - {name: YARDLOCK_POLICY_FILE, value: /etc/yardlock/policy/policy.yaml}
 - {name: YARDLOCK_TERRAFORM_HOSTNAME, value: {{ .Values.config.terraform.hostname | quote }}}
 - {name: YARDLOCK_TERRAFORM_UPSTREAM, value: {{ .Values.config.terraform.upstream | quote }}}
