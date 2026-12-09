@@ -43,6 +43,8 @@ config:
     audience: ""
     namespaces: []        # required with issuer: GitLab group/project paths allowed to authenticate
   auditGroups: []         # empty = API default (auditor, admin)
+  feedModes: {}           # feed -> enforce|shadow; unlisted feeds enforce, e.g. {sandbox: shadow}. Feeds must exist
+  allowShadowProtected: false  # true lets prod/staging run in shadow, which serves unapproved bytes there
   terraform:
     hostname: registry.terraform.io
     upstream: https://registry.terraform.io

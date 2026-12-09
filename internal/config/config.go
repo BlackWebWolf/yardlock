@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/url"
 	"os"
@@ -16,6 +17,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/BlackWebWolf/yardlock/internal/formats/blocked"
 )
 
 type Config struct {
@@ -80,6 +83,11 @@ type Config struct {
 	OCIEndpoints     map[string]string
 	OCIPlatforms     []string
 	RawArtifactsFile string
+	// FeedModes sets blocked.Shadow or blocked.Enforce per feed; feeds not listed enforce.
+	FeedModes map[string]blocked.Mode
+	// ProtectedFeeds may not run in shadow unless AllowShadowProtected is set.
+	ProtectedFeeds       []string
+	AllowShadowProtected bool
 
 	// UpstreamAllowCIDRs re-permit private ranges for internal mirrors; UpstreamDenyCIDRs add refused
 	// ranges (cluster service CIDRs); UpstreamAllowHTTPHosts may be fetched over plain http.
@@ -293,6 +301,8 @@ func load(l *loader) (Config, error) {
 		OCIAnonymousPull:       l.boolean("OCI_ANONYMOUS_PULL"),
 		OCIPlatforms:           list(l.str("OCI_PLATFORMS", "")),
 		RawArtifactsFile:       l.str("RAW_ARTIFACTS_FILE", ""),
+		ProtectedFeeds:         list(l.str("PROTECTED_FEEDS", "prod,staging")),
+		AllowShadowProtected:   l.boolean("ALLOW_SHADOW_PROTECTED"),
 		ScanKeyFile:            l.str("SCAN_KEY_FILE", ""),
 		ScanAllowPrivilegedDB:  l.boolean("SCAN_ALLOW_PRIVILEGED_DB"),
 		ScanTrustedKeys:        list(l.str("SCAN_TRUSTED_KEYS", "")),
@@ -324,6 +334,7 @@ func load(l *loader) (Config, error) {
 	c.UpstreamAllowCIDRs = list(l.str("UPSTREAM_ALLOW_CIDRS", ""))
 	c.UpstreamDenyCIDRs = list(l.str("UPSTREAM_DENY_CIDRS", ""))
 	c.UpstreamAllowHTTPHosts = list(l.str("UPSTREAM_ALLOW_HTTP_HOSTS", ""))
+	c.FeedModes = feedModes(l.str("FEED_MODES", ""), &l.errs)
 	c.OCIEndpoints = pairs("OCI_ENDPOINTS", l.str("OCI_ENDPOINTS", ""), &l.errs)
 	if v := l.secret("OCI_TOKEN_KEY"); v != "" {
 		c.OCITokenKey = key("OCI_TOKEN_KEY", v, &l.errs)
@@ -361,6 +372,30 @@ func pairs(name, s string, errs *[]error) map[string]string {
 			continue
 		}
 		out[strings.TrimSpace(k)] = strings.TrimSpace(v)
+	}
+	return out
+}
+
+// feedModes parses "feed=mode,..." (mode enforce or shadow).
+func feedModes(s string, errs *[]error) map[string]blocked.Mode {
+	out := map[string]blocked.Mode{}
+	for _, kv := range list(s) {
+		name, v, ok := strings.Cut(kv, "=")
+		name, v = strings.TrimSpace(name), strings.TrimSpace(v)
+		if !ok || name == "" || v == "" {
+			*errs = append(*errs, fmt.Errorf("%sFEED_MODES: entry %q is not feed=mode", prefix, kv))
+			continue
+		}
+		m, err := blocked.ParseMode(v)
+		if err != nil {
+			*errs = append(*errs, fmt.Errorf("%sFEED_MODES: feed %q: %w", prefix, name, err))
+			continue
+		}
+		if _, dup := out[name]; dup {
+			*errs = append(*errs, fmt.Errorf("%sFEED_MODES: feed %q is listed twice", prefix, name))
+			continue
+		}
+		out[name] = m
 	}
 	return out
 }
@@ -456,6 +491,11 @@ func (c Config) validate() []error {
 			if b, err := hex.DecodeString(k); err != nil || len(b) != 32 {
 				add("%s%s: %q is not a hex Ed25519 public key", prefix, name, k)
 			}
+		}
+	}
+	for _, f := range slices.Sorted(maps.Keys(c.FeedModes)) {
+		if c.FeedModes[f].IsShadow() && slices.Contains(c.ProtectedFeeds, f) && !c.AllowShadowProtected {
+			add("%sFEED_MODES: feed %q is protected and would serve unapproved bytes in shadow mode; set %sALLOW_SHADOW_PROTECTED=true to allow", prefix, f, prefix)
 		}
 	}
 	seen := map[string]string{}

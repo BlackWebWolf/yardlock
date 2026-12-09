@@ -11,6 +11,7 @@ config:
   oidc: {issuer: "https://idp.example.com", clientId: yardlock}
   ciJwt: {issuer: "https://ci.example.com", audience: yardlock, namespaces: [platform]}
   auditGroups: [auditor]
+  feedModes: {sandbox: shadow, staging: enforce}
   extraEnv: [{name: FOO, value: bar}]
   database: {roles: {gateway: ylk_gw, jobs: ylk_jobs, scan: ylk_scan, audit: ylk_audit}}
   auditAnchor: {trustedKeys: [1111111111111111111111111111111111111111111111111111111111111111], bucket: yardlock-anchors, retention: 9000h}

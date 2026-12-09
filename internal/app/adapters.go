@@ -13,6 +13,7 @@ import (
 
 	"github.com/BlackWebWolf/yardlock/internal/config"
 	"github.com/BlackWebWolf/yardlock/internal/core"
+	"github.com/BlackWebWolf/yardlock/internal/formats/blocked"
 	"github.com/BlackWebWolf/yardlock/internal/formats/npm"
 	"github.com/BlackWebWolf/yardlock/internal/formats/oci"
 	"github.com/BlackWebWolf/yardlock/internal/formats/raw"
@@ -48,18 +49,44 @@ func (d *Deps) pinningConfig(reg prometheus.Registerer, format string) pinning.C
 	}
 }
 
-// buildAdapters constructs every enabled adapter; reg receives their metrics.
+// buildAdapters constructs every enabled adapter; reg receives their metrics. When any feed runs in
+// shadow mode a second, shadow-mode set is built and each adapter routes by the feed in the request path.
 func (d *Deps) buildAdapters(reg prometheus.Registerer, ociAuth *oci.AuthConfig) (Adapters, error) {
+	if err := configureUpstreamHTTP(d.Config); err != nil {
+		return nil, err
+	}
+	enforce, err := d.buildAdapterSet(reg, ociAuth, blocked.Enforce)
+	if err != nil {
+		return nil, err
+	}
+	shadowFeeds := map[string]bool{}
+	for f, m := range d.Config.FeedModes {
+		if m.IsShadow() {
+			shadowFeeds[f] = true
+		}
+	}
+	if len(shadowFeeds) == 0 {
+		return enforce, nil
+	}
+	shadow, err := d.buildAdapterSet(prometheus.NewRegistry(), ociAuth, blocked.Shadow)
+	if err != nil {
+		return nil, err
+	}
+	out := Adapters{}
+	for f, ad := range enforce {
+		out[f] = &feedModeAdapter{FormatAdapter: ad, shadow: shadow[f], shadowFeeds: shadowFeeds}
+	}
+	return out, nil
+}
+
+func (d *Deps) buildAdapterSet(reg prometheus.Registerer, ociAuth *oci.AuthConfig, mode blocked.Mode) (Adapters, error) {
 	cfg := d.Config
 	deps := d.adapterDeps()
 	out := Adapters{}
-	if err := configureUpstreamHTTP(cfg); err != nil {
-		return nil, err
-	}
 	if cfg.HasFormat("terraform") {
 		keys := &keyAlerter{KeyStore: provenance.NewKeyStore(d.Catalog), notifier: d.Notifier, log: d.Log}
 		out[core.FormatTerraform] = terraform.New(terraform.Config{
-			Hostname: cfg.TerraformHostname, BaseURL: cfg.PublicURL,
+			Hostname: cfg.TerraformHostname, BaseURL: cfg.PublicURL, Mode: mode,
 			Upstream: upstream.New(cfg.TerraformUpstream, keys), Provenance: d.Provenance,
 		}, deps)
 	}
@@ -75,7 +102,7 @@ func (d *Deps) buildAdapters(reg prometheus.Registerer, ociAuth *oci.AuthConfig)
 			}
 		}
 		out[core.FormatNPM] = npm.New(deps, npm.Config{
-			Upstream: cfg.NPMUpstream, BaseURL: cfg.PublicURL, Logger: d.Log, Keys: keys,
+			Upstream: cfg.NPMUpstream, BaseURL: cfg.PublicURL, Mode: mode, Logger: d.Log, Keys: keys,
 			AllowUnsigned: cfg.NPMAllowUnsigned, Pinning: d.pinningConfig(reg, "npm"), Provenance: d.Provenance,
 			StoredProvenance: d.Catalog,
 		})
@@ -91,7 +118,7 @@ func (d *Deps) buildAdapters(reg prometheus.Registerer, ociAuth *oci.AuthConfig)
 		if err != nil {
 			return nil, fmt.Errorf("oci pinning: %w", err)
 		}
-		opts := []oci.Option{oci.WithLogger(d.Log), oci.WithUpstream(up, f)}
+		opts := []oci.Option{oci.WithLogger(d.Log), oci.WithUpstream(up, f), oci.WithMode(mode), oci.WithBaseURL(cfg.PublicURL)}
 		if ociAuth != nil {
 			opts = append(opts, oci.WithAuth(*ociAuth))
 		}
@@ -108,7 +135,7 @@ func (d *Deps) buildAdapters(reg prometheus.Registerer, ociAuth *oci.AuthConfig)
 		if err != nil {
 			return nil, fmt.Errorf("raw pinning: %w", err)
 		}
-		a, err := raw.New(raw.Config{Artifacts: arts, Fetcher: f, BaseURL: cfg.PublicURL, Provenance: d.Provenance}, deps)
+		a, err := raw.New(raw.Config{Artifacts: arts, Fetcher: f, BaseURL: cfg.PublicURL, Mode: mode, Provenance: d.Provenance}, deps)
 		if err != nil {
 			return nil, fmt.Errorf("raw: %w", err)
 		}

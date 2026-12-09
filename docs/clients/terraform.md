@@ -65,3 +65,5 @@ plan:
 `CI_JOB_JWT_V2` (older GitLab) works too if its `aud` matches; prefer `id_tokens`. Pipeline principals are identified as `gitlab:project/<project_id>`.
 
 Status: mounted by `yardlock serve` under `/<feed>/terraform/`; every request must authenticate.
+
+A feed in shadow mode serves unapproved versions and only records them; see [shadow mode](../runbooks/shadow-mode.md).
