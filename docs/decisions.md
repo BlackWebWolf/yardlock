@@ -44,12 +44,11 @@
 | Revocation authority (F23, 2026-12-09) | Revoke needs approver rights in every feed the version is active in, or membership of `YARDLOCK_REVOKER_GROUPS` (chart `config.revokerGroups`), which may revoke in any feed. Reason required, audited as a `revoke` decision. Revoker membership grants no approve/promote rights; pipelines never revoke. `/me` reports `revoker` |
 | Per-feed read access (F22, 2026-12-09) | Deferred: every authenticated principal reads every feed and request. Revisit with `feeds.reader_groups` when feeds become confidential |
 | Periodic jobs | `queue.WithPeriodicJobs` + `queue.Periodic`; `feed_promote` and `advisory_recheck` are ordinary queue kinds registered by `schedule.Scheduler.Register` |
+| Plugin approvers (ADR 0011, 2026-12-09) | Claude Code plugins are approved by a dedicated approver group (`ai-tooling` by default), not the package approvers |
+| Project skills (ADR 0011, 2026-12-09) | Skills committed in company repos (project `.claude/skills`) stay allowed (code review covers them); user-level and non-Yardlock skill sources are blocked |
 
 ## Agent rules
 - One task = one branch `t<ID>-<slug>`, commits on that branch only. Never push, never touch `main`.
 - Only edit paths your task allows. `internal/core`, `api/`, `migrations/` are contract paths owned by T01.
 - Done = `make test` and `make lint` pass (plus any task-specific target).
 - Blocked or ambiguous: stop, commit what you have, and write `BLOCKED.md` at repo root explaining what decision is needed.
-
-| 2026-12-09 | Claude Code plugins (ADR 0011) are approved by a new dedicated approver group (`ai-tooling`), not the package approvers. | Product owner |
-| 2026-12-09 | Skills committed in company repos (project `.claude/skills`) stay allowed (covered by code review); user-level and non-Yardlock skill sources are blocked. | Product owner |
