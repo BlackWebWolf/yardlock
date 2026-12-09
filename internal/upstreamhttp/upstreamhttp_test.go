@@ -15,6 +15,11 @@ import (
 	"github.com/BlackWebWolf/yardlock/internal/upstreamhttp"
 )
 
+var (
+	loopback   = []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128")}
+	localHosts = []string{"127.0.0.1", "localhost", "::1"}
+)
+
 func get(t *testing.T, c *http.Client, u string) (string, error) {
 	t.Helper()
 	resp, err := c.Get(u)
@@ -27,11 +32,12 @@ func get(t *testing.T, c *http.Client, u string) (string, error) {
 }
 
 func TestRedirectToMetadataAddressRefused(t *testing.T) {
+	hosts := append([]string{"169.254.169.254"}, localHosts...)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "http://169.254.169.254/latest/meta-data/", http.StatusFound)
 	}))
 	defer srv.Close()
-	c := upstreamhttp.New(upstreamhttp.Options{AllowLoopback: true, AllowHTTP: true})
+	c := upstreamhttp.New(upstreamhttp.Options{AllowCIDRs: loopback, AllowHTTPHosts: hosts})
 	_, err := get(t, c, srv.URL)
 	if !errors.Is(err, upstreamhttp.ErrBlockedAddress) {
 		t.Fatalf("err = %v, want ErrBlockedAddress", err)
@@ -46,7 +52,7 @@ func TestNameResolvingToLoopbackRefused(t *testing.T) {
 	if err != nil || len(addrs) == 0 {
 		t.Skip("localhost does not resolve")
 	}
-	c := upstreamhttp.New(upstreamhttp.Options{AllowHTTP: true})
+	c := upstreamhttp.New(upstreamhttp.Options{AllowHTTPHosts: localHosts})
 	_, err = get(t, c, "http://localhost:"+u.Port()+"/")
 	if !errors.Is(err, upstreamhttp.ErrBlockedAddress) {
 		t.Fatalf("err = %v, want ErrBlockedAddress", err)
@@ -91,7 +97,7 @@ func TestBlockedRanges(t *testing.T) {
 		if strings.Contains(a, ".") && !strings.Contains(a, ":") {
 			srv = "http://" + a + ":1/"
 		}
-		c := upstreamhttp.New(upstreamhttp.Options{AllowHTTP: true, ConnectTimeout: time.Second})
+		c := upstreamhttp.New(upstreamhttp.Options{AllowHTTPHosts: []string{"::1", "fe80::1", "169.254.169.254", "10.1.2.3", "172.16.0.1", "192.168.1.1", "fd00:ec2::254", "100.64.0.1", "224.0.0.1", "0.0.0.0", "::", "0.1.2.3", "127.0.0.1", "::ffff:127.0.0.1"}, ConnectTimeout: time.Second})
 		if _, err := get(t, c, srv); !errors.Is(err, upstreamhttp.ErrBlockedAddress) {
 			t.Errorf("%s: err = %v, want ErrBlockedAddress", a, err)
 		}
@@ -101,7 +107,7 @@ func TestBlockedRanges(t *testing.T) {
 func TestDenyCIDRsExtendsDefaults(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer srv.Close()
-	c := upstreamhttp.New(upstreamhttp.Options{AllowHTTP: true, AllowLoopback: true, DenyCIDRs: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}})
+	c := upstreamhttp.New(upstreamhttp.Options{AllowCIDRs: loopback, AllowHTTPHosts: localHosts, DenyCIDRs: []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}})
 	if _, err := get(t, c, srv.URL); !errors.Is(err, upstreamhttp.ErrBlockedAddress) {
 		t.Fatalf("err = %v, want ErrBlockedAddress", err)
 	}
@@ -130,7 +136,7 @@ func TestSlowlorisHeadersTimeOut(t *testing.T) {
 			}()
 		}
 	}()
-	c := upstreamhttp.New(upstreamhttp.Options{AllowLoopback: true, AllowHTTP: true, HeaderTimeout: 300 * time.Millisecond})
+	c := upstreamhttp.New(upstreamhttp.Options{AllowCIDRs: loopback, AllowHTTPHosts: localHosts, HeaderTimeout: 300 * time.Millisecond})
 	start := time.Now()
 	_, err = get(t, c, "http://"+ln.Addr().String()+"/")
 	if err == nil {
@@ -155,7 +161,7 @@ func TestSlowBodyHitsOverallTimeout(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	c := upstreamhttp.New(upstreamhttp.Options{AllowLoopback: true, AllowHTTP: true, Timeout: 400 * time.Millisecond})
+	c := upstreamhttp.New(upstreamhttp.Options{AllowCIDRs: loopback, AllowHTTPHosts: localHosts, Timeout: 400 * time.Millisecond})
 	if _, err := get(t, c, srv.URL); err == nil {
 		t.Fatal("trickled body did not time out")
 	}
@@ -167,7 +173,7 @@ func TestRedirectLimitAndDowngrade(t *testing.T) {
 		http.Redirect(w, r, srv.URL+r.URL.Path+"x", http.StatusFound)
 	}))
 	defer srv.Close()
-	c := upstreamhttp.New(upstreamhttp.Options{AllowLoopback: true, AllowHTTP: true, MaxRedirects: 3})
+	c := upstreamhttp.New(upstreamhttp.Options{AllowCIDRs: loopback, AllowHTTPHosts: localHosts, MaxRedirects: 3})
 	if _, err := get(t, c, srv.URL+"/"); err == nil || !strings.Contains(err.Error(), "redirects") {
 		t.Fatalf("err = %v, want redirect limit", err)
 	}
@@ -185,7 +191,7 @@ func TestBodySizeLimit(t *testing.T) {
 		_, _ = io.WriteString(w, strings.Repeat("a", 1000))
 	}))
 	defer srv.Close()
-	c := upstreamhttp.New(upstreamhttp.Options{AllowLoopback: true, AllowHTTP: true, MaxBody: 100})
+	c := upstreamhttp.New(upstreamhttp.Options{AllowCIDRs: loopback, AllowHTTPHosts: localHosts, MaxBody: 100})
 	if _, err := get(t, c, srv.URL); !errors.Is(err, upstreamhttp.ErrTooLarge) {
 		t.Fatalf("err = %v, want ErrTooLarge", err)
 	}
@@ -195,7 +201,7 @@ func TestUserAgentIsGeneric(t *testing.T) {
 	var ua string
 	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { ua = r.UserAgent() }))
 	defer srv.Close()
-	c := upstreamhttp.New(upstreamhttp.Options{AllowLoopback: true, AllowHTTP: true})
+	c := upstreamhttp.New(upstreamhttp.Options{AllowCIDRs: loopback, AllowHTTPHosts: localHosts})
 	if _, err := get(t, c, srv.URL); err != nil {
 		t.Fatal(err)
 	}

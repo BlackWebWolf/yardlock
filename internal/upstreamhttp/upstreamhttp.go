@@ -48,16 +48,12 @@ type Options struct {
 
 	// AllowCIDRs re-permit ranges that are otherwise refused, for internal mirrors.
 	AllowCIDRs []netip.Prefix
-	// DenyCIDRs add refused ranges, e.g. cluster service and pod CIDRs.
+	// DenyCIDRs add refused ranges, e.g. cluster service and pod CIDRs; they win over AllowCIDRs.
 	DenyCIDRs []netip.Prefix
 	// AllowHTTPHosts are host or host:port values that may be fetched over plain http.
 	AllowHTTPHosts []string
 	// UseEnvProxy honours HTTP(S)_PROXY; the proxy address itself must then pass the address check.
 	UseEnvProxy bool
-
-	// AllowLoopback and AllowHTTP are for tests only.
-	AllowLoopback bool
-	AllowHTTP     bool
 }
 
 var blocked = mustPrefixes(
@@ -106,13 +102,10 @@ func contains(ps []netip.Prefix, a netip.Addr) bool {
 // checkAddr reports whether a dial to ip is permitted.
 func (o Options) checkAddr(ip netip.Addr) error {
 	ip = ip.Unmap().WithZone("")
-	if contains(o.AllowCIDRs, ip) {
-		return nil
-	}
 	if contains(o.DenyCIDRs, ip) {
 		return fmt.Errorf("%w: %s", ErrBlockedAddress, ip)
 	}
-	if o.AllowLoopback && ip.IsLoopback() {
+	if contains(o.AllowCIDRs, ip) {
 		return nil
 	}
 	if contains(blocked, ip) || !ip.IsGlobalUnicast() {
@@ -205,7 +198,7 @@ func (o Options) checkScheme(u *url.URL) error {
 	case "https":
 		return nil
 	case "http":
-		if o.AllowHTTP || hostListed(o.AllowHTTPHosts, u) {
+		if hostListed(o.AllowHTTPHosts, u) {
 			return nil
 		}
 	}
@@ -267,9 +260,8 @@ func New(o Options) *http.Client {
 }
 
 var (
-	defMu     sync.RWMutex
-	defOpts   Options
-	testLocal bool
+	defMu   sync.RWMutex
+	defOpts Options
 )
 
 // SetDefault sets the options used by Default and DefaultTransport; call it once at startup, before clients are built.
@@ -279,21 +271,10 @@ func SetDefault(o Options) {
 	defOpts = o
 }
 
-// AllowLoopbackForTests lets Default clients reach httptest servers (loopback, plain http). Tests only.
-func AllowLoopbackForTests() {
-	defMu.Lock()
-	defer defMu.Unlock()
-	testLocal = true
-}
-
 func current() Options {
 	defMu.RLock()
 	defer defMu.RUnlock()
-	o := defOpts
-	if testLocal {
-		o.AllowLoopback, o.AllowHTTP = true, true
-	}
-	return o
+	return defOpts
 }
 
 // Default returns a new client built from the process-wide options.
