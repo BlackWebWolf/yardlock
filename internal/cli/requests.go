@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -208,6 +209,14 @@ var promoteSpec = spec{
 		}
 		if r.o.json {
 			return r.printJSON(raw)
+		}
+		if d.Kind != string(core.DecisionPromotion) {
+			var req request
+			if err := json.Unmarshal(raw, &req); err != nil {
+				return fmt.Errorf("promote: malformed response: %w", err)
+			}
+			_, _ = fmt.Fprintf(r.out, "Promotion of version %s to %s needs review: filed request %d\n", id, r.o.to, req.ID)
+			return nil
 		}
 		src := "-"
 		if d.Source != nil {

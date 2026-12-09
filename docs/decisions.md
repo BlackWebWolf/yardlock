@@ -21,10 +21,10 @@
 | Audit hash | `hash = SHA-256(prev_hash \|\| JCS(event without hash fields))`, JCS = RFC 8785 (ADR 0005; implemented in T12) |
 | Licences | `make licenses` (go-licenses) fails CI on GPL/LGPL/AGPL/SSPL/BUSL/unknown in binary and test deps; MPL-2.0 allowed. Dev tools (golangci-lint is GPL-3.0) are not linked and not checked |
 | Default expiry | prod/staging 365 days, sandbox 30 days; sandbox has no release-age gate |
-| Expiry on promotion | Promotion resets the global expiry to now + target feed default (ADR 0007) |
-| Who may promote | Members of the target feed's approver group (prod needs prod approvers); auto promotion = `system:policy` |
+| Expiry on promotion | Promotion sets the global expiry to min(now + target feed default, earliest `expires_at` of the requests that approved the version) (ADR 0007; F09, 2026-12-09) |
+| Who may promote | Members of the target feed's approver group (prod needs prod approvers); auto promotion = `system:policy`; pipelines also need a protected ref on `require_protected_ref` feeds (F05) |
 | Signed scan verdicts | Ed25519 over RFC 8785 JCS of the verdict bound to version id + digest, times truncated to µs; `key_id` = `ed25519:` + hex(SHA-256(pub)[:8]); unsigned/invalid = `error` (ADR 0006) |
-| Verdict -> policy | fail -> reject; warn, error -> needs_review; pass -> eligible (ADR 0006) |
+| Verdict -> policy | fail -> reject; warn, error, missing -> needs_review; pass -> eligible (ADR 0006). Enforced as policy invariants over every rule (`invariant:scan-fail` beats review/hold rules; `invariant:scan-warn`, `-error`, `-missing` downgrade auto-approve) and again by the pipeline guard, which auto-approves only all-pass verdicts (F10, 2026-12-09) |
 | Approver groups | `feeds.approver_groups`; empty = nobody may approve/promote into the feed (fail closed) |
 | UI session routes | `GET /api/v1/me`, `GET /auth/login?return_to=` (same-origin relative path only), `GET /auth/callback`, `POST /auth/logout` |
 | CSRF | SameSite=Lax session cookie + required `X-Yardlock-CSRF` header on cookie-authenticated unsafe methods; bearer requests exempt (ADR 0008) |
@@ -38,6 +38,10 @@
 | Release signing | Tag builds run in a separate job (the only one with `packages`/`id-token`/`attestations: write`), build without cache, and sign by digest with keyless cosign plus an SPDX SBOM attestation; PR jobs are read-only (F26) |
 | Blocked fetches | Adapters call `Catalog.LogBlocked` on every "not approved" response; `GET /stats/blocked` aggregates per feed/package/version |
 | Audit list | `GET /audit/events` (filters type/actor/version/request/time, newest first, seq cursor) has the same group restriction as `/audit/export` |
+| Pipelines and protected refs (F05, 2026-12-09) | Pipelines may create requests for, approve or promote into a feed listed in `YARDLOCK_REQUIRE_PROTECTED_REF_FEEDS` (default `staging,prod`; chart `config.requireProtectedRefFeeds`) only when the job JWT says `ref_protected: "true"`; otherwise 403 `protected_ref_required`. Sandbox stays open. GitHub Actions OIDC is not an accepted issuer, so it has no protected-ref equivalent and is denied. People and API tokens are unaffected. Pipelines still cannot decide requests. Promotions by pipelines audit `ci` {project_path, pipeline_id, job_id, ref, ref_type, ref_protected} in `version.promote`. `YARDLOCK_CI_JWT_GROUPS` grants pipelines groups |
+| Promotion gate (F09, 2026-12-09) | Manual and auto promotion re-check the target feed: release-age gate (`min_release_age`, unknown publish time fails it) and target-feed policy over verified verdicts only (F01). Only auto-approve promotes. Review, hold or reject turn the promotion into a pending request item in the target feed (requester = promoter, so another approver decides; `needs_review`, outcome rule `promotion.target-policy`); API answers 202 with the request. An open pending item is reused; auto promotion does not re-file one a person rejected. Rejecting such an item leaves the version approved elsewhere |
+| Revocation authority (F23, 2026-12-09) | Revoke needs approver rights in every feed the version is active in, or membership of `YARDLOCK_REVOKER_GROUPS` (chart `config.revokerGroups`), which may revoke in any feed. Reason required, audited as a `revoke` decision. Revoker membership grants no approve/promote rights; pipelines never revoke. `/me` reports `revoker` |
+| Per-feed read access (F22, 2026-12-09) | Deferred: every authenticated principal reads every feed and request. Revisit with `feeds.reader_groups` when feeds become confidential |
 | Periodic jobs | `queue.WithPeriodicJobs` + `queue.Periodic`; `feed_promote` and `advisory_recheck` are ordinary queue kinds registered by `schedule.Scheduler.Register` |
 
 ## Agent rules

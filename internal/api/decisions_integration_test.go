@@ -1,0 +1,171 @@
+//go:build integration
+
+package api
+
+import (
+	"bytes"
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/BlackWebWolf/yardlock/internal/approval"
+	"github.com/BlackWebWolf/yardlock/internal/audit"
+	"github.com/BlackWebWolf/yardlock/internal/catalog"
+	"github.com/BlackWebWolf/yardlock/internal/core"
+	"github.com/BlackWebWolf/yardlock/internal/policy"
+	"github.com/BlackWebWolf/yardlock/internal/testutil"
+)
+
+func TestDecisionsF05F09F23RealCatalog(t *testing.T) {
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, testutil.StartPostgres(t))
+	noErr(t, err)
+	t.Cleanup(pool.Close)
+	noErr(t, catalog.Migrate(ctx, pool))
+	for feed, group := range map[string]string{"sandbox": "sandbox-approvers", "staging": "staging-approvers", "prod": "prod-approvers"} {
+		_, err = pool.Exec(ctx, `UPDATE feeds SET approver_groups = ARRAY[$2] WHERE name = $1`, feed, group)
+		noErr(t, err)
+	}
+	log := audit.New(pool)
+	cat := catalog.New(pool, catalog.WithAudit(audit.AppendTx))
+	rs, errs := policy.Compile([]byte("rules:\n  - {id: clean, when: {scan: {status: [pass]}}, action: auto-approve}\ndefault: {action: review}\n"))
+	if errs != nil {
+		t.Fatal(errs)
+	}
+	promos := &approval.Promotions{Store: cat, Policy: policy.NewEngine(rs, policy.Options{}),
+		VerifyScan: func(v core.ScanVerdict) bool { return v.KeyID == "trusted" }}
+	hook := &recorder{}
+	e := newEnvWith(t, Options{Catalog: cat, Hooks: hook, Promoter: promos,
+		ProtectedRefFeeds: []string{"staging", "prod"}, RevokerGroups: []string{"incident"}})
+
+	sam := core.Principal{Subject: "oidc:sam", Groups: []string{"sandbox-approvers"}}
+	dave := core.Principal{Subject: "oidc:dave", Groups: []string{"staging-approvers"}}
+	revoker := core.Principal{Subject: "oidc:sec", Groups: []string{"incident"}}
+	ref := core.PackageRef{Format: core.FormatNPM, Name: "lodash"}
+	_, err = cat.UpsertPackage(ctx, ref, "https://registry.npmjs.org")
+	noErr(t, err)
+	item := func(name string) []any {
+		return []any{map[string]string{"format": "npm", "package": "lodash", "version": name}}
+	}
+	// inSandbox discovers a version published age ago with a trusted pass verdict and approves it into sandbox.
+	inSandbox := func(name string, age time.Duration) core.Version {
+		t.Helper()
+		pub := time.Now().UTC().Add(-age)
+		v, err := cat.DiscoverVersion(ctx, core.Version{Ref: ref, Name: name, UpstreamPublishedAt: &pub})
+		noErr(t, err)
+		d := core.Digest("sha256:" + strings.Repeat(name[:1], 64))
+		noErr(t, cat.PinDigest(ctx, v.ID, d, 1))
+		for _, to := range []core.VersionState{core.StateRequested, core.StateQuarantined, core.StateNeedsReview} {
+			v, err = cat.Transition(ctx, core.TransitionInput{VersionID: v.ID, From: v.State, To: to, Actor: core.SystemPrincipal})
+			noErr(t, err)
+		}
+		noErr(t, cat.SaveScan(ctx, v.ID, core.ScanVerdict{VersionID: v.ID, Digest: d, Scanner: "osv", Status: core.VerdictPass,
+			StartedAt: time.Now(), FinishedAt: time.Now(), KeyID: "trusted", SignedAt: time.Now(), Signature: make([]byte, 64)}))
+		res := e.do(asUser(alice), "POST", "/requests", map[string]any{"items": item(name), "feeds": []string{"sandbox"}, "reason": "try"})
+		var r reqOut
+		res.json(t, &r)
+		if res := decide2(e, asUser(sam), r.ID, map[string]any{"kind": "approve", "reason": "ok"}); res.status != 200 {
+			t.Fatalf("sandbox approve: %d %s", res.status, res.body)
+		}
+		v, err = cat.GetVersionByID(ctx, v.ID)
+		noErr(t, err)
+		return v
+	}
+	active := func(v core.Version, feed string) bool {
+		aps, err := cat.FeedApprovals(ctx, v.ID)
+		noErr(t, err)
+		for _, a := range aps {
+			if a.FeedName == feed && a.Active() {
+				return true
+			}
+		}
+		return false
+	}
+	promote := func(who caller, v core.Version, feed string) result {
+		return e.do(who, "POST", "/versions/"+itoa(int64(v.ID))+"/promote", map[string]any{"feed": feed, "reason": "soaked"})
+	}
+
+	young := inSandbox("1.0.0", 2*24*time.Hour)
+	old := inSandbox("2.0.0", 30*24*time.Hour)
+
+	t.Run("F05 pipeline from an unprotected ref", func(t *testing.T) {
+		res := e.do(asPipelineRef("feature/x", false), "POST", "/requests", map[string]any{"items": item("2.0.0"), "feeds": []string{"prod"}})
+		if res.status != 403 || errCode(t, res) != "protected_ref_required" {
+			t.Fatalf("prod request: %d %s", res.status, res.body)
+		}
+		if res := e.do(asPipelineRef("feature/x", false), "POST", "/requests", map[string]any{"items": item("2.0.0"), "feeds": []string{"sandbox"}}); res.status != 201 {
+			t.Fatalf("sandbox request: %d %s", res.status, res.body)
+		}
+		if res := promote(asPipelineRef("feature/x", false), old, "staging"); res.status != 403 || errCode(t, res) != "protected_ref_required" || active(old, "staging") {
+			t.Fatalf("staging promote: %d %s", res.status, res.body)
+		}
+	})
+
+	t.Run("F05 pipeline from a protected ref promotes and the ref is audited", func(t *testing.T) {
+		if res := promote(asPipelineRef("main", true), old, "staging"); res.status != 200 || !active(old, "staging") {
+			t.Fatalf("protected promote: %d %s", res.status, res.body)
+		}
+		var buf bytes.Buffer
+		noErr(t, log.Export(ctx, 0, 0, &buf))
+		var line string
+		for _, l := range strings.Split(buf.String(), "\n") {
+			if strings.Contains(l, `"version.promote"`) {
+				line = l
+			}
+		}
+		if !strings.Contains(line, `"ref":"main"`) || !strings.Contains(line, `"ref_protected":true`) || !strings.Contains(line, `"project_path":"acme/app"`) {
+			t.Fatalf("promotion audit lacks the ref: %s", line)
+		}
+		noErr(t, log.Verify(ctx, 0, 0))
+	})
+
+	t.Run("F09 stricter release-age gate makes the promotion pending", func(t *testing.T) {
+		res := promote(asUser(carol), young, "staging")
+		if res.status != 202 || active(young, "staging") {
+			t.Fatalf("young promote: %d %s", res.status, res.body)
+		}
+		var r reqOut
+		res.json(t, &r)
+		if r.Status != "needs_review" || len(r.Feeds) != 1 || r.Feeds[0] != "staging" || len(r.Items) != 1 || r.Items[0].Status != "pending" {
+			t.Fatalf("pending request %s", res.body)
+		}
+		if again := promote(asPipelineRef("main", true), young, "staging"); again.status != 202 {
+			t.Fatalf("repeat: %d %s", again.status, again.body)
+		} else {
+			var r2 reqOut
+			again.json(t, &r2)
+			if r2.ID != r.ID {
+				t.Fatalf("repeat filed request %d, want %d", r2.ID, r.ID)
+			}
+		}
+		if res := decide2(e, asUser(carol), r.ID, map[string]any{"kind": "approve", "reason": "mine"}); res.status != 403 {
+			t.Fatalf("promoter approves own pending promotion: %d", res.status)
+		}
+		if res := decide2(e, asUser(revoker), r.ID, map[string]any{"kind": "approve", "reason": "x"}); res.status != 403 {
+			t.Fatalf("revoker approves: %d", res.status)
+		}
+		if res := decide2(e, asUser(dave), r.ID, map[string]any{"kind": "approve", "reason": "reviewed early"}); res.status != 200 || !active(young, "staging") {
+			t.Fatalf("second approver: %d %s", res.status, res.body)
+		}
+	})
+
+	t.Run("F23 revoker revokes across feeds", func(t *testing.T) {
+		if res := e.do(asUser(sam), "POST", "/versions/"+itoa(int64(old.ID))+"/revoke", map[string]string{"reason": "x"}); res.status != 403 {
+			t.Fatalf("sandbox-only approver: %d", res.status)
+		}
+		res := e.do(asUser(revoker), "POST", "/versions/"+itoa(int64(old.ID))+"/revoke", map[string]string{"reason": "CVE-2026-1234 incident"})
+		if res.status != 200 || active(old, "sandbox") || active(old, "staging") {
+			t.Fatalf("revoke: %d %s", res.status, res.body)
+		}
+		ds, err := cat.ListDecisions(ctx, old.ID)
+		noErr(t, err)
+		last := ds[len(ds)-1]
+		if last.Kind != core.DecisionRevoke || last.Decider.Subject != revoker.Subject || last.Reason != "CVE-2026-1234 incident" {
+			t.Fatalf("revoke decision %+v", last)
+		}
+		noErr(t, log.Verify(ctx, 0, 0))
+	})
+}

@@ -9,17 +9,27 @@ export const mockMe: Me = {
   kind: 'user',
   groups: ['platform-approvers'],
   approver_feeds: ['dev', 'prod'],
+  revoker: false,
 }
 
-export const bobMe: Me = { subject: 'oidc:bob@example.com', display: 'Bob Builder', kind: 'user', groups: [], approver_feeds: [] }
+export const bobMe: Me = { subject: 'oidc:bob@example.com', display: 'Bob Builder', kind: 'user', groups: [], approver_feeds: [], revoker: false }
 export const carolMe: Me = {
   subject: 'oidc:carol@example.com',
   display: 'Carol Ops',
   kind: 'user',
   groups: ['dev-approvers'],
   approver_feeds: ['dev'],
+  revoker: false,
 }
-export const mockUsers: Record<string, Me> = { alice: mockMe, bob: bobMe, carol: carolMe }
+export const secMe: Me = {
+  subject: 'oidc:sec@example.com',
+  display: 'Sec Incident',
+  kind: 'user',
+  groups: ['security-incident'],
+  approver_feeds: [],
+  revoker: true,
+}
+export const mockUsers: Record<string, Me> = { alice: mockMe, bob: bobMe, carol: carolMe, sec: secMe }
 
 export const mockFeeds: Feed[] = [
   { id: 1, name: 'dev', min_release_age_seconds: 0, default_approval_ttl_seconds: 2592000, promotes_from: null, promotion_mode: 'manual', approver_groups: ['platform-approvers', 'dev-approvers'] },

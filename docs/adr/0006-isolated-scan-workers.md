@@ -40,6 +40,8 @@ another version. The gateway verifies before policy uses a verdict (`scan.Verify
 
 An unsigned verdict, a bad signature, an unknown `key_id`, or a digest different from the
 version's pinned digest is treated as `error`. The worst status across scanners wins.
+The mapping is enforced as policy invariants over every rule (no rule can auto-approve `warn` or keep
+a `fail` in review) and again by the pipeline's auto-approve guard (security review F10, 2026-12-09).
 
 ## Consequences
 - Needs a second DB role and IAM policy; the Helm chart must ship both.

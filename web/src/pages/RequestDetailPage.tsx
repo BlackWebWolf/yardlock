@@ -5,6 +5,7 @@ import {
   ApiError,
   getRequest,
   listFeeds,
+  promoteNotice,
   promoteVersion,
   type Feed,
   type RequestDetail,
@@ -75,8 +76,7 @@ export function RequestDetailPage() {
 
   const promote = async (versionId: number, feed: string, label: string) => {
     try {
-      await promoteVersion(versionId, feed)
-      setNotice(`${label} promoted to ${feed}.`)
+      setNotice(promoteNotice(label, feed, await promoteVersion(versionId, feed)))
       await load()
     } catch (err) {
       setNotice(err instanceof ApiError ? `Promotion failed: ${err.message}` : 'Promotion failed.')

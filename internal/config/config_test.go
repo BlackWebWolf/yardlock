@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/base64"
 	"log/slog"
+	"slices"
 	"testing"
 	"time"
 )
@@ -44,6 +45,23 @@ func TestLoad(t *testing.T) {
 				t.Fatalf("unexpected: %+v", c)
 			}
 		}},
+		{name: "protected ref feeds default", check: func(t *testing.T, c Config) {
+			if !slices.Equal(c.ProtectedRefFeeds, []string{"staging", "prod"}) || c.RevokerGroups != nil || c.CIJWTGroups != nil {
+				t.Fatalf("unexpected: %v %v %v", c.ProtectedRefFeeds, c.RevokerGroups, c.CIJWTGroups)
+			}
+		}},
+		{name: "protected ref feeds none", env: map[string]string{"YARDLOCK_REQUIRE_PROTECTED_REF_FEEDS": "none"}, check: func(t *testing.T, c Config) {
+			if c.ProtectedRefFeeds != nil {
+				t.Fatalf("unexpected: %v", c.ProtectedRefFeeds)
+			}
+		}},
+		{name: "protected ref none mixed", env: map[string]string{"YARDLOCK_REQUIRE_PROTECTED_REF_FEEDS": "none,prod"}, wantErr: true},
+		{name: "revokers and pipeline groups", env: map[string]string{"YARDLOCK_REVOKER_GROUPS": "sec, oncall", "YARDLOCK_CI_JWT_GROUPS": "ci-approvers"},
+			check: func(t *testing.T, c Config) {
+				if !slices.Equal(c.RevokerGroups, []string{"sec", "oncall"}) || !slices.Equal(c.CIJWTGroups, []string{"ci-approvers"}) {
+					t.Fatalf("unexpected: %v %v", c.RevokerGroups, c.CIJWTGroups)
+				}
+			}},
 		{name: "bad level", env: map[string]string{"YARDLOCK_LOG_LEVEL": "loud"}, wantErr: true},
 		{name: "bad addr", env: map[string]string{"YARDLOCK_LISTEN_ADDR": "nope"}, wantErr: true},
 		{name: "same addr", env: map[string]string{"YARDLOCK_LISTEN_ADDR": ":1", "YARDLOCK_METRICS_ADDR": ":1"}, wantErr: true},

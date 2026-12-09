@@ -31,3 +31,15 @@ soak. Per-feed approval rows exist already (ADR 0003, ADR 0004).
   checks age.
 - A version that keeps getting promoted keeps getting a fresh expiry; one left in sandbox lapses
   after 30 days.
+
+## Addendum (security review 2026-12, decisions 2026-12-09)
+- F09: promotion (manual and auto) re-checks the target feed before approving: its release-age gate
+  (`min_release_age`; unknown publish time fails it) and its policy over the version's latest verdicts,
+  verified per ADR 0006 (unsigned or re-bound = `error`). Only `auto_approve` promotes. Review, hold or
+  reject turn the promotion into a pending item of a new request in the target feed, filed by the
+  promoter (so a second approver decides); an open one is reused, and auto promotion never re-files one a
+  person rejected. Rejecting it leaves the version approved in the source feed.
+- F09: the expiry reset is capped: min(now + target default, earliest `expires_at` of the requests that
+  approved the version). A request cap is never lifted by promotion.
+- F05: a pipeline may promote into a `require_protected_ref` feed (`YARDLOCK_REQUIRE_PROTECTED_REF_FEEDS`,
+  default staging and prod) only from a protected ref; the CI context is recorded in `version.promote`.

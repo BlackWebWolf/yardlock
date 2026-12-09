@@ -287,6 +287,18 @@ type Decision struct {
 	// which never extends the global expiry.
 	ExpiresAt *time.Time
 	DecidedAt time.Time
+	// CI is the pipeline context of a pipeline Decider; it is written to the audit event, not the decision row.
+	CI *CIContext
+}
+
+// CIContext is what a pipeline JWT says about the job that acted (F05).
+type CIContext struct {
+	ProjectPath  string
+	PipelineID   string
+	JobID        string
+	Ref          string
+	RefType      string
+	RefProtected bool
 }
 
 type Severity int

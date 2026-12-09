@@ -21,7 +21,8 @@ Expiry is global. `versions.expires_at` is the single expiry of a version's appr
 - Per-feed approval rows (`feed_versions`) carry no expiry of their own; they only record which
   feeds the version was approved/promoted into and per-feed revocation. Later direct feed approvals
   never extend `expires_at`. A promotion is the exception: it resets `expires_at` to the promotion
-  time plus the target feed's default expiry (ADR 0007).
+  time plus the target feed's default expiry, capped by the `expires_at` of the requests that approved
+  the version (ADR 0007, ADR 0010; F09).
 - When `now >= expires_at` the expire job transitions approved -> expired, and the version stops
   being served from every feed at once.
 

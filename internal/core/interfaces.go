@@ -194,7 +194,8 @@ type Catalog interface {
 	// which must be the target's PromotesFrom and hold an active approval
 	// (ErrNotApproved otherwise). Records a DecisionPromotion and audit event in
 	// one transaction; no scan, no review. Resets the global ExpiresAt to now + the
-	// target feed's default expiry (ADR 0007). Caller must hold approver rights on the target feed.
+	// target feed's default expiry, never past the expires_at of the requests that approved
+	// the version (ADR 0007, F09). Callers gate it (approver rights, target-feed policy).
 	Promote(ctx context.Context, d Decision) (Decision, error)
 
 	CreateRequest(ctx context.Context, r Request) (Request, error)

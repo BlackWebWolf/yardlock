@@ -125,9 +125,7 @@ func (c *Catalog) decideItem(ctx context.Context, tx pgx.Tx, in core.DecideInput
 		return res, err
 	}
 	approve := in.Kind == core.DecisionApprove
-	switch {
-	case v.State == core.StateNeedsReview, v.State == core.StateApproved && approve:
-	default:
+	if v.State != core.StateNeedsReview && v.State != core.StateApproved {
 		return res, fmt.Errorf("%w: item %d: version is %s, not decidable as %s", core.ErrConflict, it.ID, v.State, in.Kind)
 	}
 	d := core.Decision{RequestItemID: it.ID, VersionID: v.ID, Kind: in.Kind, Decider: in.Decider, Reason: in.Reason, DecidedAt: now}
@@ -139,8 +137,9 @@ func (c *Catalog) decideItem(ctx context.Context, tx pgx.Tx, in core.DecideInput
 		return res, err
 	}
 	res.Decision, res.Version = d, v
+	// Rejecting an item of an already approved version (e.g. a pending promotion, F09) only declines that feed.
 	to := core.StateRejected
-	if approve {
+	if approve || v.State == core.StateApproved {
 		to = core.StateApproved
 	}
 	pending := false

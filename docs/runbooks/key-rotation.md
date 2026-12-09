@@ -36,6 +36,7 @@ Each role DSN Secret (`secrets.databaseDsn`, `jobsDatabaseDsn`, `scanDatabaseDsn
 - Remove one: delete it and roll. The allowlist is checked on every token verification.
 - Change the audience (for example after a token leak): change `YARDLOCK_CI_JWT_AUDIENCE` and `aud` under `id_tokens` in every pipeline in the same change; there is no overlap window.
 - The chart sets namespaces from `config.ciJwt.namespaces` (required with an issuer).
+- `YARDLOCK_CI_JWT_GROUPS` (chart `config.ciJwt.groups`) are granted to every pipeline. A pipeline may request, approve or promote into the feeds in `YARDLOCK_REQUIRE_PROTECTED_REF_FEEDS` (default `staging,prod`, `none` = no feed; chart `config.requireProtectedRefFeeds`) only when its job JWT carries `ref_protected: "true"`; other tokens get 403 `protected_ref_required`. Only GitLab job JWTs are accepted; an issuer without that claim (GitHub Actions OIDC) is never protected.
 
 ## API tokens
 

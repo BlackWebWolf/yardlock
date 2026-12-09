@@ -35,8 +35,8 @@ const (
 
 var jwtAlgs = []jose.SignatureAlgorithm{jose.RS256, jose.ES256}
 
-// PipelineInfo is the CI context attached to a pipeline principal. Ref, RefProtected and
-// PipelineSource are informational: authorization must not rely on them without an explicit policy.
+// PipelineInfo is the CI context attached to a pipeline principal. RefProtected gates the
+// protected-ref feeds (F05); it is true only for GitLab's ref_protected="true".
 type PipelineInfo struct {
 	ProjectID      string
 	ProjectPath    string
