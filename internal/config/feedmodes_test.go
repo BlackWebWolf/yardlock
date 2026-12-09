@@ -25,7 +25,7 @@ func TestFeedModes(t *testing.T) {
 		{name: "staging shadow refused", env: map[string]string{"YARDLOCK_FEED_MODES": "sandbox=shadow,staging=shadow"}, wantErr: "protected"},
 		{name: "prod shadow allowed", env: map[string]string{"YARDLOCK_FEED_MODES": "prod=shadow", "YARDLOCK_ALLOW_SHADOW_PROTECTED": "true"},
 			want: map[string]blocked.Mode{"prod": blocked.Shadow}},
-		{name: "custom protected list", env: map[string]string{"YARDLOCK_FEED_MODES": "prod=shadow", "YARDLOCK_PROTECTED_FEEDS": "other"},
+		{name: "custom protected list", env: map[string]string{"YARDLOCK_FEED_MODES": "prod=shadow", "YARDLOCK_REQUIRE_PROTECTED_REF_FEEDS": "other"},
 			want: map[string]blocked.Mode{"prod": blocked.Shadow}},
 	}
 	for _, tt := range tests {

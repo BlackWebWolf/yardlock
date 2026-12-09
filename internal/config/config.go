@@ -92,8 +92,7 @@ type Config struct {
 	RawArtifactsFile string
 	// FeedModes sets blocked.Shadow or blocked.Enforce per feed; feeds not listed enforce.
 	FeedModes map[string]blocked.Mode
-	// ProtectedFeeds may not run in shadow unless AllowShadowProtected is set.
-	ProtectedFeeds       []string
+	// AllowShadowProtected lets ProtectedRefFeeds run in shadow mode.
 	AllowShadowProtected bool
 
 	// UpstreamAllowCIDRs re-permit private ranges for internal mirrors; UpstreamDenyCIDRs add refused
@@ -311,7 +310,6 @@ func load(l *loader) (Config, error) {
 		OCIAnonymousPull:       l.boolean("OCI_ANONYMOUS_PULL"),
 		OCIPlatforms:           list(l.str("OCI_PLATFORMS", "")),
 		RawArtifactsFile:       l.str("RAW_ARTIFACTS_FILE", ""),
-		ProtectedFeeds:         list(l.str("PROTECTED_FEEDS", "prod,staging")),
 		AllowShadowProtected:   l.boolean("ALLOW_SHADOW_PROTECTED"),
 		ScanKeyFile:            l.str("SCAN_KEY_FILE", ""),
 		ScanAllowPrivilegedDB:  l.boolean("SCAN_ALLOW_PRIVILEGED_DB"),
@@ -510,7 +508,7 @@ func (c Config) validate() []error {
 		}
 	}
 	for _, f := range slices.Sorted(maps.Keys(c.FeedModes)) {
-		if c.FeedModes[f].IsShadow() && slices.Contains(c.ProtectedFeeds, f) && !c.AllowShadowProtected {
+		if c.FeedModes[f].IsShadow() && slices.Contains(c.ProtectedRefFeeds, f) && !c.AllowShadowProtected {
 			add("%sFEED_MODES: feed %q is protected and would serve unapproved bytes in shadow mode; set %sALLOW_SHADOW_PROTECTED=true to allow", prefix, f, prefix)
 		}
 	}
