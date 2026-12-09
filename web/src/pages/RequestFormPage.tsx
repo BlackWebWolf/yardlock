@@ -132,15 +132,18 @@ export function RequestFormPage() {
       }
       navigate(created.length === 1 ? `/requests/${created[0]}` : '/requests')
     } catch (err) {
+      // A revoked version refuses the whole request: show each refused item's own message.
+      const refused = err instanceof ApiError && err.code === 'version_revoked' ? err.refused : undefined
       const message = err instanceof ApiError ? err.message : 'Could not create the request.'
+      const shown = refused?.length ? refused.map((r) => r.message) : [message]
       if (created.length === 0) {
-        setErrors([message])
+        setErrors(shown)
       } else {
         // Keep only what is not filed yet so that submitting again cannot duplicate requests.
         const left = items.slice(created.length * MAX_ITEMS)
         if (mode === 'file') setParsed((p) => (p ? { ...p, items: left } : p))
         setErrors([
-          message,
+          ...shown,
           `${created.length} of ${groups.length} requests were created (${created.map((id) => `#${id}`).join(', ')}). The remaining ${left.length} items are still listed; submit again to file them.`,
         ])
       }

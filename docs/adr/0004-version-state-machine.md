@@ -34,4 +34,6 @@ unrevoked `feed_versions` row for F (`Version.Servable` + `FeedApproval.Active`)
 - One expiry per version: no per-feed lapses to reason about, and `expired` means the same thing
   everywhere. A request targeting sandbox+prod together gets the shortest default (30 days); promoting
   a sandbox approval to staging/prod resets the clock to that feed's default (365 days).
-- Revoked is terminal so a compromised release cannot be quietly re-approved.
+- Revoked is terminal so a compromised release cannot be quietly re-approved. `POST /requests` therefore
+  refuses a revoked version (409 `version_revoked`, whole request) and the pipeline rejects any item it finds on
+  one (rule `version.revoked`); an item is never left waiting on a state that cannot advance.

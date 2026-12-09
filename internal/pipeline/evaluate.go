@@ -56,6 +56,8 @@ func (p *Pipeline) HandleEvaluate(ctx context.Context, j core.Job) error {
 		if item.Outcome == nil || (item.Outcome.Kind != core.OutcomeAutoApprove && item.Outcome.Kind != core.OutcomeReject) {
 			return nil
 		}
+	case core.StateRevoked:
+		return p.rejectRevoked(ctx, req, item, v)
 	default:
 		return nil
 	}

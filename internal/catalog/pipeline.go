@@ -49,3 +49,19 @@ func (c *Catalog) RejectItem(ctx context.Context, itemID core.ID, decider core.P
 		return c.closeRequestIfDecided(ctx, tx, requestID, now)
 	})
 }
+
+// PendingItemsOnRevoked lists undecided request items whose version is revoked, oldest first.
+func (c *Catalog) PendingItemsOnRevoked(ctx context.Context, limit int) ([]core.RequestItem, error) {
+	rows, err := c.pool.Query(ctx, `SELECT i.id, i.request_id, i.version_id FROM request_items i
+		JOIN requests r ON r.id = i.request_id JOIN versions v ON v.id = i.version_id
+		WHERE i.status = 'pending' AND v.state = 'revoked' AND r.status NOT IN ('decided', 'cancelled')
+		ORDER BY i.id LIMIT $1`, limit)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	items, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (it core.RequestItem, err error) {
+		err = r.Scan(&it.ID, &it.RequestID, &it.VersionID)
+		return it, err
+	})
+	return items, mapErr(err)
+}

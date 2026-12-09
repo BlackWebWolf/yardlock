@@ -108,4 +108,34 @@ describe('RequestFormPage', () => {
     await user.click(screen.getByRole('button', { name: 'Submit request' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('version nope@1.0.0 not found')
   })
+
+  it('shows why a revoked version was refused, per item', async () => {
+    const message = (v: string) =>
+      `docker.io/library/node ${v} was revoked on 2026-11-02 14:03 UTC by oidc:sec: Advisory GHSA-xxxx. Revoked versions cannot be requested again.`
+    server.use(
+      http.post('*/api/v1/requests', () =>
+        HttpResponse.json(
+          {
+            code: 'version_revoked',
+            message: 'ignored when refused_items are present',
+            refused_items: [
+              { index: 0, format: 'oci', package: 'docker.io/library/node', version: '14', message: message('14') },
+              { index: 2, format: 'oci', package: 'docker.io/library/node', version: '12', message: message('12') },
+            ],
+          },
+          { status: 409 },
+        ),
+      ),
+    )
+    renderForm('/requests/new?format=oci&package=docker.io%2Flibrary%2Fnode&version=14')
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('checkbox', { name: 'dev' }))
+    await user.type(screen.getByLabelText('Justification (required)'), 'needed')
+    await user.click(screen.getByRole('button', { name: 'Submit request' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(message('14'))
+    expect(alert).toHaveTextContent(message('12'))
+    expect(alert).not.toHaveTextContent('ignored')
+    expect(screen.getByRole('button', { name: 'Submit request' })).toBeEnabled()
+  })
 })

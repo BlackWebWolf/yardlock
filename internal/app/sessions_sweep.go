@@ -7,7 +7,10 @@ import (
 	"github.com/BlackWebWolf/yardlock/internal/auth/pgsession"
 )
 
-const sessionSweepEvery = 10 * time.Minute
+const (
+	sessionSweepEvery = 10 * time.Minute
+	revokedSweepEvery = 10 * time.Minute
+)
 
 // sweepSessions deletes sessions that are expired, idle past the timeout or revoked.
 func (w *Worker) sweepSessions(ctx context.Context) {

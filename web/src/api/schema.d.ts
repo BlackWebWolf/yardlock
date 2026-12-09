@@ -180,7 +180,7 @@ export interface paths {
         };
         get: operations["listRequests"];
         put?: never;
-        /** @description Request approval of one version or a batch into one or more feeds. To request one exact version from the package page (Version.actions.request_for), send its `version` (the digest for OCI) as the single item. kind break_glass needs a non-empty reason and is flagged in audit (request.break_glass) and notifications; it still needs an approver other than the requester. A pipeline from an unprotected ref may file normal requests anywhere, but not seed or break_glass requests targeting a feed with require_protected_ref (403 code protected_ref_required). */
+        /** @description Request approval of one version or a batch into one or more feeds. To request one exact version from the package page (Version.actions.request_for), send its `version` (the digest for OCI) as the single item. kind break_glass needs a non-empty reason and is flagged in audit (request.break_glass) and notifications; it still needs an approver other than the requester. A pipeline from an unprotected ref may file normal requests anywhere, but not seed or break_glass requests targeting a feed with require_protected_ref (403 code protected_ref_required). A version that is revoked, named by digest or by a tag that resolves to it, is never requested again (ADR 0004): the whole request is refused with 409 code version_revoked, and `refused_items` lists every refused item with who revoked it, when and why. */
         post: operations["createRequest"];
         delete?: never;
         options?: never;
@@ -504,10 +504,20 @@ export interface components {
              * @description Stable machine code mapped from core sentinel errors.
              * @enum {string}
              */
-            code: "not_found" | "already_exists" | "invalid" | "invalid_transition" | "not_approved" | "digest_mismatch" | "self_approval" | "unauthenticated" | "forbidden" | "protected_ref_required" | "conflict" | "upstream" | "internal" | "unavailable";
+            code: "not_found" | "already_exists" | "invalid" | "invalid_transition" | "not_approved" | "digest_mismatch" | "self_approval" | "unauthenticated" | "forbidden" | "protected_ref_required" | "conflict" | "upstream" | "internal" | "unavailable" | "version_revoked";
             message: string;
             /** @description Correlates with the server log entry for this error. */
             request_id?: string;
+            /** @description Present with code version_revoked, one entry per refused request item. */
+            refused_items?: {
+                /** @description Position in the submitted items. */
+                index: number;
+                format: components["schemas"]["Format"];
+                package: string;
+                version: string;
+                /** @description Names the package and version, when, who and the revoke reason. */
+                message: string;
+            }[];
         };
         /** @enum {string} */
         Format: "terraform" | "npm" | "oci" | "raw";
@@ -1311,6 +1321,15 @@ export interface operations {
             400: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            /** @description A version in the request is revoked (code version_revoked); nothing was created */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };

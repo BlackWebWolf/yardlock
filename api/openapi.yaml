@@ -316,7 +316,9 @@ paths:
         non-empty reason and is flagged in audit (request.break_glass) and notifications; it still needs an
         approver other than the requester. A pipeline from an unprotected ref may file normal requests
         anywhere, but not seed or break_glass requests targeting a feed with require_protected_ref
-        (403 code protected_ref_required).
+        (403 code protected_ref_required). A version that is revoked, named by digest or by a tag that
+        resolves to it, is never requested again (ADR 0004): the whole request is refused with 409 code
+        version_revoked, and `refused_items` lists every refused item with who revoked it, when and why.
       parameters:
         - $ref: '#/components/parameters/CSRF'
       requestBody:
@@ -340,6 +342,11 @@ paths:
         '400': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
+        '409':
+          description: A version in the request is revoked (code version_revoked); nothing was created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         default: { $ref: '#/components/responses/Error' }
 
   /requests/parse:
@@ -881,11 +888,23 @@ components:
           description: Stable machine code mapped from core sentinel errors.
           enum: [not_found, already_exists, invalid, invalid_transition, not_approved,
                  digest_mismatch, self_approval, unauthenticated, forbidden, protected_ref_required,
-                 conflict, upstream, internal, unavailable]
+                 conflict, upstream, internal, unavailable, version_revoked]
         message: { type: string }
         request_id:
           type: string
           description: Correlates with the server log entry for this error.
+        refused_items:
+          type: array
+          description: Present with code version_revoked, one entry per refused request item.
+          items:
+            type: object
+            required: [index, format, package, version, message]
+            properties:
+              index: { type: integer, description: Position in the submitted items. }
+              format: { $ref: '#/components/schemas/Format' }
+              package: { type: string }
+              version: { type: string }
+              message: { type: string, description: 'Names the package and version, when, who and the revoke reason.' }
 
     Format:
       type: string

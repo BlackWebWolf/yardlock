@@ -394,6 +394,8 @@ const (
 	NotifyRevoked         NotificationKind = "version.revoked"
 	// NotifyFetchRejected reports a request item rejected because upstream verification failed.
 	NotifyFetchRejected NotificationKind = "version.fetch_rejected"
+	// NotifyItemRefused reports a request item the pipeline closed because its version is revoked.
+	NotifyItemRefused NotificationKind = "request.item_refused"
 )
 
 type Notification struct {
