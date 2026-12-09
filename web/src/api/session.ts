@@ -1,34 +1,58 @@
 import { SESSION_KEY } from '../mocks/key'
 import { ApiError, type Me } from './client'
+import type { AuthProvider } from './users'
 
 export const ME_URL = '/api/v1/me'
 export const LOGIN_URL = '/auth/login'
 export const LOGOUT_URL = '/auth/logout'
+export const PROVIDERS_URL = '/auth/providers'
 
-export async function fetchCurrentUser(): Promise<Me | null> {
+export type Session = { user: Me } | { user: null; expired: boolean }
+
+/** The signed-in user, or why there is none: a 401 with code session_expired means the session just ended. */
+export async function fetchSession(): Promise<Session> {
   const res = await fetch(ME_URL, { credentials: 'same-origin' })
-  if (res.status === 401) return null
+  if (res.status === 401) {
+    const body = (await res.json().catch(() => ({}))) as { code?: string }
+    return { user: null, expired: body.code === 'session_expired' }
+  }
   if (!res.ok) throw new ApiError(res.status, 'internal', res.statusText)
-  return (await res.json()) as Me
+  return { user: (await res.json()) as Me }
 }
 
-// Kept so App.tsx (outside this change's scope) keeps compiling; remove with its next edit.
-export const fetchCurrentUserPlaceholder = fetchCurrentUser
+export async function fetchCurrentUser(): Promise<Me | null> {
+  return (await fetchSession()).user
+}
+
+export async function fetchProviders(): Promise<AuthProvider[]> {
+  const res = await fetch(PROVIDERS_URL, { credentials: 'same-origin' })
+  if (!res.ok) throw new ApiError(res.status, 'unavailable', res.statusText)
+  return ((await res.json()) as { providers: AuthProvider[] }).providers
+}
 
 const mock = import.meta.env.MODE === 'mock'
 
-export function loginUrl(path: string): string {
-  return `${LOGIN_URL}?return_to=${encodeURIComponent(path)}`
+export function loginUrl(path: string, provider?: string): string {
+  const p = provider ? `provider=${encodeURIComponent(provider)}&` : ''
+  return `${LOGIN_URL}?${p}return_to=${encodeURIComponent(path)}`
 }
 
-export function startLogin(): void {
+/** The return path without the login_error the callback may have appended. */
+function returnPath(): string {
+  const { pathname, search, hash } = window.location
+  const q = new URLSearchParams(search)
+  q.delete('login_error')
+  const s = q.toString()
+  return pathname + (s ? `?${s}` : '') + hash
+}
+
+export function startLogin(provider?: string): void {
   if (mock) {
     sessionStorage.setItem(SESSION_KEY, '1')
     window.location.assign('/')
     return
   }
-  const { pathname, search, hash } = window.location
-  window.location.assign(loginUrl(pathname + search + hash))
+  window.location.assign(loginUrl(returnPath(), provider))
 }
 
 export async function logout(): Promise<void> {

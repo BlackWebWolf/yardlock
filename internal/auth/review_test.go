@@ -338,7 +338,7 @@ func TestSessionKeyRotationAndBounds(t *testing.T) {
 func TestSessionCookieFlags(t *testing.T) {
 	sm, _ := NewSessionManager(NewMemorySessionStore(), make([]byte, 32), time.Hour)
 	w := httptest.NewRecorder()
-	if err := sm.Start(w, httptest.NewRequest(http.MethodGet, "/", nil), core.Principal{Subject: "oidc:a"}, ""); err != nil {
+	if err := sm.Start(w, httptest.NewRequest(http.MethodGet, "/", nil), DefaultProvider, core.Principal{Subject: "oidc:a"}, ""); err != nil {
 		t.Fatal(err)
 	}
 	c := w.Result().Cookies()[0]

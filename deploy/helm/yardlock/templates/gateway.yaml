@@ -56,6 +56,9 @@ spec:
             {{- with .Values.config.oidc.scopes }}
             - {name: YARDLOCK_OIDC_SCOPES, value: {{ join "," . | quote }}}
             {{- end }}
+            {{- with .Values.config.oidc.displayName }}
+            - {name: YARDLOCK_OIDC_DISPLAY_NAME, value: {{ . | quote }}}
+            {{- end }}
             - name: YARDLOCK_OIDC_CLIENT_SECRET
               valueFrom: {secretKeyRef: {name: {{ .Values.secrets.oidcClientSecret.name }}, key: {{ .Values.secrets.oidcClientSecret.key }}}}
             {{- end }}
@@ -78,6 +81,9 @@ spec:
             {{- if .Values.secrets.apiTokens.name }}
             - {name: YARDLOCK_API_TOKENS_FILE, value: /var/run/yardlock/tokens/tokens.json}
             {{- end }}
+            {{- if .Values.config.authProviders }}
+            - {name: YARDLOCK_AUTH_PROVIDERS_FILE, value: /etc/yardlock/auth/providers.yaml}
+            {{- end }}
           livenessProbe:
             httpGet: {path: /healthz, port: http}
             periodSeconds: 10
@@ -98,6 +104,7 @@ spec:
             {{- if .Values.secrets.apiTokens.name }}
             - {name: api-tokens, mountPath: /var/run/yardlock/tokens, readOnly: true}
             {{- end }}
+            {{- include "yardlock.authVolumeMounts" . | nindent 12 }}
       terminationGracePeriodSeconds: 45
       volumes:
         - name: tmp
@@ -107,6 +114,7 @@ spec:
         - name: api-tokens
           secret: {secretName: {{ .name }}, defaultMode: 0400, items: [{key: {{ .key }}, path: tokens.json}]}
         {{- end }}{{ end }}
+        {{- include "yardlock.authVolumes" . | nindent 8 }}
       {{- with .Values.gateway.nodeSelector }}
       nodeSelector: {{- toYaml . | nindent 8 }}
       {{- end }}

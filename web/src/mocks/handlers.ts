@@ -14,6 +14,7 @@ import {
   versionsOf,
 } from './data'
 import { SESSION_KEY } from './key'
+import { userHandlers } from './users'
 
 const mockSessions = [
   { created_at: '2026-12-08T09:00:00Z', last_seen_at: '2026-12-08T11:55:00Z', expires_at: '2026-12-08T21:00:00Z', user_agent: 'Firefox on macOS', current: true },
@@ -138,6 +139,7 @@ function guard(request: Request): { me: Me } | { res: Response } {
 }
 
 export const handlers = [
+  ...userHandlers,
   http.get('*/api/v1/me', () => {
     const me = sessionUser()
     return me ? HttpResponse.json(me) : err(401, 'unauthenticated', 'no session')

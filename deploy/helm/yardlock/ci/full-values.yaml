@@ -8,7 +8,17 @@ config:
   s3: {bucket: yardlock-blobs, endpoint: "https://s3.internal"}
   oci: {endpoints: {docker.io: mirror.internal:5000}, platforms: [linux/amd64]}
   scan: {trustedKeys: [0000000000000000000000000000000000000000000000000000000000000000]}
-  oidc: {issuer: "https://idp.example.com", clientId: yardlock}
+  oidc: {issuer: "https://idp.example.com", clientId: yardlock, displayName: Acme SSO}
+  authProviders:
+    - id: google
+      name: Google
+      kind: google
+      client_id: 123.apps.googleusercontent.com
+      client_secret_file: /var/run/yardlock/auth/google-client-secret
+      allowed_hosted_domains: [example.com]
+      groups: {static_file: /etc/yardlock/auth/static-groups.yaml}
+  staticGroups:
+    domains: {example.com: [developers]}
   ciJwt: {issuer: "https://ci.example.com", audience: yardlock, namespaces: [platform], groups: [ci-promoters]}
   requireProtectedRefFeeds: [staging, prod]
   revokerGroups: [security-incident]
@@ -29,6 +39,7 @@ files:
 secrets:
   apiTokens: {name: yardlock-tokens, key: tokens.json}
   notifySinks: {name: yardlock-notify, key: sinks.json}
+  authProviders: {name: yardlock-auth}
 gateway:
   autoscaling: {enabled: true}
   serviceAccount: {annotations: {eks.amazonaws.com/role-arn: "arn:aws:iam::123456789012:role/yardlock-gateway"}}

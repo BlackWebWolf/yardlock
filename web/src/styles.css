@@ -1640,19 +1640,193 @@ legend {
   place-items: center;
   padding: var(--space-4);
 }
-.login-card {
-  width: min(24rem, 100%);
-  padding: var(--space-6);
-  text-align: center;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
+.login-panel {
+  width: min(56rem, 100%);
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: var(--space-7);
   align-items: center;
 }
-.login-card .brand-mark {
+.login-intro {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.login-intro .brand-mark {
   width: 2.75rem;
   height: 2.75rem;
   border-radius: var(--radius-lg);
+}
+.login-intro h1 {
+  font-size: var(--text-2xl);
+  margin: var(--space-2) 0 0;
+}
+.login-tagline {
+  font-size: var(--text-lg);
+  color: var(--text);
+  margin: 0;
+  max-width: 26rem;
+}
+.login-points {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  color: var(--text-muted);
+  margin-top: var(--space-2);
+}
+.login-points li {
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+}
+.login-points .icon {
+  flex: none;
+  margin-top: 0.15rem;
+  color: var(--accent);
+}
+.login-card {
+  padding: var(--space-6);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.login-card h2 {
+  font-size: var(--text-xl);
+  margin: 0;
+}
+.login-providers {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.login-sso {
+  justify-content: center;
+  width: 100%;
+}
+.login-alert {
+  display: flex;
+  gap: var(--space-3);
+  align-items: flex-start;
+  padding: var(--space-3);
+  border: 1px solid var(--danger-border);
+  background: var(--danger-bg);
+  color: var(--text);
+  border-radius: var(--radius);
+  margin: 0;
+}
+.login-alert > .icon {
+  flex: none;
+  color: var(--danger);
+}
+.login-alert.info {
+  border-color: var(--info-border);
+  background: var(--info-bg);
+}
+.login-alert.info > .icon {
+  color: var(--info);
+}
+.login-alert p {
+  margin: var(--space-1) 0 0;
+  color: var(--text-muted);
+}
+/* "Sign in with Google" per Google's branding guidelines: neutral fill and stroke, standard G logo, Roboto Medium 14px. */
+.gsi-button {
+  --gsi-fill: light-dark(#ffffff, #131314);
+  --gsi-stroke: light-dark(#747775, #8e918f);
+  --gsi-ink: light-dark(#1f1f1f, #e3e3e3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--gsi-stroke);
+  border-radius: 20px;
+  background: var(--gsi-fill);
+  color: var(--gsi-ink);
+  font: 500 14px/20px Roboto, var(--font-sans);
+  letter-spacing: 0.25px;
+  cursor: pointer;
+}
+.gsi-button:hover {
+  box-shadow: 0 1px 2px 0 rgb(60 64 67 / 0.3), 0 1px 3px 1px rgb(60 64 67 / 0.15);
+  background: color-mix(in srgb, var(--gsi-fill) 92%, #303030);
+}
+.gsi-button img {
+  flex: none;
+}
+@media (max-width: 760px) {
+  .login-panel {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-5);
+  }
+}
+.users-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  gap: var(--space-5);
+  align-items: start;
+}
+.users-list tbody tr[aria-selected='true'] {
+  background: var(--accent-soft);
+}
+.users-list .row-button {
+  all: unset;
+  cursor: pointer;
+  font-weight: 600;
+}
+.users-list .row-button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+.group-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--border);
+}
+.group-row:last-child {
+  border-bottom: 0;
+}
+.group-row .spacer {
+  flex: 1;
+}
+.source-chip {
+  font-size: var(--text-xs);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-strong);
+  color: var(--text-muted);
+}
+.source-chip.assigned {
+  border-color: var(--accent);
+  color: var(--accent-soft-ink);
+  background: var(--accent-soft);
+}
+.user-trail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.user-trail li {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.assign-row {
+  align-items: flex-end;
+}
+.assign-row .field {
+  margin: 0;
+}
+@media (max-width: 1100px) {
+  .users-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .center-status {
   min-height: 100vh;

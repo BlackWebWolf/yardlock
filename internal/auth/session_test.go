@@ -142,7 +142,7 @@ func (f *fakeRefresher) Refresh(_ context.Context, _, rt string) ([]string, stri
 func TestGroupRecheckClaimedOnce(t *testing.T) {
 	sm, _, c := newClockedManager(t, 12*time.Hour)
 	fr := &fakeRefresher{groups: []string{"dev"}}
-	sm.Refresher = fr
+	sm.Refreshers = map[string]GroupRefresher{DefaultProvider: fr}
 	v, _ := sm.Issue(t.Context(), core.Principal{Subject: "oidc:a", Groups: []string{"prod", "dev"}}, "rt", "")
 	c.advance(sm.RecheckEvery + time.Second)
 	var wg sync.WaitGroup
@@ -163,7 +163,7 @@ func TestIdPOutageKeepsGroupsOnlyBriefly(t *testing.T) {
 	sm, _, c := newClockedManager(t, 12*time.Hour)
 	sm.IdleTimeout = 12 * time.Hour
 	fr := &fakeRefresher{err: errIdPUnavailable}
-	sm.Refresher = fr
+	sm.Refreshers = map[string]GroupRefresher{DefaultProvider: fr}
 	v, _ := sm.Issue(t.Context(), core.Principal{Subject: "oidc:a", Groups: []string{"prod"}}, "rt", "")
 	c.advance(sm.RecheckEvery + time.Second)
 	if p, err := sm.Resolve(t.Context(), v); err != nil || len(p.Groups) != 1 {
@@ -178,7 +178,7 @@ func TestIdPOutageKeepsGroupsOnlyBriefly(t *testing.T) {
 func TestIdPRefusalEndsSession(t *testing.T) {
 	sm, store, c := newClockedManager(t, 12*time.Hour)
 	fr := &fakeRefresher{err: ErrIdPRefused}
-	sm.Refresher = fr
+	sm.Refreshers = map[string]GroupRefresher{DefaultProvider: fr}
 	v, _ := sm.Issue(t.Context(), core.Principal{Subject: "oidc:a"}, "rt", "")
 	c.advance(sm.RecheckEvery + time.Second)
 	if _, err := sm.Resolve(t.Context(), v); err != ErrInvalidToken {
@@ -195,7 +195,7 @@ func TestIdPRefusalEndsSession(t *testing.T) {
 
 func TestSessionWithoutRefreshTokenEndsAtRecheck(t *testing.T) {
 	sm, _, c := newClockedManager(t, 12*time.Hour)
-	sm.Refresher = &fakeRefresher{}
+	sm.Refreshers = map[string]GroupRefresher{DefaultProvider: &fakeRefresher{}}
 	v, _ := sm.Issue(t.Context(), core.Principal{Subject: "oidc:a"}, "", "")
 	c.advance(sm.RecheckEvery + time.Second)
 	if _, err := sm.Resolve(t.Context(), v); err == nil {
@@ -210,7 +210,7 @@ func TestRefreshTokenSurvivesKeyRotation(t *testing.T) {
 	old, _ := NewSessionManager(store, oldKey, time.Hour)
 	v, _ := old.Issue(t.Context(), core.Principal{Subject: "oidc:a"}, "rt", "")
 	rotated, _ := NewSessionManager(store, newKey, time.Hour, oldKey)
-	rotated.Refresher = &fakeRefresher{groups: []string{"x"}}
+	rotated.Refreshers = map[string]GroupRefresher{DefaultProvider: &fakeRefresher{groups: []string{"x"}}}
 	rotated.RecheckEvery = time.Nanosecond
 	time.Sleep(time.Millisecond)
 	p, err := rotated.Resolve(t.Context(), v)
@@ -427,7 +427,7 @@ func TestLoginWithoutRefreshTokenFails(t *testing.T) {
 	h.idp.noRefreshOnLogin = true
 	h.idp.mu.Unlock()
 	w := h.login(t, "")
-	if w.Code != http.StatusUnauthorized || cookieNamed(w, SessionCookie) != nil || len(h.memStore().Raw()) != 0 {
+	if !isLoginError(w, LoginFailed) || cookieNamed(w, SessionCookie) != nil || len(h.memStore().Raw()) != 0 {
 		t.Fatalf("login without refresh token: %d", w.Code)
 	}
 }

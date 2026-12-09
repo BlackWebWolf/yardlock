@@ -1,4 +1,5 @@
 import type { AuditEvent, ScanRun, BlockedStat, Feed, Me, Pkg, Request, RequestDetail, ScanSummary, ScanVerdict, VersionRow } from '../api/client'
+import { eveMe } from './users'
 
 /** The mock world's "today"; e2e pins the browser clock to this instant. */
 export const MOCK_NOW = '2026-12-08T12:00:00Z'
@@ -29,7 +30,7 @@ export const secMe: Me = {
   approver_feeds: [],
   revoker: true,
 }
-export const mockUsers: Record<string, Me> = { alice: mockMe, bob: bobMe, carol: carolMe, sec: secMe }
+export const mockUsers: Record<string, Me> = { alice: mockMe, bob: bobMe, carol: carolMe, sec: secMe, eve: eveMe }
 
 export const mockFeeds: Feed[] = [
   { id: 1, name: 'dev', min_release_age_seconds: 0, default_approval_ttl_seconds: 2592000, promotes_from: null, promotion_mode: 'manual', approver_groups: ['platform-approvers', 'dev-approvers'] },

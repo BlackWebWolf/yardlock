@@ -82,7 +82,10 @@ func (g *Gateway) build(ctx context.Context, o GatewayOptions) error {
 		}
 	}
 	sessions := &pgsession.Store{Pool: g.Pool, Audit: audit.AppendTx}
-	routes, err := buildAuth(ctx, cfg, log, tokens, sessions, g.approverFeeds)
+	routes, err := buildAuth(ctx, cfg, log, authDeps{
+		tokens: tokens, sessions: sessions, directory: &pgsession.Directory{Pool: g.Pool, Audit: audit.AppendTx},
+		approverFeeds: g.approverFeeds, approverGroups: g.approverGroups,
+	})
 	if err != nil {
 		return fmt.Errorf("auth: %w", err)
 	}
@@ -190,6 +193,18 @@ func (g *Gateway) approverFeeds(ctx context.Context, p core.Principal) ([]string
 		if slices.ContainsFunc(f.ApproverGroups, func(gr string) bool { return slices.Contains(p.Groups, gr) }) {
 			out = append(out, f.Name)
 		}
+	}
+	return out, nil
+}
+
+func (g *Gateway) approverGroups(ctx context.Context) ([]string, error) {
+	feeds, err := g.Catalog.ListFeeds(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, f := range feeds {
+		out = append(out, f.ApproverGroups...)
 	}
 	return out, nil
 }

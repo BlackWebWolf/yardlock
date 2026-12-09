@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 
 	"github.com/BlackWebWolf/yardlock/internal/auth"
@@ -11,15 +12,22 @@ import (
 	"github.com/BlackWebWolf/yardlock/internal/core"
 )
 
-// buildAuth wires the authenticator and session routes from cfg. tokens and approverFeeds are
-// seams for the DB-backed token store and catalog; approverFeeds may be nil (no feeds).
-func buildAuth(
-	ctx context.Context, cfg config.Config, log *slog.Logger, tokens auth.TokenStore,
-	sessions auth.SessionStore, approverFeeds func(context.Context, core.Principal) ([]string, error),
-) (*auth.Routes, error) {
-	a := &auth.Authenticator{Tokens: tokens}
+// authDeps are the DB-backed seams of buildAuth; any may be nil (no feeds, no users directory).
+type authDeps struct {
+	tokens        auth.TokenStore
+	sessions      auth.SessionStore
+	directory     auth.Directory
+	approverFeeds func(context.Context, core.Principal) ([]string, error)
+	// approverGroups lists the approver groups of every feed (for assignable group names).
+	approverGroups func(context.Context) ([]string, error)
+}
+
+// buildAuth wires the authenticator, the sign-in providers and the session and users routes from cfg.
+func buildAuth(ctx context.Context, cfg config.Config, log *slog.Logger, d authDeps) (*auth.Routes, error) {
+	a := &auth.Authenticator{Tokens: d.tokens}
 	rt := &auth.Routes{
-		Auth: a, PublicOrigin: cfg.PublicURL, AdminGroups: cfg.AdminGroups, ApproverFeeds: approverFeeds, RevokerGroups: cfg.RevokerGroups,
+		Auth: a, PublicOrigin: cfg.PublicURL, AdminGroups: cfg.AdminGroups, ApproverFeeds: d.approverFeeds,
+		RevokerGroups: cfg.RevokerGroups, Directory: d.directory, KnownGroups: knownGroups(cfg, d.approverGroups),
 	}
 
 	if cfg.CIJWTIssuer != "" {
@@ -31,24 +39,70 @@ func buildAuth(
 		}
 		a.JWT = v
 	}
-	if cfg.SessionKey != nil {
-		sm, err := auth.NewSessionManager(sessions, cfg.SessionKey, cfg.SessionTTL, cfg.SessionKeysPrevious...)
+	if cfg.SessionKey == nil {
+		return rt, nil
+	}
+	sm, err := auth.NewSessionManager(d.sessions, cfg.SessionKey, cfg.SessionTTL, cfg.SessionKeysPrevious...)
+	if err != nil {
+		return nil, err
+	}
+	sm.Secure = strings.HasPrefix(cfg.PublicURL, "https://")
+	sm.IdleTimeout, sm.RecheckEvery, sm.Logger = cfg.SessionIdleTimeout, cfg.SessionGroupRecheck, log
+	a.Sessions, rt.Sessions = sm, sm
+	for _, p := range cfg.AuthProviders {
+		l, err := newLogin(ctx, cfg, p, sm, d.directory, log)
+		if err != nil {
+			return nil, fmt.Errorf("auth provider %s: %w", p.ID, err)
+		}
+		rt.Logins = append(rt.Logins, l)
+	}
+	return rt, nil
+}
+
+func newLogin(ctx context.Context, cfg config.Config, p config.AuthProvider, sm *auth.SessionManager, dir auth.Directory, log *slog.Logger) (*auth.OIDCLogin, error) {
+	oc := auth.OIDCConfig{
+		ID: p.ID, Name: p.Name, Kind: p.Kind, Issuer: p.Issuer, ClientID: p.ClientID, ClientSecret: p.ClientSecret,
+		RedirectURL: cfg.PublicURL + "/auth/callback", GroupsClaim: p.GroupsClaim, Scopes: p.Scopes,
+		AllowedHostedDomains: p.AllowedHostedDomains, RequireGroup: p.RequireGroup, Sessions: sm, Logger: log,
+	}
+	if dir != nil {
+		oc.Directory = dir
+	}
+	if p.StaticGroupsFile != "" {
+		s, err := auth.LoadStaticGroups(p.StaticGroupsFile)
 		if err != nil {
 			return nil, err
 		}
-		sm.Secure = strings.HasPrefix(cfg.PublicURL, "https://")
-		sm.IdleTimeout, sm.RecheckEvery, sm.Logger = cfg.SessionIdleTimeout, cfg.SessionGroupRecheck, log
-		a.Sessions, rt.Sessions = sm, sm
-		if cfg.OIDCIssuer != "" {
-			l, err := auth.NewOIDCLogin(ctx, auth.OIDCConfig{
-				Issuer: cfg.OIDCIssuer, ClientID: cfg.OIDCClientID, ClientSecret: cfg.OIDCClientSecret,
-				RedirectURL: cfg.PublicURL + "/auth/callback", GroupsClaim: cfg.OIDCGroupsClaim, Scopes: cfg.OIDCScopes, Sessions: sm, Logger: log,
-			})
-			if err != nil {
-				return nil, fmt.Errorf("oidc: %w", err)
-			}
-			rt.Login = l
-		}
+		oc.Static = s
 	}
-	return rt, nil
+	if w := p.Workspace; w != nil {
+		creds, err := os.ReadFile(w.CredentialsFile)
+		if err != nil {
+			return nil, fmt.Errorf("google workspace credentials: %w", err)
+		}
+		ws, err := auth.NewWorkspaceGroups(ctx, creds, w.Groups)
+		if err != nil {
+			return nil, err
+		}
+		oc.External = ws
+	}
+	return auth.NewOIDCLogin(ctx, oc)
+}
+
+// knownGroups: feed approver groups (ai-tooling included), revoker, CI, audit and admin groups.
+func knownGroups(cfg config.Config, approverGroups func(context.Context) ([]string, error)) func(context.Context) ([]string, error) {
+	return func(ctx context.Context) ([]string, error) {
+		var out []string
+		if approverGroups != nil {
+			g, err := approverGroups(ctx)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, g...)
+		}
+		for _, l := range [][]string{cfg.RevokerGroups, cfg.CIJWTGroups, cfg.AuditGroups, cfg.AdminGroups} {
+			out = append(out, l...)
+		}
+		return out, nil
+	}
 }

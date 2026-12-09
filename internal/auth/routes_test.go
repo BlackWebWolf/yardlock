@@ -26,7 +26,7 @@ func newRoutesHarness(t *testing.T) *routesHarness {
 	h := newOIDCHarness(t)
 	store := NewMemTokenStore()
 	rt := &Routes{
-		Login: h.login, Sessions: h.sm, Auth: &Authenticator{Tokens: store, Sessions: h.sm}, PublicOrigin: publicOrigin,
+		Logins: Logins{h.login}, Sessions: h.sm, Auth: &Authenticator{Tokens: store, Sessions: h.sm}, PublicOrigin: publicOrigin,
 		ApproverFeeds: func(context.Context, core.Principal) ([]string, error) { return []string{"prod"}, nil },
 		RevokerGroups: []string{"dev"},
 	}
@@ -126,11 +126,11 @@ func TestFlowReturnToTamperRejected(t *testing.T) {
 	h.idp.codes["c1"] = pendingCode{nonce: loc.Query().Get("nonce"), challenge: loc.Query().Get("code_challenge")}
 	h.idp.mu.Unlock()
 	p := strings.Split(flow.Value, ".")
-	p[3] = b64([]byte("/other"))
+	p[4] = b64([]byte("/other"))
 	flow.Value = strings.Join(p, ".")
 	cb := h.do(http.MethodGet, "/auth/callback?code=c1&state="+loc.Query().Get("state"), nil, flow)
-	if cb.Code != http.StatusUnauthorized {
-		t.Fatalf("tampered return_to accepted: %d", cb.Code)
+	if !isLoginError(cb, LoginFailed) {
+		t.Fatalf("tampered return_to accepted: %d %s", cb.Code, cb.Header().Get("Location"))
 	}
 }
 

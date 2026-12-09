@@ -28,7 +28,10 @@ paths:
     get:
       tags: [session]
       operationId: getMe
-      description: The authenticated caller. 401 (code unauthenticated) when there is no valid session or token.
+      description: >-
+        The authenticated caller. 401 code unauthenticated when there is no session or token, or code
+        session_expired when the request's session cookie no longer resolves (expired, idle, revoked, or ended by
+        the group re-check); the cookie is then cleared.
       responses:
         '200':
           description: Current principal
@@ -109,6 +112,130 @@ paths:
         '403': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
 
+  /admin/users:
+    get:
+      tags: [session]
+      operationId: listUsers
+      description: >-
+        Users seen at sign-in plus pending (pre-assigned, never signed in) emails, with their effective groups
+        and each group's source: idp (ID token / userinfo claim or Google Workspace), static (mapping file) or
+        assigned (this API). IdP and static groups are those of the last sign-in or re-check. Requires one of
+        YARDLOCK_ADMIN_GROUPS (403 otherwise).
+      parameters:
+        - { name: q, in: query, description: Substring of email or display name., schema: { type: string, maxLength: 256 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        '200':
+          description: Users
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminUserList' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /admin/users/events:
+    get:
+      tags: [session]
+      operationId: listUserEvents
+      description: Group assignment audit events of one user (provider + email), newest first, at most 100. Admins only.
+      parameters:
+        - { name: provider, in: query, required: true, schema: { type: string } }
+        - { name: email, in: query, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Audit trail
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [events]
+                properties:
+                  events: { type: array, items: { $ref: '#/components/schemas/UserEvent' } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /admin/users/groups/assign:
+    post:
+      tags: [session]
+      operationId: assignGroup
+      description: >-
+        Assigns a group to the user with this provider and verified email, also before their first sign-in.
+        Applies at the user's next sign-in or group re-check (at most YARDLOCK_SESSION_GROUP_RECHECK). Only group
+        names the configuration uses (feed approver groups, revoker, CI, audit groups) may be assigned; admin
+        groups never (403 group_not_assignable); admins cannot change their own groups (409 self_assignment).
+        Idempotent. Audited as user.group_assign (hash-chained). Admins only.
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GroupChange' }
+      responses:
+        '200':
+          description: The user after the change
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminUserResult' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /admin/users/groups/remove:
+    post:
+      tags: [session]
+      operationId: removeGroup
+      description: >-
+        Removes an assigned group. Takes effect at once: the group is dropped from the user's live sessions and
+        their group re-check is forced on the next request. Groups from the IdP or the static file cannot be
+        removed here (404). Same guardrails as assign. Audited as user.group_remove. Admins only.
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GroupChange' }
+      responses:
+        '200':
+          description: The user after the change
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminUserResult' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /auth/providers:
+    servers: [ { url: / } ]
+    get:
+      tags: [session]
+      operationId: listAuthProviders
+      security: []
+      description: >-
+        The sign-in options for the login page, in configuration order. Unauthenticated; carries only id,
+        display name and kind (no issuer, client or domain). Empty when sign-in is not configured.
+      responses:
+        '200':
+          description: Providers
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [providers]
+                properties:
+                  providers: { type: array, items: { $ref: '#/components/schemas/AuthProvider' } }
+        default: { $ref: '#/components/responses/Error' }
+
   /auth/login:
     servers: [ { url: / } ]
     get:
@@ -116,9 +243,14 @@ paths:
       operationId: login
       security: []
       description: >-
-        Starts the OIDC authorization-code flow (PKCE, state, nonce in a short-lived HttpOnly cookie)
-        and redirects to the IdP. `return_to` is kept in that cookie and used after the callback.
+        Starts the OIDC authorization-code flow (PKCE, state, nonce and the provider in a short-lived HttpOnly
+        cookie) and redirects to the provider. `return_to` is kept in that cookie and used after the callback.
+        Google providers ask for access_type=offline and prompt=consent (refresh token) instead of offline_access.
       parameters:
+        - name: provider
+          in: query
+          description: Provider id from /auth/providers; default `default`, else the first provider. Unknown = 400.
+          schema: { type: string, pattern: '^[a-z][a-z0-9-]{0,31}$' }
         - name: return_to
           in: query
           description: >-
@@ -138,13 +270,17 @@ paths:
       tags: [session]
       operationId: loginCallback
       security: []
-      description: OIDC redirect URI. Verifies state, PKCE and nonce, sets the session cookie and redirects to return_to.
+      description: >-
+        OIDC redirect URI of every provider. Verifies state, PKCE and nonce (and for Google the hosted domain and
+        a verified email), sets the session cookie and redirects to return_to. A refused sign-in redirects to
+        `/?login_error=<code>` with code login_failed, domain_not_allowed, email_not_verified, no_groups
+        (provider requires a group and the user has none) or idp_unavailable; details are only logged.
       parameters:
         - { name: code, in: query, required: true, schema: { type: string } }
         - { name: state, in: query, required: true, schema: { type: string } }
       responses:
         '302':
-          description: Logged in; redirect to the validated return_to (default "/")
+          description: Logged in (redirect to the validated return_to, default "/") or refused (redirect to /?login_error=<code>)
           headers:
             Location: { schema: { type: string } }
             Set-Cookie: { schema: { type: string }, description: yardlock_session (HttpOnly, Secure, SameSite=Lax) }
@@ -888,7 +1024,8 @@ components:
           description: Stable machine code mapped from core sentinel errors.
           enum: [not_found, already_exists, invalid, invalid_transition, not_approved,
                  digest_mismatch, self_approval, unauthenticated, forbidden, protected_ref_required,
-                 conflict, upstream, internal, unavailable, version_revoked]
+                 conflict, upstream, internal, unavailable, version_revoked, session_expired, self_assignment,
+                 group_not_assignable]
         message: { type: string }
         request_id:
           type: string
@@ -943,6 +1080,74 @@ components:
           items: { type: string }
           description: Feeds whose approver_groups intersect groups; the caller may approve or promote into these.
         revoker: { type: boolean, description: "Member of a revoker group: may revoke in any feed (never approve). Always false for pipelines." }
+        admin: { type: boolean, description: "Signed-in member of YARDLOCK_ADMIN_GROUPS: may manage users and group assignments." }
+
+    AuthProvider:
+      type: object
+      required: [id, name, kind]
+      properties:
+        id: { type: string }
+        name: { type: string, description: Display name for the sign-in button. }
+        kind: { type: string, enum: [oidc, google] }
+
+    GroupChange:
+      type: object
+      required: [provider, email, group, reason]
+      additionalProperties: false
+      properties:
+        provider: { type: string, description: Provider id (see /auth/providers). }
+        email: { type: string, maxLength: 320, description: The user's email at that provider (case-insensitive). }
+        group: { type: string, minLength: 1, maxLength: 256 }
+        reason: { type: string, minLength: 1, maxLength: 512 }
+
+    AdminUserGroup:
+      type: object
+      required: [name, sources]
+      properties:
+        name: { type: string }
+        sources: { type: array, items: { type: string, enum: [idp, static, assigned] } }
+        assigned_by: { type: string, description: Present when assigned. }
+        assigned_at: { type: string, format: date-time }
+        reason: { type: string }
+
+    AdminUser:
+      type: object
+      required: [provider, email, email_verified, pending, groups]
+      properties:
+        provider: { type: string }
+        email: { type: string }
+        subject: { type: string, description: Absent when pending. }
+        display: { type: string }
+        email_verified: { type: boolean, description: Assignments and static groups apply only to verified emails. }
+        pending: { type: boolean, description: Pre-assigned email that has not signed in yet. }
+        last_seen_at: { type: string, format: date-time, description: Last sign-in or group re-check. }
+        groups: { type: array, items: { $ref: '#/components/schemas/AdminUserGroup' } }
+
+    AdminUserList:
+      type: object
+      required: [users, assignable_groups, admin_groups, providers]
+      properties:
+        users: { type: array, items: { $ref: '#/components/schemas/AdminUser' } }
+        assignable_groups: { type: array, items: { type: string } }
+        admin_groups: { type: array, items: { type: string }, description: Never assignable here. }
+        providers: { type: array, items: { $ref: '#/components/schemas/AuthProvider' } }
+
+    AdminUserResult:
+      type: object
+      required: [user]
+      properties:
+        user: { $ref: '#/components/schemas/AdminUser' }
+
+    UserEvent:
+      type: object
+      required: [seq, at, actor, action, data]
+      properties:
+        seq: { type: integer, format: int64 }
+        at: { type: string, format: date-time }
+        actor: { type: string }
+        action: { type: string, enum: [user.group_assign, user.group_remove] }
+        subject: { type: string }
+        data: { type: object, additionalProperties: true }
 
     SessionList:
       type: object

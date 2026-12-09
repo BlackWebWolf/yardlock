@@ -73,7 +73,10 @@ type Config struct {
 	SessionGroupRecheck time.Duration
 	// OIDCScopes default to openid, profile, email, offline_access.
 	OIDCScopes []string
-	// AdminGroups may end any user's sessions.
+	// AuthProviders are the UI sign-in options: `default` from the OIDC_* variables plus AuthProvidersFile.
+	AuthProviders     []AuthProvider
+	AuthProvidersFile string
+	// AdminGroups may end any user's sessions and assign groups.
 	AdminGroups     []string
 	ShutdownTimeout time.Duration
 	RequestTimeout  time.Duration
@@ -383,6 +386,7 @@ func load(l *loader) (Config, error) {
 			c.SessionKeysPrevious = append(c.SessionKeysPrevious, k)
 		}
 	}
+	l.loadAuthProviders(&c)
 	if err := c.LogLevel.UnmarshalText([]byte(l.str("LOG_LEVEL", "info"))); err != nil {
 		l.errorf("%sLOG_LEVEL: %w", prefix, err)
 	}
@@ -516,6 +520,15 @@ func (c Config) validate() []error {
 		}
 		if c.PublicURL == "" {
 			add("%sPUBLIC_URL is required when OIDC is configured", prefix)
+		}
+	}
+	if len(c.AuthProviders) > 0 {
+		errs = append(errs, validateProviders(c.AuthProviders)...)
+		if c.SessionKey == nil && c.OIDCIssuer == "" {
+			add("%sSESSION_KEY is required when sign-in providers are configured", prefix)
+		}
+		if c.PublicURL == "" && c.OIDCIssuer == "" {
+			add("%sPUBLIC_URL is required when sign-in providers are configured", prefix)
 		}
 	}
 	if c.PublicURL != "" {

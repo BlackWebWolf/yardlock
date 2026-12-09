@@ -39,11 +39,25 @@ config:
     clientId: ""
     groupsClaim: groups
     scopes: []            # empty = openid, profile, email, offline_access (the refresh token drives group re-checks)
+    displayName: ""       # login button label of this (`default`) provider; "" = "Single sign-on"
+  # More sign-in providers (YARDLOCK_AUTH_PROVIDERS_FILE, docs/runbooks/google-sign-in.md), rendered into a ConfigMap.
+  # Per provider: id, name, kind (oidc|google), client_id, client_secret_file, issuer (oidc; google defaults to
+  # accounts.google.com), scopes, require_group (default true for google), groups: {claim (oidc), static_file,
+  # google_workspace: {credentials_file, groups: {group-email: yardlock-group}}}. kind google needs
+  # allowed_hosted_domains. Files from secrets.authProviders are under /var/run/yardlock/auth/, staticGroups is
+  # /etc/yardlock/auth/static-groups.yaml. Example:
+  #   - {id: google, name: Google, kind: google, client_id: "123.apps.googleusercontent.com",
+  #      client_secret_file: /var/run/yardlock/auth/google-client-secret, allowed_hosted_domains: [example.com],
+  #      groups: {static_file: /etc/yardlock/auth/static-groups.yaml}}
+  authProviders: []
+  # Optional seed group mapping (shown as source "static"): {users: {email: [groups]}, domains: {domain: [groups]}}.
+  # Admins assign groups in the UI (Users & groups); that is the default source for Google.
+  staticGroups: {}
   session:
     ttl: 12h              # absolute lifetime, at most 24h
     idleTimeout: 1h       # at most ttl
     groupRecheck: 5m      # IdP group re-check interval, at most idleTimeout
-  adminGroups: []         # may end any user's sessions (POST /api/v1/admin/sessions/revoke); empty = nobody
+  adminGroups: []         # may end sessions and assign groups (/api/v1/admin/...); never assignable themselves; empty = nobody
   ciJwt:
     issuer: ""
     audience: ""
@@ -121,6 +135,7 @@ secrets:
   auditDatabaseDsn:    {name: yardlock-audit-db, key: dsn}         # read-only audit role (anchor CronJob)
   auditAnchorKey:      {name: yardlock-audit-anchor-key, key: key} # Ed25519 seed (hex) signing audit anchors
   oidcClientSecret:    {name: yardlock-oidc, key: client-secret}
+  authProviders:       {name: ""}                                  # optional: every key mounted under /var/run/yardlock/auth/
   sessionKey:          {name: yardlock-session, key: key}          # base64, >= 32 bytes
   sessionKeysPrevious: {name: yardlock-session, key: previous}     # optional, comma-separated
   ociTokenKey:         {name: yardlock-oci, key: token-key}        # base64, >= 32 bytes; required unless config.oci.anonymousPull

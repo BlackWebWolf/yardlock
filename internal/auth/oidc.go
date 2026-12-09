@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,19 +24,58 @@ import (
 const (
 	flowCookie         = "__Host-yardlock_oidc"
 	insecureFlowCookie = "yardlock_oidc"
+
+	DefaultProvider = "default"
+	KindOIDC        = "oidc"
+	KindGoogle      = "google"
 )
 
+// Login error codes the callback hands to the UI as /?login_error=<code>.
+const (
+	LoginFailed          = "login_failed"
+	LoginDomain          = "domain_not_allowed"
+	LoginEmailUnverified = "email_not_verified"
+	LoginNoGroups        = "no_groups"
+	LoginIdPUnavailable  = "idp_unavailable"
+)
+
+// LoginError refuses a sign-in (or, at re-check, ends the session) for a reason the user can act on.
+type LoginError struct {
+	Code string
+	Err  error
+}
+
+func (e *LoginError) Error() string { return "auth: " + e.Code + ": " + e.Err.Error() }
+func (e *LoginError) Unwrap() error { return e.Err }
+
+func refuse(code, format string, a ...any) error {
+	return &LoginError{Code: code, Err: fmt.Errorf(format, a...)}
+}
+
 type OIDCConfig struct {
-	Issuer       string
-	ClientID     string
-	ClientSecret string
-	RedirectURL  string
-	GroupsClaim  string
-	// Scopes default to openid, profile, email and offline_access (the refresh token drives group re-checks).
-	Scopes   []string
-	Sessions *SessionManager
-	Client   *http.Client
-	Logger   *slog.Logger
+	// ID names the provider (default "default"); Name is shown on the login page; Kind is oidc or google.
+	ID, Name, Kind string
+	Issuer         string
+	ClientID       string
+	ClientSecret   string
+	RedirectURL    string
+	// GroupsClaim is read from the ID token or userinfo (oidc only); empty with kind google.
+	GroupsClaim string
+	// Scopes default to openid, profile, email and offline_access (oidc) or openid, profile, email (google,
+	// which issues refresh tokens for access_type=offline instead).
+	Scopes []string
+	// AllowedHostedDomains are required for google: the ID token's hd claim must be one of them.
+	AllowedHostedDomains []string
+	// RequireGroup refuses users without any effective group.
+	RequireGroup bool
+	// Static and External add groups from a mapping file and a directory API; Directory adds admin
+	// assignments and records the user. All optional.
+	Static    GroupResolver
+	External  GroupResolver
+	Directory Directory
+	Sessions  *SessionManager
+	Client    *http.Client
+	Logger    *slog.Logger
 }
 
 type OIDCLogin struct {
@@ -57,6 +98,39 @@ func NewOIDCLogin(ctx context.Context, cfg OIDCConfig) (*OIDCLogin, error) {
 	if cfg.Sessions == nil || cfg.ClientID == "" {
 		return nil, errors.New("auth: sessions and client id required")
 	}
+	if cfg.ID == "" {
+		cfg.ID = DefaultProvider
+	}
+	if strings.ContainsAny(cfg.ID, ".:") {
+		return nil, fmt.Errorf("auth: invalid provider id %q", cfg.ID)
+	}
+	if cfg.Kind == "" {
+		cfg.Kind = KindOIDC
+	}
+	if cfg.Name == "" {
+		cfg.Name = "Single sign-on"
+	}
+	switch cfg.Kind {
+	case KindOIDC:
+		if cfg.GroupsClaim == "" {
+			cfg.GroupsClaim = "groups"
+		}
+		if len(cfg.Scopes) == 0 {
+			cfg.Scopes = []string{oidc.ScopeOpenID, "profile", "email", oidc.ScopeOfflineAccess}
+		}
+	case KindGoogle:
+		if len(cfg.AllowedHostedDomains) == 0 {
+			return nil, errors.New("auth: a google provider needs allowed hosted domains")
+		}
+		if cfg.GroupsClaim != "" || slices.Contains(cfg.Scopes, oidc.ScopeOfflineAccess) {
+			return nil, errors.New("auth: a google provider has no groups claim and no offline_access scope")
+		}
+		if len(cfg.Scopes) == 0 {
+			cfg.Scopes = []string{oidc.ScopeOpenID, "profile", "email"}
+		}
+	default:
+		return nil, fmt.Errorf("auth: unknown provider kind %q", cfg.Kind)
+	}
 	if cfg.Client == nil {
 		cfg.Client = &http.Client{Timeout: 10 * time.Second}
 	}
@@ -68,12 +142,6 @@ func NewOIDCLogin(ctx context.Context, cfg OIDCConfig) (*OIDCLogin, error) {
 	prov, err := oidc.NewProvider(ctx, cfg.Issuer)
 	if err != nil {
 		return nil, fmt.Errorf("auth: oidc discovery: %w", err)
-	}
-	if cfg.GroupsClaim == "" {
-		cfg.GroupsClaim = "groups"
-	}
-	if len(cfg.Scopes) == 0 {
-		cfg.Scopes = []string{oidc.ScopeOpenID, "profile", "email", oidc.ScopeOfflineAccess}
 	}
 	l := &OIDCLogin{
 		cfg: cfg,
@@ -88,8 +156,24 @@ func NewOIDCLogin(ctx context.Context, cfg OIDCConfig) (*OIDCLogin, error) {
 			Now:                  func() time.Time { return cfg.Sessions.Now() },
 		}),
 	}
-	cfg.Sessions.Refresher = l
+	if cfg.Sessions.Refreshers == nil {
+		cfg.Sessions.Refreshers = map[string]GroupRefresher{}
+	}
+	cfg.Sessions.Refreshers[cfg.ID] = l
 	return l, nil
+}
+
+// ID, Name and Kind describe the provider for GET /auth/providers.
+func (l *OIDCLogin) ID() string   { return l.cfg.ID }
+func (l *OIDCLogin) Name() string { return l.cfg.Name }
+func (l *OIDCLogin) Kind() string { return l.cfg.Kind }
+
+// subject keeps the pre-multi-provider form for the default provider; others are namespaced by id.
+func (l *OIDCLogin) subject(sub string) string {
+	if l.cfg.ID == DefaultProvider {
+		return "oidc:" + sub
+	}
+	return "idp:" + l.cfg.ID + ":" + sub
 }
 
 func randString() (string, error) {
@@ -100,7 +184,7 @@ func randString() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
-// Login redirects to the IdP; state, nonce and the PKCE verifier live in a short-lived cookie.
+// Login redirects to the IdP; state, nonce, the PKCE verifier and the provider live in a short-lived cookie.
 func (l *OIDCLogin) Login(w http.ResponseWriter, r *http.Request) {
 	state, e1 := randString()
 	nonce, e2 := randString()
@@ -109,7 +193,7 @@ func (l *OIDCLogin) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	verifier := oauth2.GenerateVerifier()
-	flow := state + "." + nonce + "." + verifier
+	flow := state + "." + nonce + "." + verifier + "." + l.cfg.ID
 	if rt := SafeReturnTo(r.URL.Query().Get("return_to")); rt != "/" {
 		enc := base64.RawURLEncoding
 		flow += "." + enc.EncodeToString([]byte(rt)) + "." + enc.EncodeToString(macSign(l.cfg.Sessions.Key, []byte(state+"\x00"+rt)))
@@ -118,8 +202,28 @@ func (l *OIDCLogin) Login(w http.ResponseWriter, r *http.Request) {
 		Name: l.flowCookieName(), Value: flow, Path: "/", MaxAge: 600,
 		HttpOnly: true, Secure: l.cfg.Sessions.Secure, SameSite: http.SameSiteLaxMode,
 	})
-	url := l.oauth.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier))
-	http.Redirect(w, r, url, http.StatusFound)
+	opts := []oauth2.AuthCodeOption{oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)}
+	if l.cfg.Kind == KindGoogle {
+		opts = append(opts, oauth2.AccessTypeOffline, oauth2.SetAuthURLParam("prompt", "consent"))
+		if len(l.cfg.AllowedHostedDomains) == 1 {
+			// A hint for the account chooser only; the hd claim is what we verify.
+			opts = append(opts, oauth2.SetAuthURLParam("hd", l.cfg.AllowedHostedDomains[0]))
+		}
+	}
+	http.Redirect(w, r, l.oauth.AuthCodeURL(state, opts...), http.StatusFound)
+}
+
+// flowProvider returns the provider id recorded in the flow cookie of r.
+func flowProvider(r *http.Request, name string) string {
+	c, err := r.Cookie(name)
+	if err != nil {
+		return ""
+	}
+	parts := strings.Split(c.Value, ".")
+	if len(parts) != 4 && len(parts) != 6 {
+		return ""
+	}
+	return parts[3]
 }
 
 func (l *OIDCLogin) Callback(w http.ResponseWriter, r *http.Request) {
@@ -129,16 +233,28 @@ func (l *OIDCLogin) Callback(w http.ResponseWriter, r *http.Request) {
 		Secure: l.cfg.Sessions.Secure, SameSite: http.SameSiteLaxMode,
 	})
 	if err != nil {
-		l.cfg.Logger.WarnContext(r.Context(), "oidc login failed", "err", err)
-		http.Error(w, "login failed", http.StatusUnauthorized)
+		l.cfg.Logger.WarnContext(r.Context(), "oidc login failed", "provider", l.cfg.ID, "err", err)
+		redirectLoginError(w, r, err)
 		return
 	}
-	if err := l.cfg.Sessions.Start(w, r, p, refresh); err != nil {
+	if err := l.cfg.Sessions.Start(w, r, l.cfg.ID, p, refresh); err != nil {
 		l.cfg.Logger.ErrorContext(r.Context(), "start session", "err", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 	http.Redirect(w, r, returnTo, http.StatusFound)
+}
+
+func redirectLoginError(w http.ResponseWriter, r *http.Request, err error) {
+	code := LoginFailed
+	var le *LoginError
+	switch {
+	case errors.As(err, &le):
+		code = le.Code
+	case errors.Is(err, errIdPUnavailable):
+		code = LoginIdPUnavailable
+	}
+	http.Redirect(w, r, "/?login_error="+url.QueryEscape(code), http.StatusFound)
 }
 
 // complete returns the principal, its refresh token and the return_to stored in the flow cookie.
@@ -148,14 +264,14 @@ func (l *OIDCLogin) complete(r *http.Request) (core.Principal, string, string, e
 		return core.Principal{}, "", "", errors.New("auth: missing flow cookie")
 	}
 	parts := strings.Split(c.Value, ".")
-	if len(parts) != 3 && len(parts) != 5 {
+	if (len(parts) != 4 && len(parts) != 6) || parts[3] != l.cfg.ID {
 		return core.Principal{}, "", "", ErrInvalidToken
 	}
 	state, nonce, verifier := parts[0], parts[1], parts[2]
 	returnTo := "/"
-	if len(parts) == 5 {
+	if len(parts) == 6 {
 		var ok bool
-		if returnTo, ok = l.flowReturnTo(state, parts[3], parts[4]); !ok {
+		if returnTo, ok = l.flowReturnTo(state, parts[4], parts[5]); !ok {
 			return core.Principal{}, "", "", ErrInvalidToken
 		}
 	}
@@ -184,7 +300,7 @@ func (l *OIDCLogin) verifyCallback(r *http.Request, state, nonce, verifier strin
 	ctx := oidc.ClientContext(r.Context(), l.cfg.Client)
 	tok, err := l.oauth.Exchange(ctx, q.Get("code"), oauth2.VerifierOption(verifier))
 	if err != nil {
-		return core.Principal{}, "", fmt.Errorf("auth: code exchange: %w", err)
+		return core.Principal{}, "", classifyIdP(err, "code exchange")
 	}
 	rawID, _ := tok.Extra("id_token").(string)
 	idt, err := l.verifier.Verify(ctx, rawID)
@@ -206,16 +322,88 @@ func (l *OIDCLogin) verifyCallback(r *http.Request, state, nonce, verifier strin
 		return core.Principal{}, "", errors.New("auth: missing sub")
 	}
 	if tok.RefreshToken == "" {
-		return core.Principal{}, "", errors.New("auth: idp returned no refresh token (needs the offline_access scope)")
+		return core.Principal{}, "", errors.New("auth: idp returned no refresh token (oidc needs the offline_access scope, google access_type=offline)")
+	}
+	groups, err := l.groups(ctx, idt.Subject, claims)
+	if err != nil {
+		return core.Principal{}, "", err
 	}
 	display, _ := claims["email"].(string)
 	if display == "" {
 		display = idt.Subject
 	}
-	p := core.Principal{
-		Subject: "oidc:" + idt.Subject, Display: display, Kind: core.PrincipalUser, Groups: groupsFrom(claims, l.cfg.GroupsClaim),
-	}
+	p := core.Principal{Subject: l.subject(idt.Subject), Display: display, Kind: core.PrincipalUser, Groups: groups}
 	return p, tok.RefreshToken, nil
+}
+
+func emailVerified(claims map[string]any) bool {
+	switch v := claims["email_verified"].(type) {
+	case bool:
+		return v
+	case string:
+		return v == "true"
+	}
+	return false
+}
+
+// checkGoogle enforces the hosted domain and a verified email: consumer accounts carry no hd claim.
+func (l *OIDCLogin) checkGoogle(claims map[string]any) error {
+	hd, _ := claims["hd"].(string)
+	if hd == "" {
+		return refuse(LoginDomain, "no hosted domain (consumer account)")
+	}
+	if !slices.Contains(l.cfg.AllowedHostedDomains, strings.ToLower(hd)) {
+		return refuse(LoginDomain, "hosted domain %q is not allowed", hd)
+	}
+	if !emailVerified(claims) {
+		return refuse(LoginEmailUnverified, "email not verified")
+	}
+	return nil
+}
+
+// groups returns the effective groups: IdP (claim or External) ∪ static mapping ∪ admin assignments.
+// The last two key on the email and apply only when the IdP says it is verified.
+func (l *OIDCLogin) groups(ctx context.Context, sub string, claims map[string]any) ([]string, error) {
+	if l.cfg.Kind == KindGoogle {
+		if err := l.checkGoogle(claims); err != nil {
+			return nil, err
+		}
+	}
+	email, _ := claims["email"].(string)
+	email = NormalizeEmail(email)
+	verified := email != "" && emailVerified(claims)
+	var idp, static, assigned []string
+	if l.cfg.GroupsClaim != "" {
+		idp = groupsFrom(claims, l.cfg.GroupsClaim)
+	}
+	var err error
+	if l.cfg.External != nil && verified {
+		ext, err := l.cfg.External.Groups(ctx, email)
+		if err != nil {
+			return nil, fmt.Errorf("%w: groups: %w", errIdPUnavailable, err)
+		}
+		idp = union(idp, ext)
+	}
+	if l.cfg.Static != nil && verified {
+		if static, err = l.cfg.Static.Groups(ctx, email); err != nil {
+			return nil, fmt.Errorf("%w: static groups: %w", errIdPUnavailable, err)
+		}
+	}
+	if l.cfg.Directory != nil {
+		display, _ := claims["name"].(string)
+		assigned, err = l.cfg.Directory.Seen(ctx, UserSeen{
+			Provider: l.cfg.ID, Subject: l.subject(sub), Email: email, Display: display, EmailVerified: verified,
+			IdPGroups: idp, StaticGroups: static, At: l.cfg.Sessions.Now().UTC(),
+		})
+		if err != nil {
+			return nil, fmt.Errorf("%w: directory: %w", errIdPUnavailable, err)
+		}
+	}
+	all := union(idp, static, assigned)
+	if l.cfg.RequireGroup && len(all) == 0 {
+		return nil, refuse(LoginNoGroups, "no group for %s", l.subject(sub))
+	}
+	return all, nil
 }
 
 func groupsFrom(claims map[string]any, claim string) []string {
@@ -230,8 +418,9 @@ func groupsFrom(claims map[string]any, claim string) []string {
 	return groups
 }
 
-// Refresh exchanges the refresh token and reads the subject's groups from the new ID token, or from
-// userinfo when the IdP returns none. A 4xx from the IdP (except 408/429), or a subject change, is ErrIdPRefused.
+// Refresh exchanges the refresh token and re-resolves the subject's groups from the new ID token, or
+// from userinfo when the IdP returns none (or no groups claim). A 4xx from the IdP (except 408/429), a
+// subject change, a refused domain or no group left is ErrIdPRefused.
 func (l *OIDCLogin) Refresh(ctx context.Context, subject, refreshToken string) ([]string, string, error) {
 	ctx = oidc.ClientContext(ctx, l.cfg.Client)
 	tok, err := l.oauth.TokenSource(ctx, &oauth2.Token{RefreshToken: refreshToken}).Token()
@@ -250,7 +439,8 @@ func (l *OIDCLogin) Refresh(ctx context.Context, subject, refreshToken string) (
 		}
 		sub = idt.Subject
 	}
-	if _, ok := claims[l.cfg.GroupsClaim]; !ok {
+	_, hasGroups := claims[l.cfg.GroupsClaim]
+	if sub == "" || (l.cfg.GroupsClaim != "" && !hasGroups) {
 		ui, err := l.prov.UserInfo(ctx, oauth2.StaticTokenSource(tok))
 		if err != nil {
 			return nil, "", classifyIdP(err, "userinfo")
@@ -260,10 +450,18 @@ func (l *OIDCLogin) Refresh(ctx context.Context, subject, refreshToken string) (
 		}
 		sub = ui.Subject
 	}
-	if "oidc:"+sub != subject {
+	if l.subject(sub) != subject {
 		return nil, "", fmt.Errorf("%w: subject changed", ErrIdPRefused)
 	}
-	return groupsFrom(claims, l.cfg.GroupsClaim), tok.RefreshToken, nil
+	groups, err := l.groups(ctx, sub, claims)
+	var le *LoginError
+	if errors.As(err, &le) {
+		return nil, "", fmt.Errorf("%w: %w", ErrIdPRefused, err)
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	return groups, tok.RefreshToken, nil
 }
 
 func classifyIdP(err error, what string) error {

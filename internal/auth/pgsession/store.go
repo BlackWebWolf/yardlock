@@ -46,24 +46,28 @@ func (s *Store) Create(ctx context.Context, r auth.SessionRecord) error {
 		if groups == nil {
 			groups = []string{}
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO sessions (id_hash, subject, display, groups, refresh_token_enc, user_agent,
+		provider := r.Provider
+		if provider == "" {
+			provider = auth.DefaultProvider
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO sessions (id_hash, provider, subject, display, groups, refresh_token_enc, user_agent,
 			created_at, last_seen_at, expires_at, groups_checked_at, groups_verified_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-			r.IDHash, r.Subject, r.Display, groups, r.RefreshEnc, r.UserAgent,
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+			r.IDHash, provider, r.Subject, r.Display, groups, r.RefreshEnc, r.UserAgent,
 			r.CreatedAt, r.LastSeenAt, r.ExpiresAt, r.GroupsCheckedAt, r.GroupsVerifiedAt)
 		if err != nil {
 			return err
 		}
 		return s.emit(ctx, tx, auth.SessionEvent{Action: auth.AuditSessionLogin, Actor: r.Subject, At: r.CreatedAt}, r.Subject,
-			map[string]any{"groups": groups, "expires_at": r.ExpiresAt.UTC().Format(time.RFC3339)})
+			map[string]any{"provider": provider, "groups": groups, "expires_at": r.ExpiresAt.UTC().Format(time.RFC3339)})
 	})
 }
 
 func (s *Store) Get(ctx context.Context, idHash []byte) (auth.SessionRecord, error) {
 	var r auth.SessionRecord
-	err := s.Pool.QueryRow(ctx, `SELECT id_hash, subject, display, groups, refresh_token_enc, user_agent, created_at,
+	err := s.Pool.QueryRow(ctx, `SELECT id_hash, provider, subject, display, groups, refresh_token_enc, user_agent, created_at,
 		last_seen_at, expires_at, groups_checked_at, groups_verified_at, revoked_at FROM sessions WHERE id_hash = $1`, idHash).
-		Scan(&r.IDHash, &r.Subject, &r.Display, &r.Groups, &r.RefreshEnc, &r.UserAgent, &r.CreatedAt,
+		Scan(&r.IDHash, &r.Provider, &r.Subject, &r.Display, &r.Groups, &r.RefreshEnc, &r.UserAgent, &r.CreatedAt,
 			&r.LastSeenAt, &r.ExpiresAt, &r.GroupsCheckedAt, &r.GroupsVerifiedAt, &r.RevokedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return auth.SessionRecord{}, auth.ErrSessionNotFound
@@ -86,7 +90,9 @@ func (s *Store) SetGroups(ctx context.Context, idHash []byte, groups []string, r
 	if groups == nil {
 		groups = []string{}
 	}
-	_, err := s.Pool.Exec(ctx, `UPDATE sessions SET groups = $2, refresh_token_enc = $3, groups_checked_at = $4, groups_verified_at = $4
+	_, err := s.Pool.Exec(ctx, `UPDATE sessions SET refresh_token_enc = $3,
+		groups = CASE WHEN groups_checked_at = $4 THEN $2 ELSE groups END,
+		groups_verified_at = CASE WHEN groups_checked_at = $4 THEN $4 ELSE groups_verified_at END
 		WHERE id_hash = $1 AND revoked_at IS NULL`, idHash, groups, refreshEnc, at)
 	return err
 }

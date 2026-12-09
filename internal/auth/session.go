@@ -47,14 +47,15 @@ type SessionManager struct {
 	// TTL is the absolute session lifetime; IdleTimeout ends a session without requests.
 	TTL         time.Duration
 	IdleTimeout time.Duration
-	// RecheckEvery is how often Refresher re-reads group membership from the IdP.
+	// RecheckEvery is how often the session's provider re-reads group membership.
 	RecheckEvery time.Duration
 	// MaxGroupStaleness bounds how long groups stay usable while the IdP is unreachable.
 	MaxGroupStaleness time.Duration
-	Refresher         GroupRefresher
-	Logger            *slog.Logger
-	Now               func() time.Time
-	Secure            bool
+	// Refreshers re-read groups per provider id; a session whose provider has none ends at its re-check.
+	Refreshers map[string]GroupRefresher
+	Logger     *slog.Logger
+	Now        func() time.Time
+	Secure     bool
 }
 
 func NewSessionManager(store SessionStore, key []byte, ttl time.Duration, prevKeys ...[]byte) (*SessionManager, error) {
@@ -128,8 +129,13 @@ func (m *SessionManager) parse(v string) ([]byte, error) {
 	return hashID(id), nil
 }
 
-// Issue creates a session for p and returns the cookie value. refresh is the IdP refresh token, if any.
+// Issue creates a session of the default provider for p and returns the cookie value.
 func (m *SessionManager) Issue(ctx context.Context, p core.Principal, refresh, userAgent string) (string, error) {
+	return m.IssueFor(ctx, DefaultProvider, p, refresh, userAgent)
+}
+
+// IssueFor creates a session signed in through provider. refresh is the IdP refresh token, if any.
+func (m *SessionManager) IssueFor(ctx context.Context, provider string, p core.Principal, refresh, userAgent string) (string, error) {
 	id := make([]byte, sessionIDBytes)
 	if _, err := rand.Read(id); err != nil {
 		return "", fmt.Errorf("auth: rand: %w", err)
@@ -137,7 +143,7 @@ func (m *SessionManager) Issue(ctx context.Context, p core.Principal, refresh, u
 	h := hashID(id)
 	now := m.Now().UTC()
 	rec := SessionRecord{
-		IDHash: h, Subject: p.Subject, Display: p.Display, Groups: p.Groups, UserAgent: truncate(userAgent, 256),
+		IDHash: h, Provider: provider, Subject: p.Subject, Display: p.Display, Groups: p.Groups, UserAgent: truncate(userAgent, 256),
 		CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(m.TTL), GroupsCheckedAt: now, GroupsVerifiedAt: now,
 	}
 	if refresh != "" {
@@ -182,7 +188,7 @@ func (m *SessionManager) Resolve(ctx context.Context, v string) (core.Principal,
 	if !m.live(rec, now) {
 		return core.Principal{}, ErrInvalidToken
 	}
-	if m.Refresher != nil && now.Sub(rec.GroupsCheckedAt) >= m.RecheckEvery {
+	if len(m.Refreshers) > 0 && now.Sub(rec.GroupsCheckedAt) >= m.RecheckEvery {
 		if err := m.recheck(ctx, &rec, now); err != nil {
 			return core.Principal{}, err
 		}
@@ -209,7 +215,7 @@ func (m *SessionManager) recheck(ctx context.Context, rec *SessionRecord, now ti
 	var next string
 	refresh, err := m.open(rec.IDHash, rec.RefreshEnc)
 	if err == nil {
-		groups, next, err = m.Refresher.Refresh(ctx, rec.Subject, string(refresh))
+		groups, next, err = m.refresh(ctx, rec, string(refresh))
 	}
 	switch {
 	case err == nil:
@@ -234,6 +240,18 @@ func (m *SessionManager) recheck(ctx context.Context, rec *SessionRecord, now ti
 		return fmt.Errorf("%w: %w", ErrSessionStore, rerr)
 	}
 	return ErrInvalidToken
+}
+
+func (m *SessionManager) refresh(ctx context.Context, rec *SessionRecord, token string) ([]string, string, error) {
+	p := rec.Provider
+	if p == "" {
+		p = DefaultProvider
+	}
+	r, ok := m.Refreshers[p]
+	if !ok {
+		return nil, "", fmt.Errorf("%w: provider %q is no longer configured", ErrIdPRefused, p)
+	}
+	return r.Refresh(ctx, rec.Subject, token)
 }
 
 func (m *SessionManager) cookieValue(r *http.Request) (string, bool) {
@@ -263,9 +281,9 @@ func (m *SessionManager) currentHash(r *http.Request) ([]byte, bool) {
 	return h, err == nil
 }
 
-// Start issues a session and sets its cookie.
-func (m *SessionManager) Start(w http.ResponseWriter, r *http.Request, p core.Principal, refresh string) error {
-	v, err := m.Issue(r.Context(), p, refresh, r.UserAgent())
+// Start issues a session signed in through provider and sets its cookie.
+func (m *SessionManager) Start(w http.ResponseWriter, r *http.Request, provider string, p core.Principal, refresh string) error {
+	v, err := m.IssueFor(r.Context(), provider, p, refresh, r.UserAgent())
 	if err != nil {
 		return err
 	}
