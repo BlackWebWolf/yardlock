@@ -16,6 +16,7 @@ import (
 	"github.com/BlackWebWolf/yardlock/internal/auth"
 	"github.com/BlackWebWolf/yardlock/internal/core"
 	"github.com/BlackWebWolf/yardlock/internal/pinning"
+	"github.com/BlackWebWolf/yardlock/internal/upstreamhttp"
 )
 
 const (
@@ -48,13 +49,13 @@ func (a *Adapter) runtime() (*runtime, error) {
 		if pc.Now == nil {
 			pc.Now = a.deps.Now
 		}
-		hc := http.Client{}
+		hc := *upstreamhttp.Default()
 		if pc.HTTP != nil {
 			hc = *pc.HTTP
 		}
 		base := hc.Transport
 		if base == nil {
-			base = http.DefaultTransport
+			base = upstreamhttp.DefaultTransport()
 		}
 		hc.Transport = integrityTransport{base: base}
 		pc.HTTP = &hc

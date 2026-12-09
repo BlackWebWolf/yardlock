@@ -38,6 +38,9 @@ type Config struct {
 	Pinning pinning.Config
 	// Provenance, when set, stores the verified packument version entry and registry keys of each fetched version.
 	Provenance core.ProvenanceRecorder
+	// StoredProvenance, when set, makes approved versions serve the packument entry stored at ingest
+	// instead of the live upstream one; the live packument then only drives discovery, dist-tags and time.
+	StoredProvenance ProvenanceLister
 }
 
 // Adapter serves filtered npm metadata and approved tarballs.
@@ -46,6 +49,8 @@ type Adapter struct {
 	cfg  Config
 	cl   *Client
 	log  *slog.Logger
+
+	pinned *pinnedStore
 
 	once  sync.Once
 	rt    *runtime
@@ -69,7 +74,11 @@ func New(deps core.AdapterDeps, cfg Config) *Adapter {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Adapter{deps: deps, cfg: cfg, cl: cl, log: log, discovered: map[string]string{}}
+	a := &Adapter{deps: deps, cfg: cfg, cl: cl, log: log, discovered: map[string]string{}}
+	if cfg.StoredProvenance != nil {
+		a.pinned = newPinnedStore(cfg.StoredProvenance, deps.Blobs)
+	}
+	return a
 }
 
 func (a *Adapter) Format() core.Format { return core.FormatNPM }
@@ -162,7 +171,12 @@ func (a *Adapter) servePackage(w http.ResponseWriter, r *http.Request) {
 		a.NotFound(w, r, k, a.requestURL(feed, k))
 		return
 	}
-	out, err := a.FilterMetadata(ctx, feed, ref, body, approved)
+	served, err := a.pin(ctx, name, body, approved)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	out, err := a.FilterMetadata(ctx, feed, ref, served, approved)
 	if err == nil && acceptsAbbreviated(r) {
 		out, err = Abbreviate(out)
 	}

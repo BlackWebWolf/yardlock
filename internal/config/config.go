@@ -81,6 +81,12 @@ type Config struct {
 	OCIPlatforms     []string
 	RawArtifactsFile string
 
+	// UpstreamAllowCIDRs re-permit private ranges for internal mirrors; UpstreamDenyCIDRs add refused
+	// ranges (cluster service CIDRs); UpstreamAllowHTTPHosts may be fetched over plain http.
+	UpstreamAllowCIDRs     []string
+	UpstreamDenyCIDRs      []string
+	UpstreamAllowHTTPHosts []string
+
 	ScanKeyFile string
 	// ScanAllowPrivilegedDB lets the scan worker start with a role that can write approvals (dev only).
 	ScanAllowPrivilegedDB bool
@@ -315,6 +321,9 @@ func load(l *loader) (Config, error) {
 		}
 		c.S3PathStyle = b
 	}
+	c.UpstreamAllowCIDRs = list(l.str("UPSTREAM_ALLOW_CIDRS", ""))
+	c.UpstreamDenyCIDRs = list(l.str("UPSTREAM_DENY_CIDRS", ""))
+	c.UpstreamAllowHTTPHosts = list(l.str("UPSTREAM_ALLOW_HTTP_HOSTS", ""))
 	c.OCIEndpoints = pairs("OCI_ENDPOINTS", l.str("OCI_ENDPOINTS", ""), &l.errs)
 	if v := l.secret("OCI_TOKEN_KEY"); v != "" {
 		c.OCITokenKey = key("OCI_TOKEN_KEY", v, &l.errs)
