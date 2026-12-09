@@ -15,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/BlackWebWolf/yardlock/internal/api"
+	"github.com/BlackWebWolf/yardlock/internal/approval"
 	"github.com/BlackWebWolf/yardlock/internal/auth"
 	"github.com/BlackWebWolf/yardlock/internal/core"
 	"github.com/BlackWebWolf/yardlock/internal/seed"
@@ -30,7 +31,7 @@ type harness struct {
 	all    bytes.Buffer
 }
 
-func newHarness(t *testing.T) *harness {
+func newHarness(t *testing.T, opts ...func(*api.Options)) *harness {
 	t.Helper()
 	cat := newFakeCatalog()
 	store := auth.NewMemTokenStore()
@@ -51,7 +52,11 @@ func newHarness(t *testing.T) *harness {
 	a := &auth.Authenticator{Tokens: store}
 	r := chi.NewRouter()
 	r.Use(api.JSONErrors, a.Middleware)
-	api.New(api.Options{Catalog: cat, Now: func() time.Time { return t0 }}).Mount(r)
+	o := api.Options{Catalog: cat, Now: func() time.Time { return t0 }}
+	for _, f := range opts {
+		f(&o)
+	}
+	api.New(o).Mount(r)
 	(&auth.Routes{Auth: a, ApproverFeeds: func(_ context.Context, p core.Principal) ([]string, error) {
 		if len(p.Groups) > 0 {
 			return []string{"prod", "staging"}, nil
@@ -201,6 +206,24 @@ func TestRequestApproveDiffRevoke(t *testing.T) {
 		if strings.Contains(h.all.String(), tok) {
 			t.Fatal("token leaked into CLI output")
 		}
+	}
+}
+
+type pendingPromoter struct{ cat *fakeCatalog }
+
+func (p pendingPromoter) Promote(ctx context.Context, d core.Decision) (approval.PromotionResult, error) {
+	req, err := p.cat.CreateRequest(ctx, core.Request{Requester: d.Decider, Feeds: d.Feeds, Reason: "needs review",
+		Items: []core.RequestItem{{VersionID: d.VersionID}}})
+	return approval.PromotionResult{Pending: &req}, err
+}
+
+func TestPromotePendingReview(t *testing.T) {
+	h := newHarness(t, func(o *api.Options) { o.Promoter = pendingPromoter{cat: o.Catalog.(*fakeCatalog)} })
+	h.cat.add(core.FormatNPM, "left-pad", "1.3.0", core.StateNeedsReview)
+	h.ok("alice", "request", "pkg", "npm", "left-pad", "1.3.0", "--feed", "staging", "--reason", "x")
+	h.ok("bob", "approve", "101", "--reason", "ok")
+	if out := h.ok("bob", "promote", "1", "--to", "prod"); !strings.Contains(out, "needs review: filed request") {
+		t.Fatalf("promote:\n%s", out)
 	}
 }
 

@@ -1,2 +1,14 @@
 bin/
 .claude/
+
+# Terraform: never commit state, plans, provider caches or local inputs/outputs.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfplan.json
+crash.log
+deploy/terraform/**/terraform.tfvars
+deploy/terraform/**/values-infra.yaml
+deploy/terraform/**/values-keys.yaml
+deploy/terraform/**/kubeconfig*

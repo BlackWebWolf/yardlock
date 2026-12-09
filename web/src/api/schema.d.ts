@@ -129,7 +129,7 @@ export interface paths {
         };
         get: operations["listRequests"];
         put?: never;
-        /** @description Request approval of one version or a batch into one or more feeds. kind break_glass needs a non-empty reason and is flagged in audit (request.break_glass) and notifications; it still needs an approver other than the requester. */
+        /** @description Request approval of one version or a batch into one or more feeds. kind break_glass needs a non-empty reason and is flagged in audit (request.break_glass) and notifications; it still needs an approver other than the requester. A pipeline from an unprotected ref may file normal requests anywhere, but not seed or break_glass requests targeting a feed with require_protected_ref (403 code protected_ref_required). */
         post: operations["createRequest"];
         delete?: never;
         options?: never;
@@ -218,7 +218,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Revoke an approved version in all feeds (e.g. after an advisory). Terminal. */
+        /** @description Revoke an approved version in all feeds (e.g. after an advisory). Terminal. Allowed for approvers of every feed the version is active in, and for members of the revoker groups (YARDLOCK_REVOKER_GROUPS, Me.revoker) in any feed; revoker membership grants no approval rights. Pipelines cannot revoke. */
         post: operations["revokeVersion"];
         delete?: never;
         options?: never;
@@ -235,7 +235,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Promote an approved version into `feed` from that feed's `promotes_from` feed, where it must hold an active approval. No new scan or review; recorded as a Decision of kind `promotion`. Does not extend the version's global expiry. 409 code not_approved if the source approval is missing. */
+        /** @description Promote an approved version into `feed` from that feed's `promotes_from` feed, where it must hold an active approval. No new scan; the target feed's release-age gate and policy are re-checked over the version's verified verdicts. When they auto-approve, the promotion is a Decision of kind `promotion` (200) and the global expiry becomes the target feed's default, capped by the expires_at of the requests that approved the version. Otherwise (review, hold or reject) nothing is approved: the version becomes a pending item of a new request in the target feed, filed by the caller, and the request is returned (202); an open one is reused. 409 code not_approved if the source approval is missing. A pipeline promoting into a feed with require_protected_ref needs a protected ref (403 code protected_ref_required). */
         post: operations["promoteVersion"];
         delete?: never;
         options?: never;
@@ -419,7 +419,7 @@ export interface components {
              * @description Stable machine code mapped from core sentinel errors.
              * @enum {string}
              */
-            code: "not_found" | "already_exists" | "invalid" | "invalid_transition" | "not_approved" | "digest_mismatch" | "self_approval" | "unauthenticated" | "forbidden" | "conflict" | "upstream" | "internal";
+            code: "not_found" | "already_exists" | "invalid" | "invalid_transition" | "not_approved" | "digest_mismatch" | "self_approval" | "unauthenticated" | "forbidden" | "protected_ref_required" | "conflict" | "upstream" | "internal";
             message: string;
             /** @description Correlates with the server log entry for this error. */
             request_id?: string;
@@ -449,6 +449,8 @@ export interface components {
             groups: string[];
             /** @description Feeds whose approver_groups intersect groups; the caller may approve or promote into these. */
             approver_feeds: string[];
+            /** @description Member of a revoker group: may revoke in any feed (never approve). Always false for pipelines. */
+            revoker: boolean;
         };
         Package: {
             /** Format: int64 */
@@ -733,6 +735,8 @@ export interface components {
             promotion_min_age_seconds?: number;
             /** @description Groups allowed to approve or promote into this feed; empty = nobody. */
             approver_groups?: string[];
+            /** @description Pipelines may promote into this feed, or file seed/break_glass requests for it, only from a protected ref (GitLab ref_protected=true); normal requests and people are unaffected. */
+            require_protected_ref?: boolean;
             /** Format: date-time */
             created_at?: string;
         };
@@ -1022,6 +1026,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
@@ -1180,6 +1185,7 @@ export interface operations {
                     "application/json": components["schemas"]["Version"];
                 };
             };
+            403: components["responses"]["Error"];
             409: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
@@ -1213,6 +1219,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Decision"];
+                };
+            };
+            /** @description Target-feed policy or release-age gate did not approve; sent to review as a request */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestDetail"];
                 };
             };
             403: components["responses"]["Error"];

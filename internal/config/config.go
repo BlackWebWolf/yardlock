@@ -53,6 +53,13 @@ type Config struct {
 	CIJWTIssuer      string
 	CIJWTAudience    string
 	CIJWTNamespaces  []string
+	// CIJWTGroups are granted to every verified pipeline principal.
+	CIJWTGroups []string
+	// ProtectedRefFeeds are the feeds a pipeline may only promote into (or file seed/break_glass requests for) from a
+	// protected ref (F05). Default staging and prod; "none" = no feed.
+	ProtectedRefFeeds []string
+	// RevokerGroups may revoke a version in any feed without being approvers (F23).
+	RevokerGroups []string
 	// PublicURL is the externally visible origin (scheme://host[:port]); it anchors the OIDC redirect URI and the CSRF origin check.
 	PublicURL string
 	// SessionKey signs sessions; SessionKeysPrevious still verify them during rotation.
@@ -282,6 +289,9 @@ func load(l *loader) (Config, error) {
 		CIJWTIssuer:            l.str("CI_JWT_ISSUER", ""),
 		CIJWTAudience:          l.str("CI_JWT_AUDIENCE", ""),
 		CIJWTNamespaces:        list(l.str("CI_JWT_NAMESPACES", "")),
+		CIJWTGroups:            list(l.str("CI_JWT_GROUPS", "")),
+		ProtectedRefFeeds:      list(l.str("REQUIRE_PROTECTED_REF_FEEDS", "staging,prod")),
+		RevokerGroups:          list(l.str("REVOKER_GROUPS", "")),
 		PublicURL:              strings.TrimRight(l.str("PUBLIC_URL", ""), "/"),
 		SessionTTL:             l.dur("SESSION_TTL", 8*time.Hour),
 		ShutdownTimeout:        l.dur("SHUTDOWN_TIMEOUT", 30*time.Second),
@@ -321,6 +331,9 @@ func load(l *loader) (Config, error) {
 		AuditAnchorTrustedKeys: list(l.str("AUDIT_ANCHOR_TRUSTED_KEYS", "")),
 		AuditAnchorBucket:      l.str("AUDIT_ANCHOR_BUCKET", ""),
 		AuditAnchorRetention:   l.optDur("AUDIT_ANCHOR_RETENTION"),
+	}
+	if slices.Equal(c.ProtectedRefFeeds, []string{"none"}) {
+		c.ProtectedRefFeeds = nil
 	}
 	pathStyle := l.raw("S3_PATH_STYLE")
 	c.S3PathStyle = c.S3Endpoint != ""
@@ -459,6 +472,9 @@ func (c Config) validate() []error {
 	}
 	if c.SessionTTL > maxSessionTTL {
 		add("%sSESSION_TTL: must not exceed %s", prefix, maxSessionTTL)
+	}
+	if slices.Contains(c.ProtectedRefFeeds, "none") {
+		add("%sREQUIRE_PROTECTED_REF_FEEDS: \"none\" cannot be combined with feed names", prefix)
 	}
 	if c.CIJWTIssuer != "" && len(c.CIJWTNamespaces) == 0 {
 		add("%sCI_JWT_NAMESPACES is required when the CI JWT issuer is set", prefix)

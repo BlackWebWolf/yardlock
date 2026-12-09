@@ -182,7 +182,7 @@ func feedNames(feeds []core.Feed) map[core.ID]string {
 	return m
 }
 
-func feedView(f core.Feed, names map[core.ID]string) map[string]any {
+func (a *API) feedView(f core.Feed, names map[core.ID]string) map[string]any {
 	mode := f.PromotionMode
 	if mode == "" {
 		mode = core.PromotionManual
@@ -191,7 +191,7 @@ func feedView(f core.Feed, names map[core.ID]string) map[string]any {
 		"id": f.ID, "name": f.Name, "min_release_age_seconds": int64(f.MinReleaseAge.Seconds()),
 		"default_approval_ttl_seconds": nil, "promotes_from": nil, "promotion_mode": string(mode),
 		"promotion_min_age_seconds": int64(f.PromotionMinAge.Seconds()), "approver_groups": orEmpty(f.ApproverGroups),
-		"created_at": f.CreatedAt.UTC(),
+		"created_at": f.CreatedAt.UTC(), "require_protected_ref": slices.Contains(a.protectedRefFeeds, f.Name),
 	}
 	if f.DefaultApprovalTTL > 0 {
 		out["default_approval_ttl_seconds"] = int64(f.DefaultApprovalTTL.Seconds())
@@ -217,7 +217,7 @@ func (a *API) listFeeds(w http.ResponseWriter, r *http.Request) {
 	names := feedNames(feeds)
 	items := make([]map[string]any, 0, len(feeds))
 	for _, f := range feeds {
-		items = append(items, feedView(f, names))
+		items = append(items, a.feedView(f, names))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
@@ -237,7 +237,7 @@ func (a *API) getFeed(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, feedView(f, feedNames(feeds)))
+	writeJSON(w, http.StatusOK, a.feedView(f, feedNames(feeds)))
 }
 
 // revoke runs decision, transition and feed closing in one catalog transaction.
@@ -298,9 +298,11 @@ func (a *API) revoke(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, &apiError{http.StatusConflict, "not_approved", "version has no active feed approval"})
 		return
 	}
-	if err := requireApprover(p, active); err != nil {
-		a.fail(w, r, err)
-		return
+	if !a.isRevoker(p) {
+		if err := requireApprover(p, active); err != nil {
+			a.fail(w, r, err)
+			return
+		}
 	}
 	names := make([]string, len(active))
 	for i, f := range active {

@@ -1,4 +1,4 @@
-# Release-age gate per feed (7d default), patch/minor auto-approve after a clean scan,
+# Release-age gate per feed (7d default), patch/minor auto-approve after a clean (pass) scan,
 # everything else to a human. Sandbox has no age gate and a short expiry.
 rules:
   - id: reject-failed-scan
@@ -10,7 +10,7 @@ rules:
   - id: sandbox-open
     when:
       feed: [sandbox]
-      scan: {status: [pass, warn], max_severity: {max: medium}}
+      scan: {status: [pass], max_severity: {max: medium}}
     action: auto-approve
     expires_in: 30d
     reason: sandbox has no release-age gate
@@ -28,7 +28,7 @@ rules:
       bump: [patch, minor]
       prerelease: false
       age: {min: feed}
-      scan: {status: [pass, warn], max_severity: {max: medium}}
+      scan: {status: [pass], max_severity: {max: medium}}
     action: auto-approve
     reason: non-major stable release past the age gate with a clean scan
 

@@ -1,10 +1,12 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { http, HttpResponse } from 'msw'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach } from 'vitest'
 import { MeContext } from '../api/me'
 import { mockUsers } from '../mocks/data'
 import { SESSION_KEY } from '../mocks/key'
+import { server } from '../test-setup'
 import { RequestDetailPage } from './RequestDetailPage'
 
 const renderAs = (user: keyof typeof mockUsers, id: number) => {
@@ -64,6 +66,24 @@ describe('RequestDetailPage', () => {
     await user.click(await screen.findByRole('button', { name: 'Promote hashicorp/aws 5.81.0 to prod' }))
     expect(await screen.findByText('hashicorp/aws 5.81.0 promoted to prod.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Promote/ })).not.toBeInTheDocument()
+  })
+
+  it('reports a promotion the target feed sends to review', async () => {
+    server.use(
+      http.post('*/api/v1/versions/:id/promote', () =>
+        HttpResponse.json(
+          { id: 777, requester: { subject: 'oidc:alice@example.com', kind: 'user' }, reason: 'promotion dev -> prod needs review',
+            feeds: ['prod'], items: [], status: 'needs_review', created_at: '2026-12-08T12:00:00Z', updated_at: '2026-12-08T12:00:00Z' },
+          { status: 202 },
+        ),
+      ),
+    )
+    renderAs('alice', 91)
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Promote hashicorp/aws 5.81.0 to prod' }))
+    expect(
+      await screen.findByText('hashicorp/aws 5.81.0 needs review before entering prod: sent as request #777.'),
+    ).toBeInTheDocument()
   })
 
   it('shows the break-glass badge, and kind and expiry of seed requests, from typed fields', async () => {
