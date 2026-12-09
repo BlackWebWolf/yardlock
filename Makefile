@@ -42,7 +42,7 @@ ui-build: ui-install
 ui-test: ui-install
 	cd web && npm test && npx playwright install chromium && npm run e2e
 
-.PHONY: image image-scanner helm-lint helm-template
+.PHONY: image image-scanner image-local helm-lint helm-template
 
 IMAGE ?= yardlock
 image:
@@ -51,13 +51,24 @@ image:
 image-scanner:
 	docker build --target scanner --build-arg VERSION=$(VERSION) -t $(IMAGE)-scanner:$(VERSION) .
 
+# Builds gateway and scanner for linux/amd64 and linux/arm64 (Go cross-compiled, no emulation) and loads each
+# into the local Docker as <name>:<version>-<arch>. Needs docker buildx.
+image-local:
+	@docker buildx version >/dev/null 2>&1 || { echo "image-local: docker buildx not found" >&2; exit 1; }
+	@set -e; for arch in amd64 arm64; do \
+		docker buildx build --platform linux/$$arch --target gateway --build-arg VERSION=$(VERSION) --load -t $(IMAGE):$(VERSION)-$$arch .; \
+		docker buildx build --platform linux/$$arch --target scanner --build-arg VERSION=$(VERSION) --load -t $(IMAGE)-scanner:$(VERSION)-$$arch .; \
+	done
+
 helm-lint:
 	helm lint deploy/helm/yardlock
 	helm lint deploy/helm/yardlock -f deploy/helm/yardlock/ci/full-values.yaml
+	helm lint deploy/helm/yardlock -f deploy/helm/yardlock/ci/vuln-db-artifact-values.yaml
 
 helm-template:
 	helm template yardlock deploy/helm/yardlock
 	helm template yardlock deploy/helm/yardlock -f deploy/helm/yardlock/ci/full-values.yaml
+	helm template yardlock deploy/helm/yardlock -f deploy/helm/yardlock/ci/vuln-db-artifact-values.yaml
 
 .PHONY: govulncheck ci-local
 

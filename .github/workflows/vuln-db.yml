@@ -1,0 +1,95 @@
+name: vuln-db
+
+on:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: vuln-db
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io # placeholder registry
+  ORAS_VERSION: 1.2.3
+  MEDIA_TYPE: application/vnd.yardlock.vuln-db.v1.tar+gzip
+  ARTIFACT_TYPE: application/vnd.yardlock.vuln-db.v1
+
+jobs:
+  publish:
+    # Scheduled runs always use the default branch; keep manual runs there too so the signing identity stays fixed.
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    env:
+      IMAGE: ${{ format('ghcr.io/{0}-vuln-db', github.repository) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # Tool versions and sha256 values are read from the Dockerfile scanner stage, the single pinned source.
+      - name: Install pinned Trivy and OSV-Scanner
+        run: |
+          set -euo pipefail
+          arg() { sed -n "s/^ARG $1=//p" Dockerfile; }
+          tv=$(arg TRIVY_VERSION); ts=$(arg TRIVY_SHA256_AMD64); ov=$(arg OSV_VERSION); os=$(arg OSV_SHA256_AMD64)
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL -o "$RUNNER_TEMP/trivy.tgz" "https://github.com/aquasecurity/trivy/releases/download/v${tv}/trivy_${tv}_Linux-64bit.tar.gz"
+          echo "${ts}  $RUNNER_TEMP/trivy.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/trivy.tgz" -C "$RUNNER_TEMP/bin" trivy
+          curl -fsSL -o "$RUNNER_TEMP/bin/osv-scanner" "https://github.com/google/osv-scanner/releases/download/v${ov}/osv-scanner_linux_amd64"
+          echo "${os}  $RUNNER_TEMP/bin/osv-scanner" | sha256sum -c -
+          chmod 0555 "$RUNNER_TEMP/bin/trivy" "$RUNNER_TEMP/bin/osv-scanner"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      # Same invocations as internal/scan/vuln (Trivy.UpdateDB, OSV.UpdateDB); layout: trivy/ and osv/ under one root.
+      - name: Download databases
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/db"
+          mkdir -p "$root/trivy" "$root/osv" "$RUNNER_TEMP/stub"
+          trivy image --download-db-only --quiet --disable-telemetry --cache-dir "$root/trivy"
+          printf '{"name":"yardlock-db-refresh","version":"0.0.0","lockfileVersion":3,"requires":true,"packages":{"":{"name":"yardlock-db-refresh","version":"0.0.0"}}}\n' > "$RUNNER_TEMP/stub/package-lock.json"
+          rc=0
+          OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY="$root/osv" osv-scanner scan source --format json --verbosity error \
+            --offline-vulnerabilities --download-offline-databases -r "$RUNNER_TEMP/stub" >/dev/null || rc=$?
+          [ "$rc" -le 1 ] || exit "$rc"
+          test -n "$(ls -A "$root/trivy")" && test -n "$(ls -A "$root/osv")"
+          tar --sort=name --owner=0 --group=0 --numeric-owner -C "$root" -czf "$RUNNER_TEMP/vuln-db.tar.gz" trivy osv
+      - uses: oras-project/setup-oras@22ce207df3b08e061f537244349aac6ae1d214f6 # v1.2.4
+        with:
+          version: ${{ env.ORAS_VERSION }}
+      - name: Log in to registry
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push OCI artifact
+        id: push
+        run: |
+          set -euo pipefail
+          tag=$(date -u +%Y-%m-%d)
+          cd "$RUNNER_TEMP"
+          oras push --artifact-type "$ARTIFACT_TYPE" \
+            --annotation "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            "${IMAGE}:${tag}" "vuln-db.tar.gz:${MEDIA_TYPE}"
+          digest=$(oras resolve "${IMAGE}:${tag}")
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "bad digest: $digest" >&2; exit 1; }
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+          echo "Pushed ${IMAGE}@${digest} (tag ${tag})" >> "$GITHUB_STEP_SUMMARY"
+      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+      - name: Sign artifact (keyless, by digest)
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          cosign sign --yes "${IMAGE}@${DIGEST}"
+          cosign verify \
+            --certificate-identity "${GITHUB_SERVER_URL}/${GITHUB_WORKFLOW_REF}" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            "${IMAGE}@${DIGEST}" >/dev/null

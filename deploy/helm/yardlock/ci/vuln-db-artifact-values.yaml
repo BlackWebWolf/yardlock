@@ -1,0 +1,8 @@
+image:
+  vulnDb: {repository: ghcr.io/example/yardlock-vuln-db, digest: "sha256:1111111111111111111111111111111111111111111111111111111111111111"}
+worker:
+  vulnDbArtifact:
+    enabled: true
+    toolsImage: {repository: ghcr.io/example/vuln-db-tools, digest: "sha256:2222222222222222222222222222222222222222222222222222222222222222"}
+    certificateIdentity: https://github.com/example/yardlock/.github/workflows/vuln-db.yml@refs/heads/main
+    registryAuthSecret: ghcr-pull
