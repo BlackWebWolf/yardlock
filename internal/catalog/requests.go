@@ -48,8 +48,16 @@ func (c *Catalog) CreateRequest(ctx context.Context, r core.Request) (core.Reque
 					return mapErr(err)
 				}
 			}
-			if _, err := tx.Exec(ctx, `INSERT INTO request_items (request_id, version_id) VALUES ($1, $2)`, id, vid); err != nil {
+			var itemID core.ID
+			if err := tx.QueryRow(ctx, `INSERT INTO request_items (request_id, version_id) VALUES ($1, $2) RETURNING id`, id, vid).Scan(&itemID); err != nil {
 				return err
+			}
+			if c.queue == nil {
+				continue
+			}
+			if err := c.queue.EnqueueTx(ctx, tx, core.Job{Kind: core.JobFetch, VersionID: vid, RequestItemID: itemID},
+				core.EnqueueOpts{UniqueKey: fmt.Sprintf("fetch:%d", itemID)}); err != nil {
+				return fmt.Errorf("enqueue fetch: %w", err)
 			}
 		}
 		subject := fmt.Sprintf("request:%d", id)
