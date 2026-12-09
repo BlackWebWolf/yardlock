@@ -52,12 +52,16 @@ out of the UI. It is never part of the `yardlock` binary or the release images (
 `deploy/local/feeds.yaml` is the `YARDLOCK_FEEDS_FILE`: `sandbox` (no release-age gate, approved by
 sandbox-approvers), `staging` and `prod` (7-day minimum release age, protected refs required). Edit it and restart the
 gateway (`docker compose -f deploy/local/compose.yaml restart gateway`) to apply; changes are audited as `feed.update`.
-The policy is `examples/policy/standard.yaml`: sandbox versions with a clean scan are auto-approved, everything else
-goes to review.
+The policy is `examples/policy/standard.yaml`: sandbox versions are auto-approved only when every required scanner
+(`required_scanners`: oci needs integrity + trivy, npm integrity + osv + npm-heuristics, terraform and raw integrity)
+passed; end-of-life OS or runtime (`eol.*` findings) goes to review, and prod rejects it. Everything else goes to
+review. Each item's outcome reasons say what ran, e.g. `checked: integrity=pass; required: integrity, trivy; missing:
+trivy; no vulnerability scan`.
 
-Scanners are `integrity` and `npm-heuristics`. For trivy and osv set `YARDLOCK_LOCAL_SCANNERS` (for example
-`integrity,npm-heuristics,trivy,osv`) before `make local-up`; they download their databases on first use, so expect
-more memory and network.
+Scanners are `integrity,npm-heuristics,trivy,osv` (`YARDLOCK_LOCAL_SCANNERS` overrides; dropping trivy or osv means
+oci or npm versions always go to review). trivy and osv scan offline: `make local-up` downloads their databases into
+the `scan_tmp` volume (`/tmp/vuln`, about 2.2 GB on disk) with `yardlock vuln-db update`, at most once a day
+(`YARDLOCK_VULN_DB_REFRESH=1` forces a refresh).
 
 ## Using the clients
 
@@ -75,7 +79,8 @@ working terraform (`network_mirror` + `credentials`), npm (`.npmrc`) and crane (
 2. Unapproved versions are refused with the request link: terraform `hashicorp/null 3.2.3`, npm `is-number@6.0.0`,
    OCI `library/alpine:3.20`.
 3. alice requests `hashicorp/null 3.2.4`, `is-number@7.0.0` and `hello-world:latest` into sandbox; the jobs worker
-   fetches and the scan worker scans them; the policy auto-approves (bob approves anything left in review).
+   fetches and the scan worker scans them; the policy auto-approves what passed every required scanner (bob approves
+   anything left in review).
 4. `terraform init`, `npm install` and `crane pull` succeed through the sandbox feed.
 5. A prod request for `is-number@7.0.0` needs review: alice cannot approve her own request, bob (not a prod approver)
    gets 403, carol approves, and `npm install` from prod then works.
@@ -96,13 +101,15 @@ Measured with `docker stats --no-stream` right after a passing smoke run (2026-1
 | jobs | 24 MiB | 384 MiB |
 | clients | 19 MiB | 768 MiB |
 | caddy | 18 MiB | 96 MiB |
-| scan | 17 MiB | 512 MiB |
+| scan | 17 MiB | 1536 MiB |
 | gateway | 15 MiB | 384 MiB |
 | devidp | 2 MiB | 64 MiB |
 | **total** | **~345 MiB** | |
 
 The limits are compose `deploy.resources.limits`; the clients and scan containers peak while terraform, npm or a
-scanner runs. With trivy/osv enabled the scan worker needs more.
+scanner runs. The scan worker idles at ~18 MiB; with trivy and osv its cgroup peak over a smoke run plus a
+`node:14-alpine` scan was 590 MiB, and `yardlock vuln-db update` peaks near 900 MiB while osv-scanner unpacks the npm
+database (2026-12-09), hence 1536 MiB. Scans and databases use the disk-backed `/tmp` volume, not memory.
 
 ## Troubleshooting
 

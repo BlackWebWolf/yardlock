@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -18,9 +19,27 @@ import (
 const DefaultRuleID = "default"
 
 type fileDoc struct {
-	Rules   []ruleDoc `yaml:"rules"`
-	Default *ruleDoc  `yaml:"default"`
+	RequiredScanners map[string][]string `yaml:"required_scanners"`
+	Feeds            map[string]feedDoc  `yaml:"feeds"`
+	Rules            []ruleDoc           `yaml:"rules"`
+	Default          *ruleDoc            `yaml:"default"`
 }
+
+type feedDoc struct {
+	RequiredScanners map[string][]string `yaml:"required_scanners"`
+	EOL              string              `yaml:"eol"`
+}
+
+// ScannerFormats lists the scanners a policy may require and the formats each scans; it mirrors the scanners'
+// Applies (checked in internal/app). noop is absent on purpose: it never satisfies a requirement (F11).
+var ScannerFormats = map[string][]core.Format{
+	"integrity":      {core.FormatTerraform, core.FormatNPM, core.FormatOCI, core.FormatRaw},
+	"npm-heuristics": {core.FormatNPM},
+	"trivy":          {core.FormatNPM, core.FormatOCI},
+	"osv":            {core.FormatNPM},
+}
+
+var allFormats = []core.Format{core.FormatTerraform, core.FormatNPM, core.FormatOCI, core.FormatRaw}
 
 type ruleDoc struct {
 	ID        string  `yaml:"id"`
@@ -171,8 +190,23 @@ type compiledScan struct {
 
 // RuleSet is an immutable compiled policy.
 type RuleSet struct {
-	rules []rule
-	def   rule
+	rules    []rule
+	def      rule
+	required map[core.Format][]string
+	feeds    map[string]feedPolicy
+}
+
+type feedPolicy struct {
+	required map[core.Format][]string
+	eolFail  bool
+}
+
+// RequiredScanners is the scanner list a version of format f needs before it may auto-approve into feed.
+func (rs *RuleSet) RequiredScanners(f core.Format, feed string) []string {
+	if r, ok := rs.feeds[feed].required[f]; ok {
+		return r
+	}
+	return rs.required[f]
 }
 
 func (rs *RuleSet) usesBump() bool {
@@ -199,7 +233,24 @@ func Compile(data []byte) (*RuleSet, []error) {
 		return nil, []error{err}
 	}
 	var errs []error
-	rs := &RuleSet{}
+	rs := &RuleSet{feeds: map[string]feedPolicy{}}
+	var es []error
+	rs.required, es = compileRequired("required_scanners", doc.RequiredScanners)
+	errs = append(errs, es...)
+	for _, name := range slices.Sorted(maps.Keys(doc.Feeds)) {
+		fd := doc.Feeds[name]
+		var fp feedPolicy
+		fp.required, es = compileRequired("feeds."+name+".required_scanners", fd.RequiredScanners)
+		errs = append(errs, es...)
+		switch fd.EOL {
+		case "", "warn":
+		case "fail":
+			fp.eolFail = true
+		default:
+			errs = append(errs, fmt.Errorf("feeds.%s.eol: %q: want warn or fail", name, fd.EOL))
+		}
+		rs.feeds[name] = fp
+	}
 	seen := map[string]bool{}
 	for i, rd := range doc.Rules {
 		where := fmt.Sprintf("rules[%d]", i)
@@ -236,6 +287,55 @@ func Compile(data []byte) (*RuleSet, []error) {
 		return nil, errs
 	}
 	return rs, nil
+}
+
+// CompileFile is Compile for a deployed policy file: required_scanners must cover every format (F11).
+func CompileFile(data []byte) (*RuleSet, []error) {
+	rs, errs := Compile(data)
+	if len(errs) > 0 {
+		return nil, errs
+	}
+	for _, f := range allFormats {
+		if len(rs.required[f]) == 0 {
+			errs = append(errs, fmt.Errorf("required_scanners.%s: list the scanners a %s version needs before auto-approval", f, f))
+		}
+	}
+	if len(errs) > 0 {
+		return nil, errs
+	}
+	return rs, nil
+}
+
+func compileRequired(where string, m map[string][]string) (map[core.Format][]string, []error) {
+	var errs []error
+	out := map[core.Format][]string{}
+	for _, f := range slices.Sorted(maps.Keys(m)) {
+		names := m[f]
+		format := core.Format(f)
+		if !format.Valid() {
+			errs = append(errs, fmt.Errorf("%s: unknown format %q", where, f))
+			continue
+		}
+		if len(names) == 0 {
+			errs = append(errs, fmt.Errorf("%s.%s: empty list", where, f))
+		}
+		for _, n := range names {
+			formats, known := ScannerFormats[n]
+			switch {
+			case n == "noop":
+				errs = append(errs, fmt.Errorf("%s.%s: noop never satisfies a requirement", where, f))
+			case !known:
+				errs = append(errs, fmt.Errorf("%s.%s: unknown scanner %q", where, f, n))
+			case !slices.Contains(formats, format):
+				errs = append(errs, fmt.Errorf("%s.%s: scanner %q does not scan %s", where, f, n, f))
+			case slices.Contains(out[format], n):
+				errs = append(errs, fmt.Errorf("%s.%s: duplicate scanner %q", where, f, n))
+			default:
+				out[format] = append(out[format], n)
+			}
+		}
+	}
+	return out, errs
 }
 
 func compileRule(d ruleDoc, isDefault bool) (rule, []error) {

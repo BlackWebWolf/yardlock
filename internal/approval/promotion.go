@@ -140,10 +140,21 @@ func (p *Promotions) evaluate(ctx context.Context, v core.Version, target core.F
 	if err != nil {
 		return core.Outcome{}, err
 	}
+	verdicts := p.checked(latest(scans), v)
 	o, err := p.Policy.Evaluate(ctx, core.PolicyInput{Version: v, Feed: target, Requester: decider,
-		Scans: p.checked(latest(scans), v), Now: now, Approved: map[string][]core.Version{target.Name: approved}})
+		Scans: verdicts, Now: now, Approved: map[string][]core.Version{target.Name: approved}})
 	if err != nil {
 		return core.Outcome{}, err
+	}
+	if o.Kind == core.OutcomeAutoApprove {
+		if missing := core.RequiredMissing(p.Policy, v.Ref.Format, []string{target.Name}, verdicts); len(missing) > 0 {
+			o.Kind, o.ExpiresAt = core.OutcomeNeedsReview, nil
+			o.Reasons = append(o.Reasons, "auto-approve refused: required scanners missing: "+strings.Join(missing, ", "))
+			o.RuleIDs = append(o.RuleIDs, core.RuleRequiredMissing)
+		} else if !core.AutoApproveAllowed(verdicts) {
+			o.Kind, o.ExpiresAt = core.OutcomeNeedsReview, nil
+			o.Reasons = append(o.Reasons, "auto-approve refused: scans missing or not all pass")
+		}
 	}
 	if gate == nil {
 		return o, nil

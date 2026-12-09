@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -88,8 +89,11 @@ func TestSmoke(t *testing.T) {
 	webDir := filepath.Join(dir, "web")
 	writeFile(t, webDir, "index.html", "<!doctype html><title>yardlock</title>")
 	writeFile(t, webDir, "assets/app-1234.js", "console.log(1)")
-	policyFile, err := filepath.Abs("../../examples/policy/standard.yaml")
+	// The standard policy with integrity as the only required scanner: this test has no trivy/osv binaries.
+	std, err := os.ReadFile("../../examples/policy/standard.yaml")
 	must(t, err)
+	policyFile := writeFile(t, dir, "policy.yaml", regexp.MustCompile(`(?s)\nrequired_scanners:.*?\n\n`).ReplaceAllString(string(std),
+		"\nrequired_scanners: {oci: [integrity], npm: [integrity], terraform: [integrity], raw: [integrity]}\n\n"))
 
 	ts := httptest.NewUnstartedServer(nil)
 	publicURL := "http://" + ts.Listener.Addr().String()

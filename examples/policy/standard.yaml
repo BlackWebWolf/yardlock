@@ -1,5 +1,18 @@
 # Release-age gate per feed (7d default), patch/minor auto-approve after a clean (pass) scan,
 # everything else to a human. Sandbox has no age gate and a short expiry.
+
+# Auto-approval needs a verdict from every required scanner (F11); integrity alone only proves the bytes match.
+# osv scans npm only, and no vulnerability scanner reads terraform providers or raw binaries.
+required_scanners:
+  oci: [integrity, trivy]
+  npm: [integrity, osv, npm-heuristics]
+  terraform: [integrity]
+  raw: [integrity]
+
+# End-of-life OS or runtime (findings eol.*) is a warn everywhere (review); prod rejects it.
+feeds:
+  prod: {eol: fail}
+
 rules:
   - id: reject-failed-scan
     when:

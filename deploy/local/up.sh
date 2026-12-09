@@ -22,6 +22,16 @@ fi
 log "starting postgres, seaweedfs, devidp, caddy"
 dc up -d --wait postgres seaweedfs devidp caddy
 "$LOCAL_DIR/init.sh" ca
+
+# trivy/osv scan offline; refresh their databases at most once a day (YARDLOCK_VULN_DB_REFRESH=1 forces it).
+dbs=$(echo "${YARDLOCK_LOCAL_SCANNERS:-integrity,npm-heuristics,trivy,osv}" | tr ',' '\n' | grep -xE 'trivy|osv' | paste -sd, - || true)
+stamp="$STATE_DIR/vuln-db.$(echo "$dbs" | tr ',' '-')"
+if [ -n "$dbs" ] && { [ "${YARDLOCK_VULN_DB_REFRESH:-}" = 1 ] || [ -z "$(find "$stamp" -mtime -1 2>/dev/null)" ]; }; then
+	log "downloading the $dbs vulnerability databases into the scan cache"
+	dc run --rm --no-deps -T scan vuln-db update --scanners "$dbs"
+	touch "$stamp"
+fi
+
 log "starting migrate, gateway, workers, clients"
 dc up -d --remove-orphans
 

@@ -74,6 +74,8 @@ config:
                           # docker.io, ghcr.io, quay.io, registry.k8s.io, gcr.io, public.ecr.aws, mcr.microsoft.com ("host=host" admits one)
     platforms: []         # os/arch[/variant] allow-list for image indexes
   scan:
+    # Must include every scanner the policy's required_scanners names (F11), or nothing of that format auto-approves.
+    # noop is refused by the chart: it never satisfies a requirement.
     scanners: [integrity, npm-heuristics, trivy, osv]
     trustedKeys: []       # hex Ed25519 public keys of scan workers the gateway trusts
     timeout: 5m
@@ -99,7 +101,8 @@ config:
     recheckHour: 2
   extraEnv: []            # plain name/value pairs for gateway and jobs (e.g. YARDLOCK_OCI_DOCKER_IO_USERNAME)
 
-# Policy rules (YAML) from a pre-existing ConfigMap; required, hot-reloaded.
+# Policy rules (YAML) from a pre-existing ConfigMap; required, hot-reloaded. It must set required_scanners for every
+# format (examples/policy/standard.yaml); the gateway and jobs refuse to start on unknown or inapplicable names.
 policy:
   configMap: {name: yardlock-policy, key: policy.yaml}
 

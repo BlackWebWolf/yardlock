@@ -63,6 +63,8 @@ func (s *Scheduler) HandleHold(ctx context.Context, j core.Job) error {
 		outcomes = append(outcomes, o)
 	}
 
+	latest := core.LatestVerdicts(scans)
+	missing := core.RequiredMissing(s.Policy, v.Ref.Format, req.Feeds, latest)
 	var until *time.Time
 	allApprove, allReject := true, true
 	for _, o := range outcomes {
@@ -85,7 +87,10 @@ func (s *Scheduler) HandleHold(ctx context.Context, j core.Job) error {
 			return err
 		}
 		return ScheduleHold(ctx, s.Queue, item.ID, v.ID, *until)
-	case allApprove && core.AutoApproveAllowed(core.LatestVerdicts(scans)):
+	case allApprove && len(missing) > 0:
+		outcomes = append(outcomes, core.Outcome{Reasons: []string{"auto-approve refused: required scanners missing: " + strings.Join(missing, ", ")},
+			RuleIDs: []string{core.RuleRequiredMissing}})
+	case allApprove && core.AutoApproveAllowed(latest):
 		return s.approve(ctx, req, item, outcomes, now)
 	case allReject:
 		reason := "policy reject after hold: " + strings.Join(mergeReasons(outcomes), "; ")

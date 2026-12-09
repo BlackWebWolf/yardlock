@@ -1,5 +1,15 @@
 # Wait for scan results instead of sending an unscanned version to review;
 # the safety invariants still block auto-approval without scans.
+
+required_scanners:
+  oci: [integrity, trivy]
+  npm: [integrity, osv, npm-heuristics]
+  terraform: [integrity]
+  raw: [integrity]
+
+feeds:
+  prod: {eol: fail}
+
 rules:
   - id: wait-for-scan
     when:
