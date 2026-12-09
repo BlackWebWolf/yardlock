@@ -9,6 +9,10 @@ secrets() {
 	mkdir -p "$STATE_DIR"
 	chmod 0700 "$STATE_DIR"
 	if [ ! -s "$STATE_DIR/secrets.tar" ]; then
+		if docker volume inspect "${PROJECT}_pgdata" >/dev/null 2>&1; then
+			log "a database volume exists but $STATE_DIR has no secrets (stack created from another checkout?): run 'make local-reset' first"
+			exit 1
+		fi
 		log "generating secrets into $STATE_DIR"
 		docker run --rm -i --network none yardlock-devidp:local gen-secrets <"$LOCAL_DIR/users.json" >"$STATE_DIR/secrets.tar.tmp"
 		mv "$STATE_DIR/secrets.tar.tmp" "$STATE_DIR/secrets.tar"
