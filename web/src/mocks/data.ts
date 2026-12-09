@@ -48,38 +48,52 @@ export const mockPackages: Pkg[] = [
 ]
 
 const D = (n: string) => `sha256:${n.repeat(64).slice(0, 64)}`
-const plat = (arch: string, d: string, variant: string | null = null) => ({ os: 'linux', arch, variant, digest: D(d) })
+let childId = 900
+const plat = (arch: string, d: string, variant?: string) => ({ os: 'linux', arch, ...(variant ? { variant } : {}), digest: D(d), version_id: ++childId })
 
 /** Detailed scan runs per version id, newest first; versions not listed derive one run from their summary. */
 export const mockScanRuns: Record<number, ScanRun[]> = {
   72: [
     {
+      id: 7201,
+      version_id: 72,
       scanner: 'trivy',
       status: 'fail',
+      summary: '1 critical, 3 high findings',
+      digest: D('5d'),
       started_at: '2026-12-05T08:00:00Z',
       finished_at: '2026-12-05T08:02:10Z',
       key_id: 'scanner-2026',
+      signed_at: '2026-12-05T08:02:11Z',
       signature_valid: true,
-      summary: { critical: 1, high: 3, medium: 2, low: 1, unknown: 0 },
+      max_severity: 'critical',
+      severity_counts: { critical: 1, high: 3, medium: 2, low: 1, info: 0, unknown: 0 },
+      findings_total: 7,
       findings: [
         { id: 'CVE-2026-2201', severity: 'high', title: 'Heap overflow in libyaml', package: 'libyaml-0-2', installed_version: '0.2.5-1', fixed_version: '0.2.5-2', url: 'https://example.com/CVE-2026-2201' },
         { id: 'CVE-2026-2100', severity: 'critical', title: 'OpenSSL remote code execution', package: 'libssl3', installed_version: '3.0.15-1', fixed_version: '3.0.16-1', url: 'https://example.com/CVE-2026-2100' },
-        { id: 'CVE-2026-2310', severity: 'low', title: 'Information leak in tzdata parser', package: 'tzdata', installed_version: '2025b-1', fixed_version: null },
+        { id: 'CVE-2026-2310', severity: 'low', title: 'Information leak in tzdata parser', package: 'tzdata', installed_version: '2025b-1' },
         { id: 'CVE-2026-2202', severity: 'high', title: 'Use after free in zlib inflate', package: 'zlib1g', installed_version: '1:1.3.dfsg-3', fixed_version: '1:1.3.dfsg-4' },
         { id: 'CVE-2026-2290', severity: 'medium', title: 'Regex DoS in uri gem', package: 'uri', installed_version: '1.0.1', fixed_version: '1.0.3', url: 'https://example.com/CVE-2026-2290' },
-        { id: 'CVE-2026-2203', severity: 'high', title: 'Integer overflow in libxml2', package: 'libxml2', installed_version: '2.9.14', fixed_version: null },
+        { id: 'CVE-2026-2203', severity: 'high', title: 'Integer overflow in libxml2', package: 'libxml2', installed_version: '2.9.14' },
         { id: 'CVE-2026-2291', severity: 'medium', title: 'Header injection in net-http', package: 'net-http', installed_version: '0.4.1', fixed_version: '0.6.0' },
       ],
       error: null,
     },
     {
+      id: 7202,
+      version_id: 72,
       scanner: 'osv',
       status: 'error',
+      summary: 'osv: database download timed out after 300s',
+      digest: D('5d'),
       started_at: '2026-12-05T08:00:00Z',
       finished_at: '2026-12-05T08:05:00Z',
       key_id: null,
-      signature_valid: null,
-      summary: null,
+      signature_valid: false,
+      max_severity: 'unknown',
+      severity_counts: { critical: 0, high: 0, medium: 0, low: 0, info: 0, unknown: 0 },
+      findings_total: 0,
       findings: [],
       error: 'osv: database download timed out after 300s',
     },
@@ -237,7 +251,7 @@ export function seedVersions(): VersionRow[] {
       digest: D('6e'),
       upstream_published_at: '2026-12-07T09:00:00Z',
       display_version: 'sha256:6e6e6e6e6e6e',
-      platforms: [plat('amd64', '7a')],
+      platforms: [{ os: '', arch: '', digest: D('7a'), version_id: 990 }],
       published_at: '2026-12-07T09:00:00Z',
       published_at_source: 'image_config',
     }),

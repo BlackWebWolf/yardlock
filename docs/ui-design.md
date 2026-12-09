@@ -36,13 +36,18 @@ do not see it.
   hints and placeholders for Package and Version; when everything but the justification is prefilled, the
   justification is focused.
 - Package page: versions lead with the tag / `display_version`; the digest is secondary, truncated, mono and
-  copyable; platforms are chips; `published_at_source: image_config` shows "image created" with an "unverified"
+  copyable; platforms are chips (platforms with empty os/arch, from indexes fetched before the field existed,
+  show as "platform sha256:…"); `published_at_source: image_config` shows "image created" with an "unverified"
   chip; each row shows its feeds as a promotion track; the scan chip opens a drawer from
-  `GET /versions/{id}/scans` (findings sortable by severity, fixed version, links, signature, scanner error); row
-  actions come from `actions.promote_to` / `actions.request_for` and open a dialog with a required reason. A 202
-  promotion is reported as "did not pass the policy, sent for review as request #N". These fields are typed as
-  optional in `api/client.ts` and mocked in MSW until the generated schema has them; `/versions/{id}/scans` is read
-  as `{items: ScanRun[]}`.
+  `GET /versions/{id}/scans` (findings sortable by severity, fixed version, links, signature, scanner error; "Load
+  more findings" pages `GET /versions/{id}/scans/{scan}/findings`); row actions come from `actions.promote_to` /
+  `actions.request_for` (promote via `POST /versions/{id}/promote`, request via `POST /requests` with the version,
+  the digest for OCI) and open a dialog with a required reason. A 202 promotion is reported as "did not pass the
+  policy, sent for review as request #N". All types come from the generated `api/schema.d.ts`.
+- Scanner coverage (F11, not in the schema yet): `ScanStatus` reads optional `scanners_ran` / `scanners_required` on
+  a verdict, scan summary or policy outcome. A pass where only `integrity` ran shows "integrity only — no
+  vulnerability scan" instead of a green pass, missing required scanners are listed, and rule
+  `scan.required-missing` gets a plain-language hint. Without those fields nothing changes.
 - New Audit page reads `GET /audit/events` (filter tabs by action). The sidebar count calls
   `GET /approvals/queue` for approvers and refreshes after decisions; the top bar and package matrix call
   `GET /feeds`.

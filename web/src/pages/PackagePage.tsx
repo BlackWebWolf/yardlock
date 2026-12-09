@@ -1,3 +1,4 @@
+import { ScanStatus, scanStatusLabel } from '../components/ScanCoverage'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { FORMATS, listAllPackageVersions, listFeeds, type Feed, type Me, type Version, type VersionRow } from '../api/client'
@@ -186,8 +187,8 @@ export function PackagePage() {
                           </td>
                           <td>
                             {v.scan ? (
-                              <button type="button" className="scan-button" aria-label={`Scan details for ${human}: ${v.scan.status}`} onClick={() => setScanOf(v)}>
-                                <StatusChip status={v.scan.status} />
+                              <button type="button" className="scan-button" aria-label={`Scan details for ${human}: ${scanStatusLabel(v.scan.status, v.scan)}`} onClick={() => setScanOf(v)}>
+                                <ScanStatus status={v.scan.status} of={v.scan} />
                                 <span className="cell-sub">
                                   {v.scan.findings} {v.scan.findings === 1 ? 'finding' : 'findings'}
                                   {v.scan.findings > 0 ? `, max ${v.scan.max_severity}` : ''}

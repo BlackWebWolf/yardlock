@@ -15,40 +15,18 @@ export type RequestStatus = Schemas['RequestStatus']
 
 export type ScanSummary = Schemas['ScanSummary']
 
-/** Additive fields from the version-readability API change; optional until schema.d.ts is regenerated. */
-export type Platform = { os: string; arch: string; variant?: string | null; digest: string }
-export type VersionActions = { promote_to: string[]; request_for: string[] }
-export type VersionExtras = {
-  tags?: string[]
-  display_version?: string
-  platforms?: Platform[]
-  published_at?: string | null
-  published_at_source?: 'registry' | 'image_config' | null
-  actions?: VersionActions
-}
-export type VersionRow = Version & VersionExtras
+export type Platform = Schemas['Platform']
+export type VersionActions = Schemas['VersionActions']
+export type VersionRow = Version
+export type ScanRun = Schemas['ScanRun']
+export type ScanFindingDetail = Schemas['ScanFinding']
+export type SeverityCounts = ScanRun['severity_counts']
 
-export type SeverityCounts = { critical: number; high: number; medium: number; low: number; unknown: number }
-export type ScanFindingDetail = {
-  id: string
-  severity: string
-  title?: string | null
-  package?: string | null
-  installed_version?: string | null
-  fixed_version?: string | null
-  url?: string | null
-}
-export type ScanRun = {
-  scanner: string
-  status: 'pass' | 'warn' | 'fail' | 'error'
-  started_at?: string | null
-  finished_at?: string | null
-  key_id?: string | null
-  signature_valid?: boolean | null
-  summary?: SeverityCounts | null
-  findings?: ScanFindingDetail[]
-  error?: string | null
-}
+/**
+ * Scanner coverage of a verdict or outcome (F11, not in the schema yet). When present, a pass that ran only
+ * `integrity` is not a vulnerability pass.
+ */
+export type ScanCoverage = { scanners_ran?: string[]; scanners_required?: string[] }
 export type RequestKind = Schemas['RequestKind']
 export type QueueItem = Schemas['QueueItem']
 export type PromotableVersion = Schemas['PromotableVersion']
@@ -242,12 +220,21 @@ export async function listFeeds(signal?: AbortSignal) {
   return unwrap(await client.GET('/feeds', { signal })).items
 }
 
-/** GET /versions/{id}/scans is not in the generated schema yet, so it goes through plain fetch. */
 export async function listVersionScans(id: number, signal?: AbortSignal): Promise<ScanRun[]> {
-  const res = await globalThis.fetch(`${window.location.origin}/api/v1/versions/${id}/scans`, { credentials: 'same-origin', signal })
-  const body = (await res.json().catch(() => ({}))) as { items?: ScanRun[] } & Partial<Schemas['Error']>
-  if (!res.ok) throw new ApiError(res.status, body.code ?? 'internal', body.message ?? res.statusText, body.request_id)
-  return body.items ?? []
+  const items: ScanRun[] = []
+  let cursor: string | undefined
+  do {
+    const r = unwrap(
+      await client.GET('/versions/{id}/scans', { params: { path: { id }, query: { findings_limit: 50, limit: 100, cursor } }, signal }),
+    )
+    items.push(...r.items)
+    cursor = r.next_cursor
+  } while (cursor)
+  return items
+}
+
+export async function listScanFindings(id: number, scan: number, cursor: string, signal?: AbortSignal) {
+  return unwrap(await client.GET('/versions/{id}/scans/{scan}/findings', { params: { path: { id, scan }, query: { cursor, limit: 100 } }, signal }))
 }
 
 export type AuditEvent = Schemas['AuditEvent']

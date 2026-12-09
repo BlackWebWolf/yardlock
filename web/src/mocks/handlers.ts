@@ -87,26 +87,39 @@ function scanRunsFor(v: VersionRow): ScanRun[] {
   const findings = (verdict.findings ?? []).map((f) => ({
     id: f.id,
     severity: f.severity,
-    title: f.title,
+    title: f.title ?? f.id,
     package: v.package,
     installed_version: v.version,
-    fixed_version: f.fixed_in ?? null,
-    url: f.url,
+    ...(f.fixed_in ? { fixed_version: f.fixed_in } : {}),
+    ...(f.url ? { url: f.url } : {}),
   }))
   const count = (s: string) => findings.filter((f) => f.severity === s).length
   return [
     {
+      id: v.id * 100 + 1,
+      version_id: v.id,
       scanner: v.scan.scanner,
       status: v.scan.status,
+      summary: v.scan.summary,
+      digest: v.digest ?? null,
       started_at: verdict.started_at,
       finished_at: v.scan.finished_at,
       key_id: verdict.signature ? 'scanner-2026' : null,
-      signature_valid: verdict.signature ? true : null,
-      summary: { critical: count('critical'), high: count('high'), medium: count('medium'), low: count('low'), unknown: count('unknown') },
+      signature_valid: !!verdict.signature,
+      max_severity: v.scan.max_severity,
+      severity_counts: { critical: count('critical'), high: count('high'), medium: count('medium'), low: count('low'), info: count('info'), unknown: count('unknown') },
+      findings_total: findings.length,
       findings,
-      error: v.scan.status === 'error' ? v.scan.summary : null,
+      error: v.scan.status === 'error' ? (v.scan.summary ?? 'scanner error') : null,
     },
   ]
+}
+
+/** Findings cursors are plain offsets in the mock. */
+function pageFindings(run: ScanRun, offset: number, limit: number) {
+  const items = run.findings.slice(offset, offset + limit)
+  const next = offset + limit < run.findings.length ? String(offset + limit) : undefined
+  return { items, next }
 }
 
 /** Item versions are served live so approvals show up on request pages. */
@@ -157,10 +170,23 @@ export const handlers = [
     const me = sessionUser()
     return HttpResponse.json({ items: versionsOf(state.versions, p).map((v) => ({ ...v, actions: actionsFor(v, me) })) })
   }),
-  http.get('*/api/v1/versions/:id/scans', ({ params }) => {
+  http.get('*/api/v1/versions/:id/scans', ({ request, params }) => {
     const v = state.versions.find((x) => x.id === Number(params.id))
     if (!v) return err(404, 'not_found', 'version not found')
-    return HttpResponse.json({ items: scanRunsFor(v) })
+    const limit = Number(new URL(request.url).searchParams.get('findings_limit') ?? 20)
+    const items = scanRunsFor(v).map((run) => {
+      const { items: findings, next } = pageFindings(run, 0, limit)
+      return { ...run, findings, ...(next ? { findings_next_cursor: next } : {}) }
+    })
+    return HttpResponse.json({ items })
+  }),
+  http.get('*/api/v1/versions/:id/scans/:scan/findings', ({ request, params }) => {
+    const v = state.versions.find((x) => x.id === Number(params.id))
+    const run = v && scanRunsFor(v).find((r) => r.id === Number(params.scan))
+    if (!run) return err(404, 'not_found', 'scan run not found')
+    const q = new URL(request.url).searchParams
+    const { items, next } = pageFindings(run, Number(q.get('cursor') ?? 0), Number(q.get('limit') ?? 100))
+    return HttpResponse.json({ items, ...(next ? { next_cursor: next } : {}) })
   }),
   http.post('*/api/v1/versions/:id/revoke', async ({ request, params }) => {
     if (!request.headers.get('X-Yardlock-CSRF')) return err(403, 'forbidden', 'missing X-Yardlock-CSRF header')

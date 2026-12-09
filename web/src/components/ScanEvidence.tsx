@@ -1,7 +1,8 @@
 import type { ScanVerdict } from '../api/client'
 import { maxSeverity } from '../lib/requests'
 import { fmtDate } from '../lib/time'
-import { Chip, StatusChip } from './ui/StatusChip'
+import { ScanStatus } from './ScanCoverage'
+import { Chip } from './ui/StatusChip'
 
 const SEVERITY_TONE: Record<string, 'danger' | 'warn' | 'neutral'> = { critical: 'danger', high: 'danger', medium: 'warn', low: 'neutral' }
 
@@ -35,7 +36,7 @@ export function ScanEvidence({ scan, label }: { scan: ScanVerdict | undefined; l
         <div>
           <dt>Verdict</dt>
           <dd>
-            <StatusChip status={scan.status} />
+            <ScanStatus status={scan.status} of={scan} />
           </dd>
         </div>
         <div>

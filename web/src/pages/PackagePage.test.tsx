@@ -5,7 +5,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, vi } from 'vitest'
 import type { Me } from '../api/client'
 import { MeContext } from '../api/me'
-import { mockMe, mockUsers, MOCK_NOW } from '../mocks/data'
+import { mockMe, mockScanRuns, mockUsers, MOCK_NOW } from '../mocks/data'
 import { SESSION_KEY } from '../mocks/key'
 import { server } from '../test-setup'
 import { PackagePage } from './PackagePage'
@@ -172,7 +172,27 @@ describe('PackagePage', () => {
     expect(within(r).getByText(/image created/)).toBeInTheDocument()
     expect(within(r).getByText('unverified')).toBeInTheDocument()
     expect(within(r).getByRole('button', { name: 'Copy digest' })).toBeInTheDocument()
-    expect(screen.getByRole('row', { name: /^sha256:6e6e6e6e6e6e/ })).toBeInTheDocument() // untagged: short digest only
+    const untagged = screen.getByRole('row', { name: /^sha256:6e6e6e6e6e6e/ })
+    expect(within(untagged).getByText('platform sha256:7a7a7a7a7a7a')).toBeInTheDocument() // fetched before platforms had os/arch
+  })
+
+  it('pages the rest of a run’s findings', async () => {
+    const run = mockScanRuns[72][0]
+    server.use(
+      http.get('*/api/v1/versions/72/scans', () =>
+        HttpResponse.json({ items: [{ ...run, findings: run.findings.slice(0, 3), findings_next_cursor: '3' }] }),
+      ),
+    )
+    const user = userEvent.setup()
+    renderPage(RUBY)
+    await user.click(await screen.findByRole('button', { name: 'Scan details for 3.4-slim: fail' }))
+    const drawer = await screen.findByRole('dialog', { name: /3\.4-slim/ })
+    const table = await within(drawer).findByRole('table', { name: /trivy findings/ })
+    expect(within(table).getAllByRole('row')).toHaveLength(4)
+    expect(within(drawer).getByText('Showing 3 of 7')).toBeInTheDocument()
+    await user.click(within(drawer).getByRole('button', { name: 'Load more findings' }))
+    await vi.waitFor(() => expect(within(table).getAllByRole('row')).toHaveLength(8))
+    expect(within(drawer).queryByRole('button', { name: 'Load more findings' })).not.toBeInTheDocument()
   })
 
   it('opens the scan drawer with findings sorted by severity, signature and scanner errors', async () => {

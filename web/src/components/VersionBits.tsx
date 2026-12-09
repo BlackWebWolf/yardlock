@@ -47,9 +47,9 @@ export function Platforms({ platforms }: { platforms?: Platform[] }) {
   return (
     <span className="chips platforms">
       {platforms.map((p) => {
-        const name = [p.os, p.arch, p.variant].filter(Boolean).join('/')
+        const name = p.os || p.arch ? [p.os, p.arch, p.variant].filter(Boolean).join('/') : `platform ${shortDigest(p.digest)}`
         return (
-          <span key={p.digest} className="tag tag-mono" title={`${name} ${p.digest}`}>
+          <span key={p.digest} className={p.os || p.arch ? 'tag tag-mono' : 'tag tag-mono faint'} title={`${name} ${p.digest}`}>
             {name}
           </span>
         )

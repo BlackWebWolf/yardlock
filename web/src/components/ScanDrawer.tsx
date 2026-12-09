@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { listVersionScans, type ScanFindingDetail, type ScanRun } from '../api/client'
+import { listScanFindings, listVersionScans, type ScanFindingDetail, type ScanRun } from '../api/client'
 import { fmtDate } from '../lib/time'
 import { Modal } from './Modal'
 import { EmptyState } from './ui/EmptyState'
@@ -8,18 +8,18 @@ import { Icon } from './ui/Icon'
 import { Skeleton } from './ui/Skeleton'
 import { Chip, StatusChip } from './ui/StatusChip'
 
-const RANK: Record<string, number> = { critical: 4, high: 3, medium: 2, low: 1, unknown: 0 }
+const RANK: Record<string, number> = { critical: 5, high: 4, medium: 3, low: 2, info: 1, unknown: 0 }
 const SEV_TONE: Record<string, 'danger' | 'warn' | 'neutral'> = { critical: 'danger', high: 'danger', medium: 'warn' }
-const LEVELS = ['critical', 'high', 'medium', 'low', 'unknown'] as const
+const LEVELS = ['critical', 'high', 'medium', 'low', 'info', 'unknown'] as const
 
 function SignatureBadge({ run }: { run: ScanRun }) {
-  if (run.signature_valid === true)
+  if (run.signature_valid)
     return (
       <Chip tone="ok" icon="key">
         Signature valid{run.key_id ? ` (${run.key_id})` : ''}
       </Chip>
     )
-  if (run.signature_valid === false)
+  if (run.key_id)
     return (
       <Chip tone="danger" icon="xCircle">
         Signature invalid
@@ -83,6 +83,70 @@ function Findings({ findings, caption }: { findings: ScanFindingDetail[]; captio
   )
 }
 
+function RunCard({ versionId, run, label }: { versionId: number; run: ScanRun; label: string }) {
+  const [findings, setFindings] = useState(run.findings)
+  const [cursor, setCursor] = useState(run.findings_next_cursor)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<unknown>(null)
+  const counts = run.severity_counts
+  const more = async () => {
+    if (!cursor) return
+    setBusy(true)
+    setError(null)
+    try {
+      const r = await listScanFindings(versionId, run.id, cursor)
+      setFindings((f) => [...f, ...r.items])
+      setCursor(r.next_cursor)
+    } catch (e) {
+      setError(e ?? true)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <section className="card card-pad stack" aria-label={`${run.scanner} scan`}>
+      <div className="row">
+        <h3>{run.scanner}</h3>
+        <StatusChip status={run.status} />
+        <SignatureBadge run={run} />
+        <span className="spacer" />
+        <span className="muted small">finished {fmtDate(run.finished_at)}</span>
+      </div>
+      {run.status !== 'error' && (
+        <ul className="chips plain" aria-label="Findings by severity">
+          {LEVELS.filter((l) => l !== 'info' || counts.info > 0).map((l) => (
+            <li key={l} className={counts[l] ? 'tag' : 'tag faint'}>
+              {counts[l]} {l}
+            </li>
+          ))}
+        </ul>
+      )}
+      {run.error && (
+        <div className="callout tone-danger">
+          <Icon name="octagon" />
+          <p className="mono small">{run.error}</p>
+        </div>
+      )}
+      {findings.length > 0 ? (
+        <Findings findings={findings} caption={`${run.scanner} findings for ${label}`} />
+      ) : (
+        !run.error && <p className="muted">No findings.</p>
+      )}
+      {cursor && (
+        <div className="row">
+          <span className="muted small">
+            Showing {findings.length} of {run.findings_total}
+          </span>
+          <button type="button" className="btn btn-sm" onClick={more} disabled={busy}>
+            {busy ? 'Loading…' : 'Load more findings'}
+          </button>
+        </div>
+      )}
+      {error !== null && <ErrorState message="Could not load more findings." error={error} />}
+    </section>
+  )
+}
+
 /** Side drawer with every scan run of one version, newest first. */
 export function ScanDrawer({ versionId, label, onClose }: { versionId: number; label: string; onClose: () => void }) {
   const [runs, setRuns] = useState<ScanRun[] | null>(null)
@@ -99,37 +163,7 @@ export function ScanDrawer({ versionId, label, onClose }: { versionId: number; l
       {error !== null && <ErrorState message="Could not load the scan results." error={error} />}
       {runs === null && error === null && <Skeleton rows={6} label="Loading scan results…" />}
       {runs?.length === 0 && <EmptyState icon="audit" title="Not scanned yet." compact>Scans run when the version is requested or first fetched.</EmptyState>}
-      {runs?.map((run, i) => (
-        <section key={`${run.scanner}-${run.started_at ?? i}`} className="card card-pad stack" aria-label={`${run.scanner} scan`}>
-          <div className="row">
-            <h3>{run.scanner}</h3>
-            <StatusChip status={run.status} />
-            <SignatureBadge run={run} />
-            <span className="spacer" />
-            <span className="muted small">{run.finished_at ? `finished ${fmtDate(run.finished_at)}` : 'running'}</span>
-          </div>
-          {run.summary && (
-            <ul className="chips plain" aria-label="Findings by severity">
-              {LEVELS.map((l) => (
-                <li key={l} className={run.summary![l] ? 'tag' : 'tag faint'}>
-                  {run.summary![l]} {l}
-                </li>
-              ))}
-            </ul>
-          )}
-          {run.error && (
-            <div className="callout tone-danger">
-              <Icon name="octagon" />
-              <p className="mono small">{run.error}</p>
-            </div>
-          )}
-          {(run.findings ?? []).length > 0 ? (
-            <Findings findings={run.findings ?? []} caption={`${run.scanner} findings for ${label}`} />
-          ) : (
-            !run.error && <p className="muted">No findings.</p>
-          )}
-        </section>
-      ))}
+      {runs?.map((run) => <RunCard key={run.id} versionId={versionId} run={run} label={label} />)}
       <div className="actions">
         <button type="button" className="btn" onClick={onClose}>
           Close

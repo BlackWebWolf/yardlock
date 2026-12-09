@@ -1,3 +1,4 @@
+import { RULE_HINTS, ScanStatus } from './ScanCoverage'
 import { useEffect, useState } from 'react'
 import { ApiError, decideRequest, getRequest, type RequestDetail } from '../api/client'
 import { ageLabel, fmtDate } from '../lib/time'
@@ -8,7 +9,7 @@ import { ErrorState } from './ui/ErrorState'
 import { Icon } from './ui/Icon'
 import { KeyHint } from './ui/KeyHint'
 import { Skeleton } from './ui/Skeleton'
-import { Chip, StatusChip } from './ui/StatusChip'
+import { Chip } from './ui/StatusChip'
 
 export type Intent = 'approve' | 'reject'
 
@@ -118,12 +119,17 @@ export function DecisionDialog({ requestId, itemId, intent, onClose, onDecided, 
             <dl className="facts">
               <div>
                 <dt>Outcome</dt>
-                <dd>{item.outcome ? <StatusChip status={item.outcome.kind} /> : <span className="muted">not evaluated yet</span>}</dd>
+                <dd>{item.outcome ? <ScanStatus status={item.outcome.kind} of={item.outcome} /> : <span className="muted">not evaluated yet</span>}</dd>
               </div>
               <div>
                 <dt>Rule ids</dt>
                 <dd className="rules">
-                  {rules.length > 0 ? rules.map((r) => <code key={r}>{r}</code>) : <span className="muted">No rule ids reported.</span>}
+                  {rules.length > 0 ? rules.map((r) => (
+                        <span key={r}>
+                          <code>{r}</code>
+                          {RULE_HINTS[r] && <span className="cell-sub">{RULE_HINTS[r]}</span>}
+                        </span>
+                      )) : <span className="muted">No rule ids reported.</span>}
                 </dd>
               </div>
               <div>
