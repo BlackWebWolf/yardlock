@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -20,6 +21,9 @@ func (a *Adapter) h1Of(ctx context.Context, d core.Digest) (string, error) {
 		return v.(string), nil
 	}
 	rc, _, err := a.deps.Blobs.Get(ctx, core.ZoneApproved, d)
+	if errors.Is(err, core.ErrNotFound) {
+		rc, _, err = a.deps.Blobs.Get(ctx, core.ZoneQuarantine, d)
+	}
 	if err != nil {
 		return "", err
 	}

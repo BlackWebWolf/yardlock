@@ -26,9 +26,9 @@ Use `npm ci` in CI: it installs exactly what `package-lock.json` lists. Lock-fil
 A package or version that is not approved in the feed gives HTTP 404 with:
 
 ```json
-{"error": "version 4.17.99 of lodash is not approved in this feed", "request_url": "https://yardlock.example.com/requests/new?..."}
+{"error": "version 4.17.99 of lodash is not approved in this feed; request it at https://yardlock.example.com/requests/new?feed=prod&format=npm&package=lodash&version=4.17.99", "request_url": "https://yardlock.example.com/requests/new?..."}
 ```
 
-and the header `X-Yardlock-Request-URL`. npm shows `E404`; open `request_url` to request approval. When no version of the package is approved the message reads `no approved version of <name> in this feed`. Semver ranges resolve only among approved versions, so a range can silently stay on an older version.
+and the header `X-Yardlock-Request-URL`. npm prints the `error` text after `404 Not Found - GET <tarball url>`, so the request URL appears in the install output; open it to request approval. When no version of the package is approved the message reads `no approved version of <name> in this feed`. Semver ranges resolve only among approved versions, so a range can silently stay on an older version.
 
 Status: mounted by `yardlock serve` under `/<feed>/npm/`. Pin registry keys with `YARDLOCK_NPM_KEYS_FILE` (a `/-/npm/v1/keys` document); `YARDLOCK_NPM_ALLOW_UNSIGNED=true` accepts unsigned versions (integrity is still enforced).

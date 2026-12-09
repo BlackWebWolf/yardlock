@@ -76,4 +76,7 @@ func TestNPMCIUnapprovedFails(t *testing.T) {
 	if want := e.srv.URL + "/prod/npm/tiny-b/-/tiny-b-0.2.0.tgz"; !strings.Contains(out, want) {
 		t.Fatalf("output lacks %s:\n%s", want, out)
 	}
+	if want := e.srv.URL + "/requests/new?feed=prod&format=npm&package=tiny-b&version=0.2.0"; !strings.Contains(out, want) {
+		t.Fatalf("output lacks request URL %s:\n%s", want, out)
+	}
 }

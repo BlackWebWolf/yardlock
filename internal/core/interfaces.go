@@ -86,12 +86,17 @@ type BlockedRecord struct {
 	Ref     PackageRef
 	Version string // as the client asked for it; may be empty for metadata requests
 	Client  string // Principal.Subject, or empty for anonymous
+	// WouldBlock marks a shadow-mode feed serving a version that enforce mode would refuse.
+	WouldBlock bool
+	CIProject  string // CI project path from the job token; empty outside CI
+	CIPipeline string
 }
 
 type BlockedFilter struct {
-	Feed  string    // empty = all feeds
-	Since time.Time // zero = all time
-	Limit int
+	Feed       string    // empty = all feeds
+	Since      time.Time // zero = all time
+	Limit      int
+	WouldBlock bool // true = only shadow-mode records
 }
 
 // BlockedStat aggregates BlockedRecords per feed and package version, most blocked first.
@@ -103,6 +108,9 @@ type BlockedStat struct {
 	Principals int64 // distinct non-empty clients
 	FirstAt    time.Time
 	LastAt     time.Time
+	WouldBlock bool
+	Projects   []string // distinct CI projects, sorted
+	Pipelines  []string // distinct CI pipelines, sorted
 }
 
 // ScanFilter selects recent scan runs, newest first.
