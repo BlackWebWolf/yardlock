@@ -112,6 +112,20 @@ func testBlockedFetches(t *testing.T, h *harness) {
 	if got := must(h.cat.MostBlocked(ctx, core.BlockedFilter{Limit: 1})); len(got) != 1 || got[0].Count != 4 {
 		t.Fatalf("limit = %+v", got)
 	}
+
+	sp := core.PackageRef{Format: core.FormatRaw, Name: "shadow-tool"}
+	for i, ci := range [][2]string{{"acme/api", "11"}, {"acme/web", "12"}, {"acme/api", "13"}, {"", ""}} {
+		ok(t, h.cat.LogBlocked(ctx, core.BlockedRecord{At: t0.Add(time.Duration(i) * time.Minute), Feed: "dev", Ref: sp, Version: "2.0.0",
+			WouldBlock: true, CIProject: ci[0], CIPipeline: ci[1]}))
+	}
+	sh := must(h.cat.MostBlocked(ctx, core.BlockedFilter{WouldBlock: true}))
+	if len(sh) != 1 || sh[0].Ref != sp || !sh[0].WouldBlock || sh[0].Count != 4 ||
+		!slices.Equal(sh[0].Projects, []string{"acme/api", "acme/web"}) || !slices.Equal(sh[0].Pipelines, []string{"11", "12", "13"}) {
+		t.Fatalf("shadow = %+v", sh)
+	}
+	if got := must(h.cat.MostBlocked(ctx, core.BlockedFilter{Feed: "prod"})); len(got) != 2 || got[0].WouldBlock {
+		t.Fatalf("enforce rows polluted: %+v", got)
+	}
 }
 
 func testListAuditEvents(t *testing.T, h *harness) {

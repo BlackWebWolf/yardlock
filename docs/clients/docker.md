@@ -30,7 +30,7 @@ Yardlock only pulls from `docker.io`, `ghcr.io`, `quay.io`, `registry.k8s.io`, `
 FROM yardlock.example.com/prod/golang:1.26-alpine@sha256:<digest> AS build
 ```
 
-Always pin by digest. Approval is per digest; tags are only aliases. When a tag is moved upstream to a new digest, the old approval does not follow it: resolving the tag in a feed only succeeds if the digest it points to is approved there, otherwise the manifest request returns 404 `MANIFEST_UNKNOWN` ("manifest not approved in this feed") with `request_url` in `errors[0].detail` and `X-Yardlock-Request-URL`. Request the new digest, or keep pulling by the old digest. Tag listing (`/tags/list`) shows only tags whose digest is approved in the feed.
+Always pin by digest. Approval is per digest; tags are only aliases. When a tag is moved upstream to a new digest, the old approval does not follow it: resolving the tag in a feed only succeeds if the digest it points to is approved there, otherwise the manifest request returns 404 `MANIFEST_UNKNOWN` ("manifest not approved in this feed") with the request URL appended to `errors[0].message` (so `docker pull` and `crane` print it), in `errors[0].detail.request_url` and in `X-Yardlock-Request-URL`. Request the new digest, or keep pulling by the old digest. Tag listing (`/tags/list`) shows only tags whose digest is approved in the feed.
 
 ## Authentication
 

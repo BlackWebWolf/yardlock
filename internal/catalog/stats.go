@@ -38,8 +38,9 @@ func (c *Catalog) LogBlocked(ctx context.Context, b core.BlockedRecord) error {
 	if b.Feed == "" || !b.Ref.Format.Valid() || b.Ref.Name == "" {
 		return invalid("blocked fetch needs feed, format and package")
 	}
-	_, err := c.pool.Exec(ctx, `INSERT INTO blocked_fetches (at, feed, format, package, version, client)
-		VALUES ($1, $2, $3, $4, $5, $6)`, orNow(b.At, c.now().UTC()), b.Feed, string(b.Ref.Format), b.Ref.Name, b.Version, b.Client)
+	_, err := c.pool.Exec(ctx, `INSERT INTO blocked_fetches (at, feed, format, package, version, client, would_block, ci_project, ci_pipeline)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, orNow(b.At, c.now().UTC()), b.Feed, string(b.Ref.Format), b.Ref.Name, b.Version, b.Client,
+		b.WouldBlock, b.CIProject, b.CIPipeline)
 	return mapErr(err)
 }
 
@@ -50,16 +51,18 @@ func (c *Catalog) MostBlocked(ctx context.Context, f core.BlockedFilter) ([]core
 		since = &f.Since
 	}
 	rows, err := c.pool.Query(ctx, `SELECT feed, format, package, version, count(*),
-			count(DISTINCT nullif(client, '')), min(at), max(at)
-		FROM blocked_fetches WHERE ($1 = '' OR feed = $1) AND ($2::timestamptz IS NULL OR at >= $2)
-		GROUP BY feed, format, package, version
-		ORDER BY count(*) DESC, max(at) DESC, feed, format, package, version LIMIT $3`, f.Feed, since, limit)
+			count(DISTINCT nullif(client, '')), min(at), max(at), would_block,
+			coalesce(array_agg(DISTINCT ci_project) FILTER (WHERE ci_project <> ''), '{}'),
+			coalesce(array_agg(DISTINCT ci_pipeline) FILTER (WHERE ci_pipeline <> ''), '{}')
+		FROM blocked_fetches WHERE ($1 = '' OR feed = $1) AND ($2::timestamptz IS NULL OR at >= $2) AND (NOT $4 OR would_block)
+		GROUP BY feed, format, package, version, would_block
+		ORDER BY count(*) DESC, max(at) DESC, feed, format, package, version, would_block LIMIT $3`, f.Feed, since, limit, f.WouldBlock)
 	if err != nil {
 		return nil, mapErr(err)
 	}
 	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (s core.BlockedStat, err error) {
 		var format string
-		err = r.Scan(&s.Feed, &format, &s.Ref.Name, &s.Version, &s.Count, &s.Principals, &s.FirstAt, &s.LastAt)
+		err = r.Scan(&s.Feed, &format, &s.Ref.Name, &s.Version, &s.Count, &s.Principals, &s.FirstAt, &s.LastAt, &s.WouldBlock, &s.Projects, &s.Pipelines)
 		s.Ref.Format = core.Format(format)
 		return s, err
 	})

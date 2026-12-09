@@ -17,6 +17,7 @@ import (
 
 	"github.com/BlackWebWolf/yardlock/internal/auth"
 	"github.com/BlackWebWolf/yardlock/internal/core"
+	"github.com/BlackWebWolf/yardlock/internal/formats/blocked"
 	"github.com/BlackWebWolf/yardlock/internal/formats/terraform/upstream"
 )
 
@@ -34,6 +35,9 @@ type Config struct {
 	Upstream *upstream.Client
 	// Provenance, when set, stores the verified SHA256SUMS, signature and signing keys of each fetched version.
 	Provenance core.ProvenanceRecorder
+	// Mode is blocked.Enforce (default) or blocked.Shadow: shadow fetches unapproved versions
+	// through signature-verified pinning, serves them and records would-block entries.
+	Mode blocked.Mode
 }
 
 type Adapter struct {
@@ -106,9 +110,13 @@ func (a *Adapter) metadata(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.TrimSuffix(file, ".json")
+	if a.cfg.Mode.IsShadow() {
+		a.shadowMetadata(w, r, t, name, versions)
+		return
+	}
 	if name == "index" {
 		if len(versions) == 0 {
-			a.NotFound(w, r, core.VersionKey{Ref: t.ref}, a.requestURL(t, ""))
+			a.refuse(w, r, t, "")
 			return
 		}
 		out := make(map[string]struct{}, len(versions))
@@ -124,7 +132,7 @@ func (a *Adapter) metadata(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	a.NotFound(w, r, core.VersionKey{Ref: t.ref, Version: name}, a.requestURL(t, name))
+	a.refuse(w, r, t, name)
 }
 
 type archiveEntry struct {
@@ -162,7 +170,7 @@ func (a *Adapter) versionJSON(w http.ResponseWriter, r *http.Request, t target, 
 		archives[platform] = archiveEntry{URL: "archives/" + url.PathEscape(f.Path), Hashes: []string{"zh:" + zh, h1}}
 	}
 	if len(archives) == 0 {
-		a.NotFound(w, r, core.VersionKey{Ref: t.ref, Version: v.Name}, a.requestURL(t, v.Name))
+		a.refuse(w, r, t, v.Name)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"archives": archives})
@@ -202,7 +210,11 @@ func (a *Adapter) archive(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	a.NotFound(w, r, core.VersionKey{Ref: t.ref, Version: ver}, a.requestURL(t, ver))
+	if a.cfg.Mode.IsShadow() {
+		a.shadowArchive(w, r, t, ver, filename)
+		return
+	}
+	a.refuse(w, r, t, ver)
 }
 
 func (a *Adapter) serve(w http.ResponseWriter, r *http.Request, t target, v core.Version, f core.VersionFile) {
@@ -218,7 +230,7 @@ func (a *Adapter) serve(w http.ResponseWriter, r *http.Request, t target, v core
 	}
 	if !servable {
 		_ = a.deps.Catalog.LogPull(ctx, rec)
-		a.NotFound(w, r, core.VersionKey{Ref: t.ref, Version: v.Name}, a.requestURL(t, v.Name))
+		a.refuse(w, r, t, v.Name)
 		return
 	}
 	rec.Served = true
@@ -247,18 +259,22 @@ func (a *Adapter) requestURL(t target, version string) string {
 	if a.deps.RequestURL != nil {
 		return a.deps.RequestURL(t.feed, k)
 	}
-	q := url.Values{"feed": {t.feed}, "format": {string(core.FormatTerraform)}, "name": {t.ref.Name}}
-	if version != "" {
-		q.Set("version", version)
-	}
-	return strings.TrimRight(a.cfg.BaseURL, "/") + "/requests/new?" + q.Encode()
+	return blocked.RequestURL(a.cfg.BaseURL, t.feed, k)
 }
 
-// NotFound answers with a JSON error that carries request_url; the mirror protocol only specifies the 404 status.
+// refuse answers a not-approved request and records it.
+func (a *Adapter) refuse(w http.ResponseWriter, r *http.Request, t target, version string) {
+	k := core.VersionKey{Ref: t.ref, Version: version}
+	blocked.Log(r.Context(), a.deps.Catalog, nil, a.deps.Now(), t.feed, k, false)
+	a.NotFound(w, r, k, a.requestURL(t, version))
+}
+
+// NotFound answers 404 with a JSON error that carries request_url. terraform init prints only the
+// status (not the body), so the URL is also in the X-Yardlock-Request-URL header and docs/clients/terraform.md.
 func (a *Adapter) NotFound(w http.ResponseWriter, _ *http.Request, k core.VersionKey, requestURL string) {
 	w.Header().Set("X-Yardlock-Request-URL", requestURL)
 	writeJSON(w, http.StatusNotFound, map[string]string{
-		"error":       "not approved in this feed: " + k.String(),
+		"error":       "not approved in this feed: " + k.String() + "; request it at " + requestURL,
 		"request_url": requestURL,
 	})
 }
