@@ -42,6 +42,7 @@ export class ApiError extends Error {
     public code: string,
     message: string,
     public requestId?: string,
+    public refused: Schemas['Error']['refused_items'] = undefined,
   ) {
     super(message)
     this.name = 'ApiError'
@@ -64,7 +65,7 @@ type Result<T> = { data?: T; error?: unknown; response: Response }
 function unwrap<T>({ data, error, response }: Result<T>): T {
   if (error !== undefined || data === undefined) {
     const e = (error ?? {}) as Partial<Schemas['Error']>
-    throw new ApiError(response.status, e.code ?? 'internal', e.message ?? response.statusText, e.request_id)
+    throw new ApiError(response.status, e.code ?? 'internal', e.message ?? response.statusText, e.request_id, e.refused_items)
   }
   return data
 }

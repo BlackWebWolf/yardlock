@@ -23,6 +23,9 @@ func (p *Pipeline) HandleFetch(ctx context.Context, j core.Job) error {
 	if err != nil {
 		return err
 	}
+	if v.State == core.StateRevoked {
+		return p.rejectRevoked(ctx, req, item, v)
+	}
 	if req.Status == core.RequestOpen {
 		if err := st.SetRequestStatus(ctx, req.ID, core.RequestScanning); err != nil {
 			return err
@@ -91,7 +94,13 @@ func (p *Pipeline) permanent(err error) bool {
 
 func (p *Pipeline) rejectFetch(ctx context.Context, req core.Request, item core.RequestItem, v core.Version, cause error) error {
 	reason := "upstream fetch failed: " + cause.Error()
-	out := core.Outcome{Kind: core.OutcomeReject, Reasons: []string{reason}, RuleIDs: []string{"pipeline.fetch"}}
+	return p.rejectItem(ctx, item, "pipeline.fetch", reason, core.Notification{Kind: core.NotifyFetchRejected, RequestID: req.ID,
+		VersionID: v.ID, Subject: fmt.Sprintf("Rejected %s@%s: upstream verification failed", v.Ref, v.Name), Body: reason})
+}
+
+// rejectItem records a reject outcome and decision for the item, then sends n; a decided item is done.
+func (p *Pipeline) rejectItem(ctx context.Context, item core.RequestItem, rule, reason string, n core.Notification) error {
+	out := core.Outcome{Kind: core.OutcomeReject, Reasons: []string{reason}, RuleIDs: []string{rule}}
 	if err := p.cfg.Store.SetItemOutcome(ctx, item.ID, out); err != nil {
 		return err
 	}
@@ -102,7 +111,6 @@ func (p *Pipeline) rejectFetch(ctx context.Context, req core.Request, item core.
 	if err != nil {
 		return err
 	}
-	p.notify(ctx, core.Notification{Kind: core.NotifyFetchRejected, RequestID: req.ID, VersionID: v.ID,
-		Subject: fmt.Sprintf("Rejected %s@%s: upstream verification failed", v.Ref, v.Name), Body: reason})
+	p.notify(ctx, n)
 	return nil
 }

@@ -316,6 +316,60 @@ func TestPipeline(t *testing.T) {
 		}
 	})
 
+	revoke := func(t *testing.T, v core.Version) {
+		t.Helper()
+		states := []core.VersionState{core.StateDiscovered, core.StateRequested, core.StateQuarantined, core.StateApproved, core.StateRevoked}
+		for i := 1; i < len(states); i++ {
+			_, err := e.cat.Transition(ctx, core.TransitionInput{VersionID: v.ID, From: states[i-1], To: states[i], Actor: pipeline.Actor, Reason: "test"})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	rejectedRevoked := func(t *testing.T, r core.Request, v core.Version) {
+		t.Helper()
+		got := e.item(r)
+		if got.Status != core.ItemRejected || got.Outcome == nil || got.Outcome.Kind != core.OutcomeReject ||
+			!slices.Equal(got.Outcome.RuleIDs, []string{"version.revoked"}) {
+			t.Fatalf("item %+v outcome %+v", got, got.Outcome)
+		}
+		if last := e.n.got[len(e.n.got)-1]; last.Kind != core.NotifyItemRefused || last.VersionID != v.ID {
+			t.Fatalf("notification = %+v", last)
+		}
+		if e.state(v) != core.StateRevoked {
+			t.Fatalf("state = %s", e.state(v))
+		}
+	}
+
+	t.Run("fetch of a revoked version rejects the item", func(t *testing.T) {
+		r, v := e.request("prod")
+		revoke(t, v)
+		e.fetch(r)
+		rejectedRevoked(t, r, v)
+	})
+
+	t.Run("evaluate of a revoked version rejects the item", func(t *testing.T) {
+		r, v := e.request("prod")
+		revoke(t, v)
+		e.evaluate(r)
+		rejectedRevoked(t, r, v)
+	})
+
+	t.Run("sweep resolves items stuck on a revoked version", func(t *testing.T) {
+		r, v := e.request("prod")
+		revoke(t, v)
+		if n, err := e.p.SweepRevoked(ctx); err != nil || n < 1 {
+			t.Fatalf("sweep = %d, %v", n, err)
+		}
+		rejectedRevoked(t, r, v)
+		if got, _ := e.cat.GetRequest(ctx, r.ID); got.Status != core.RequestDecided {
+			t.Fatalf("request status = %s", got.Status)
+		}
+		if n, err := e.p.SweepRevoked(ctx); err != nil || n != 0 {
+			t.Fatalf("second sweep = %d, %v", n, err)
+		}
+	})
+
 	t.Run("transient fetch errors are returned for retry", func(t *testing.T) {
 		e.ad.err = fmt.Errorf("%w: connection reset", core.ErrUpstream)
 		defer func() { e.ad.err = nil }()

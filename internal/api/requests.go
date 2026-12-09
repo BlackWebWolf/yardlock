@@ -82,6 +82,7 @@ func (a *API) createRequest(w http.ResponseWriter, r *http.Request) {
 	req := core.Request{Requester: core.Principal{Subject: p.Subject, Display: p.Display, Kind: p.Kind},
 		Reason: b.Reason, Feeds: slices.Compact(slices.Sorted(slices.Values(b.Feeds))), Kind: b.Kind, ExpiresAt: utcPtr(b.ExpiresAt)}
 	seen := map[core.ID]bool{}
+	var refused []refusedItem
 	for i, it := range b.Items {
 		if !it.Format.Valid() || it.Package == "" || it.Version == "" {
 			a.fail(w, r, badRequest(fmt.Sprintf("items[%d]: format, package and version are required", i)))
@@ -97,7 +98,20 @@ func (a *API) createRequest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		seen[v.ID] = true
+		if v.State == core.StateRevoked {
+			msg, err := a.revokedMessage(r, v, it.Version)
+			if err != nil {
+				a.fail(w, r, err)
+				return
+			}
+			refused = append(refused, refusedItem{Index: i, Format: it.Format, Package: it.Package, Version: it.Version, Message: msg})
+			continue
+		}
 		req.Items = append(req.Items, core.RequestItem{VersionID: v.ID, Key: core.VersionKey{Ref: v.Ref, Version: v.Name}})
+	}
+	if len(refused) > 0 {
+		a.fail(w, r, &revokedError{items: refused})
+		return
 	}
 	created, err := a.cat.CreateRequest(r.Context(), req)
 	if err != nil {

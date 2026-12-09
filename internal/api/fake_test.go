@@ -24,6 +24,25 @@ type fakeCatalog struct {
 	approvals map[[2]core.ID]bool
 	nextID    core.ID
 	stats     statsData
+	aliases   map[core.ID][]string
+}
+
+func (f *fakeCatalog) GetPackage(_ context.Context, ref core.PackageRef) (core.Package, error) {
+	for _, v := range f.versions {
+		if v.Ref == ref {
+			return core.Package{ID: v.PackageID, Ref: ref}, nil
+		}
+	}
+	return core.Package{}, core.ErrNotFound
+}
+
+func (f *fakeCatalog) ResolveAlias(_ context.Context, pkg core.ID, alias string) (core.Version, error) {
+	for _, v := range f.versions {
+		if v.PackageID == pkg && slices.Contains(f.aliases[v.ID], alias) {
+			return *v, nil
+		}
+	}
+	return core.Version{}, core.ErrNotFound
 }
 
 func newFakeCatalog() *fakeCatalog {

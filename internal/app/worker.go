@@ -194,6 +194,7 @@ func (w *Worker) buildJobs(workers *river.Workers, o WorkerOptions) error {
 	rq := w.Queue.(*routedQueue)
 	w.start, w.stop = rq.def.Start, rq.def.Stop
 	w.bg = func(ctx context.Context) error {
+		go w.pollScanRuns(ctx, "revoked item sweep", revokedSweepEvery, pl.SweepRevoked)
 		go w.notifyScanFailures(ctx)
 		go w.enqueueEvaluations(ctx)
 		go w.sweepSessions(ctx)

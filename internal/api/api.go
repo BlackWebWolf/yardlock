@@ -200,8 +200,16 @@ func forbidden(msg string) error  { return &apiError{http.StatusForbidden, "forb
 
 func (a *API) fail(w http.ResponseWriter, r *http.Request, err error) {
 	var ae *apiError
+	var re *revokedError
 	status, code := http.StatusInternalServerError, "internal"
 	msg := "internal error"
+	if errors.As(err, &re) {
+		a.log.WarnContext(r.Context(), "api error", "err", err, "status", http.StatusConflict, "code", codeVersionRevoked,
+			"method", r.Method, "path", r.URL.Path)
+		writeJSON(w, http.StatusConflict, map[string]any{"code": codeVersionRevoked, "message": re.Error(),
+			"request_id": newRequestID(), "refused_items": re.items})
+		return
+	}
 	if errors.As(err, &ae) {
 		status, code, msg = ae.status, ae.code, ae.message
 	} else {
