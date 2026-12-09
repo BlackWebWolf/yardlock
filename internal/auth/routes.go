@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"slices"
@@ -78,14 +79,19 @@ func csrfOK(r *http.Request, publicOrigin string) bool {
 	return true
 }
 
-// Routes serves the UI session endpoints. Login and Sessions may be nil when OIDC is not configured.
+// Routes serves the UI session endpoints. Logins may be empty and Sessions nil when no sign-in is configured.
 type Routes struct {
-	Login        *OIDCLogin
+	Logins       Logins
 	Sessions     *SessionManager
 	Auth         *Authenticator
 	PublicOrigin string
-	// AdminGroups may end any subject's sessions (POST /api/v1/admin/sessions/revoke); empty disables it.
+	// AdminGroups may end any subject's sessions and assign groups (/api/v1/admin/...); empty disables it.
 	AdminGroups []string
+	// Directory backs the admin users API; nil disables it.
+	Directory Directory
+	// KnownGroups lists the group names the configuration uses (approver, revoker, CI, audit, admin);
+	// only these, minus AdminGroups, may be assigned.
+	KnownGroups func(ctx context.Context) ([]string, error)
 	// ApproverFeeds lists feeds the principal may approve into; nil means none.
 	ApproverFeeds func(ctx context.Context, p core.Principal) ([]string, error)
 	// RevokerGroups may revoke in any feed (F23); /me reports membership as "revoker".
@@ -113,17 +119,40 @@ func (rt *Routes) Protect(h http.Handler) http.Handler {
 }
 
 func (rt *Routes) Mount(r core.Router) {
-	if rt.Login != nil {
-		r.Handle("/auth/login", method(http.MethodGet, rt.Login.Login))
-		r.Handle("/auth/callback", method(http.MethodGet, rt.Login.Callback))
+	r.Handle("/auth/providers", method(http.MethodGet, rt.Logins.Providers))
+	if len(rt.Logins) > 0 {
+		r.Handle("/auth/login", method(http.MethodGet, rt.Logins.Login))
+		r.Handle("/auth/callback", method(http.MethodGet, rt.Logins.Callback))
 	}
 	logout := method(http.MethodPost, rt.logout)
 	if rt.Sessions != nil {
 		logout = rt.Sessions.CSRF(rt.PublicOrigin)(logout)
 	}
 	r.Handle("/auth/logout", logout)
-	r.Handle("/api/v1/me", rt.Protect(method(http.MethodGet, rt.me)))
+	r.Handle("/api/v1/me", rt.expiredSession(rt.Protect(method(http.MethodGet, rt.me))))
 	rt.mountSessions(r)
+	rt.mountUsers(r)
+}
+
+// expiredSession answers 401 session_expired (and clears the cookie) when the request's only credential is
+// a session cookie that no longer resolves, so the UI can say why it shows the login page again.
+func (rt *Routes) expiredSession(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if rt.Sessions != nil && r.Header.Get("Authorization") == "" {
+			if _, ok := rt.Sessions.cookieValue(r); ok {
+				if _, err := rt.Sessions.FromRequest(r); errors.Is(err, ErrInvalidToken) {
+					rt.Sessions.ClearCookie(w)
+					writeError(w, http.StatusUnauthorized, "session_expired", "session expired")
+					return
+				}
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (rt *Routes) isAdmin(p core.Principal) bool {
+	return p.Kind == core.PrincipalUser && slices.ContainsFunc(p.Groups, func(g string) bool { return slices.Contains(rt.AdminGroups, g) })
 }
 
 func (rt *Routes) logout(w http.ResponseWriter, r *http.Request) {
@@ -156,6 +185,7 @@ func (rt *Routes) me(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"subject": p.Subject, "display": p.Display, "kind": string(p.Kind),
 		"groups": append([]string{}, p.Groups...), "approver_feeds": feeds,
+		"admin":   rt.isAdmin(p) && rt.Directory != nil,
 		"revoker": p.Kind != core.PrincipalPipeline && slices.ContainsFunc(rt.RevokerGroups, func(g string) bool { return slices.Contains(p.Groups, g) }),
 	})
 }

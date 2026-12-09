@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 
 test('log in, search, open a package page, log out', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('button', { name: 'Sign in' }).click()
+  await page.getByRole('button', { name: 'Continue with Acme SSO' }).click()
 
   await expect(page.getByTestId('current-user')).toHaveText('Alice Example')
   await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link')).toHaveText([
@@ -28,12 +28,12 @@ test('log in, search, open a package page, log out', async ({ page }) => {
 
   await page.getByRole('button', { name: /Alice Example/ }).click()
   await page.getByRole('button', { name: 'Log out' }).click()
-  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Continue with Acme SSO' })).toBeVisible()
 })
 
 test('account page lists sessions and logs out everywhere', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('button', { name: 'Sign in' }).click()
+  await page.getByRole('button', { name: 'Continue with Acme SSO' }).click()
   await page.getByRole('link', { name: 'Account' }).click()
 
   await expect(page.getByRole('heading', { name: 'Account' })).toBeVisible()
@@ -42,12 +42,12 @@ test('account page lists sessions and logs out everywhere', async ({ page }) => 
   await expect(sessions.getByRole('rowheader', { name: 'Chrome on Linux' })).toBeVisible()
 
   await page.getByRole('button', { name: 'Log out everywhere' }).click()
-  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Continue with Acme SSO' })).toBeVisible()
 })
 
 test('theme toggle and the keyboard shortcut sheet', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('button', { name: 'Sign in' }).click()
+  await page.getByRole('button', { name: 'Continue with Acme SSO' }).click()
   await expect(page.getByTestId('current-user')).toHaveText('Alice Example')
   const theme = page.getByRole('button', { name: /^Colour theme/ })
   await expect(theme).toHaveAccessibleName('Colour theme: System')

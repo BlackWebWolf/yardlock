@@ -1,0 +1,16 @@
+{{- if or .Values.config.authProviders .Values.config.staticGroups }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "yardlock.fullname" . }}-auth
+  labels: {{- include "yardlock.labels" . | nindent 4 }}
+data:
+  {{- with .Values.config.authProviders }}
+  providers.yaml: |
+    {{- toYaml (dict "providers" .) | nindent 4 }}
+  {{- end }}
+  {{- with .Values.config.staticGroups }}
+  static-groups.yaml: |
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}

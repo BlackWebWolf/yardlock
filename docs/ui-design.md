@@ -1,7 +1,7 @@
 # Web UI design note
 
 The web UI is a calm tool surface: a sidebar (Requests, Approvals with a live count, Packages, Dashboards,
-Audit, Account), a top bar with the promotion path of feeds (feeds you approve are highlighted), theme toggle,
+Audit, Account, and Users & groups for admins), a top bar with the promotion path of feeds (feeds you approve are highlighted), theme toggle,
 shortcut sheet and user menu. Screens are in `web/screenshots/after/`.
 
 ## Tokens and components
@@ -60,6 +60,15 @@ do not see it.
 - New Audit page reads `GET /audit/events` (filter tabs by action). The sidebar count calls
   `GET /approvals/queue` for approvers and refreshes after decisions; the top bar and package matrix call
   `GET /feeds`.
+- Login page: product name and one-line description beside a sign-in card with one button per provider from
+  `GET /auth/providers` ("Continue with <name>" for OIDC; Google's standard white "Sign in with Google" button with
+  the multicolour G as a local SVG asset, so no remote load and no CSP change). `login_error` codes and
+  `session_expired` (401 from `/me`) map to a plain-language alert; the code is removed from the URL. Both themes,
+  tab order follows the buttons.
+- Users & groups (admins only, `/admin/users`): search, users table (provider, effective groups, last seen,
+  "not signed in yet" for pre-assignments), detail panel with each group's source chip (idp / static / assigned),
+  assign and remove through a dialog with a required reason, pre-assign by email, and the user's audit trail. Own
+  memberships are read-only with a note; server refusals (`self_assignment`, `group_not_assignable`) are explained.
 - Status labels are humanised ("needs review"); request activity (opened, scans, decisions, comments) is one
   timeline; the package page lost the always-empty "Last pulled" column.
 

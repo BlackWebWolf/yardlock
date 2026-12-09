@@ -1,7 +1,7 @@
 import { http, HttpResponse } from 'msw'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { server } from '../test-setup'
-import { fetchCurrentUser, loginUrl, logout } from './session'
+import { fetchCurrentUser, fetchSession, loginUrl, logout } from './session'
 
 describe('session', () => {
   afterEach(() => vi.unstubAllGlobals())
@@ -9,6 +9,17 @@ describe('session', () => {
   it('returns null on 401 from /me', async () => {
     server.use(http.get('*/api/v1/me', () => HttpResponse.json({ code: 'unauthenticated', message: 'x' }, { status: 401 })))
     expect(await fetchCurrentUser()).toBeNull()
+  })
+
+  it('tells an ended session from never signed in', async () => {
+    server.use(http.get('*/api/v1/me', () => HttpResponse.json({ code: 'session_expired', message: 'x' }, { status: 401 })))
+    expect(await fetchSession()).toEqual({ user: null, expired: true })
+    server.use(http.get('*/api/v1/me', () => HttpResponse.json({ code: 'unauthenticated', message: 'x' }, { status: 401 })))
+    expect(await fetchSession()).toEqual({ user: null, expired: false })
+  })
+
+  it('names the provider in the login URL', () => {
+    expect(loginUrl('/', 'google')).toBe('/auth/login?provider=google&return_to=%2F')
   })
 
   it('encodes the current path as return_to', () => {

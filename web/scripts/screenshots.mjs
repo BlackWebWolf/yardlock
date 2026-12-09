@@ -1,5 +1,6 @@
 // Captures every page in light and dark at 1440x900 against the mock build.
 // Usage: node scripts/screenshots.mjs <outDir> [baseURL]   (serve dist-mock first, e.g. on :4173)
+// ONLY=login,users captures just the shots whose name starts with one of those prefixes.
 import { mkdirSync } from 'node:fs'
 import { chromium } from '@playwright/test'
 
@@ -11,6 +12,8 @@ const NOW = new Date('2026-12-08T12:00:00Z')
 const preflightSettled = (p) => p.locator('[data-testid=preflight]:not([data-outcome=loading])').first().waitFor()
 const SHOTS = [
   { name: 'login', user: null, path: '/' },
+  { name: 'login-error', user: null, path: '/?login_error=no_groups' },
+  { name: 'login-session-expired', user: null, path: '/?login_error=session_expired' },
   { name: 'packages', user: 'alice', path: '/packages' },
   { name: 'package-detail', user: 'alice', path: '/packages/terraform/hashicorp%2Faws' },
   { name: 'package-detail-oci', user: 'alice', path: '/packages/oci/docker.io%2Flibrary%2Fruby' },
@@ -57,13 +60,33 @@ const SHOTS = [
   { name: 'audit', user: 'sec', path: '/audit' },
   { name: 'account', user: 'alice', path: '/account' },
   { name: 'not-found', user: 'alice', path: '/nope' },
+  {
+    name: 'users-groups',
+    user: 'eve',
+    path: '/admin/users',
+    act: async (p) => {
+      await p.getByRole('button', { name: 'Show bob@example.com (google)' }).click()
+      await p.getByRole('list', { name: 'Audit trail' }).waitFor()
+    },
+  },
+  {
+    name: 'users-groups-remove-dialog',
+    user: 'eve',
+    path: '/admin/users',
+    act: async (p) => {
+      await p.getByRole('button', { name: 'Show bob@example.com (google)' }).click()
+      await p.getByRole('button', { name: 'Remove dev-approvers' }).click()
+      await p.getByRole('dialog').getByLabel('Reason (required)').waitFor()
+    },
+  },
 ]
+const only = (process.env.ONLY ?? '').split(',').filter(Boolean)
 
 const browser = await chromium.launch()
 try {
   for (const scheme of ['light', 'dark']) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: scheme, reducedMotion: 'reduce' })
-    for (const s of SHOTS) {
+    for (const s of SHOTS.filter((s) => only.length === 0 || only.some((o) => s.name.startsWith(o)))) {
       const page = await ctx.newPage()
       await page.clock.setFixedTime(NOW)
       await page.goto(base + '/')

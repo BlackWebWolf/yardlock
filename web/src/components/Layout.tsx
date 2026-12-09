@@ -22,6 +22,7 @@ const INSIGHT: NavItem[] = [
   { to: '/audit', label: 'Audit', icon: 'audit' },
 ]
 const ACCOUNT: NavItem = { to: '/account', label: 'Account', icon: 'user' }
+const ADMIN: NavItem = { to: '/admin/users', label: 'Users & groups', icon: 'users' }
 
 const GOTO: Record<string, string> = { r: '/requests', a: '/approvals', p: '/packages', d: '/dashboards', u: '/audit' }
 
@@ -144,6 +145,14 @@ export function Layout({ user }: { user: Me }) {
             You
           </p>
           <ul className="plain">{link(ACCOUNT)}</ul>
+          {user.admin && (
+            <>
+              <p className="nav-group" aria-hidden="true">
+                Admin
+              </p>
+              <ul className="plain">{link(ADMIN)}</ul>
+            </>
+          )}
         </nav>
         <p className="sidebar-foot hint">
           Press <kbd className="kbd">?</kbd> for shortcuts

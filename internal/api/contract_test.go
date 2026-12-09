@@ -21,6 +21,7 @@ func TestSpecValid(t *testing.T) {
 		{"/requests", "POST"}, {"/requests/{id}/decision", "POST"}, {"/requests/{id}/comments", "POST"},
 		{"/versions/{id}/revoke", "POST"}, {"/versions/{id}/promote", "POST"}, {"/auth/logout", "POST"},
 		{"/me/sessions/revoke-all", "POST"}, {"/admin/sessions/revoke", "POST"},
+		{"/admin/users/groups/assign", "POST"}, {"/admin/users/groups/remove", "POST"},
 	} {
 		o := doc.Paths.Find(op.path).GetOperation(op.method)
 		if o == nil || !slices.ContainsFunc(o.Parameters, func(p *openapi3.ParameterRef) bool {

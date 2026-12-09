@@ -45,6 +45,10 @@ type fakeIdP struct {
 	refreshStatus    int
 	noRefreshIDToken bool
 	noRefreshOnLogin bool
+	// claimMut edits every issued claim set (e.g. Google's hd/email_verified); noRotate answers refresh
+	// grants like Google: no new refresh token, the old one stays valid.
+	claimMut func(map[string]any)
+	noRotate bool
 	// idToken builds the ID token returned for a code; defaults to a valid token.
 	idToken func(nonce string) string
 }
@@ -137,8 +141,10 @@ func (f *fakeIdP) refreshGrant(w http.ResponseWriter, r *http.Request, clientOK 
 	f.mu.Lock()
 	f.refreshCalls++
 	rt := r.PostForm.Get("refresh_token")
-	known, status, noID := f.refresh[rt], f.refreshStatus, f.noRefreshIDToken
-	delete(f.refresh, rt)
+	known, status, noID, noRotate := f.refresh[rt], f.refreshStatus, f.noRefreshIDToken, f.noRotate
+	if !noRotate {
+		delete(f.refresh, rt)
+	}
 	f.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	if status != 0 {
@@ -151,7 +157,10 @@ func (f *fakeIdP) refreshGrant(w http.ResponseWriter, r *http.Request, clientOK 
 		_, _ = w.Write([]byte(`{"error":"invalid_grant"}`))
 		return
 	}
-	out := map[string]any{"access_token": "at2", "token_type": "Bearer", "expires_in": 300, "refresh_token": f.newRefresh()}
+	out := map[string]any{"access_token": "at2", "token_type": "Bearer", "expires_in": 300}
+	if !noRotate {
+		out["refresh_token"] = f.newRefresh()
+	}
 	if !noID {
 		out["id_token"] = f.idToken("")
 	}
@@ -161,13 +170,17 @@ func (f *fakeIdP) refreshGrant(w http.ResponseWriter, r *http.Request, clientOK 
 func (f *fakeIdP) claims(nonce string) map[string]any {
 	now := time.Now()
 	f.mu.Lock()
-	groups := f.currentGroups()
+	groups, mut := f.currentGroups(), f.claimMut
 	f.mu.Unlock()
-	return map[string]any{
+	c := map[string]any{
 		"iss": f.srv.URL, "sub": "alice-123", "aud": oidcClientID, "nonce": nonce,
 		"iat": now.Unix(), "exp": now.Add(time.Hour).Unix(),
 		"email": "alice@example.com", "groups": groups,
 	}
+	if mut != nil {
+		mut(c)
+	}
+	return c
 }
 
 // sign runs inside the fake token endpoint, so it panics instead of using t.
@@ -265,7 +278,7 @@ func TestOIDCLoginRedirect(t *testing.T) {
 		t.Fatalf("bad flow cookie %+v", c)
 	}
 	parts := strings.Split(c.Value, ".")
-	if len(parts) != 3 || parts[0] != q.Get("state") || parts[1] != q.Get("nonce") {
+	if len(parts) != 4 || parts[0] != q.Get("state") || parts[1] != q.Get("nonce") || parts[3] != DefaultProvider {
 		t.Fatalf("flow cookie does not bind state/nonce: %q", c.Value)
 	}
 	sum := sha256.Sum256([]byte(parts[2]))
@@ -295,7 +308,7 @@ func TestOIDCCallbackSuccess(t *testing.T) {
 	if p.Subject != "oidc:alice-123" || p.Display != "alice@example.com" || len(p.Groups) != 2 || p.Groups[0] != "prod-approvers" {
 		t.Fatalf("principal %+v", p)
 	}
-	if w2 := h.callback("code=c1&state="+state, flow); w2.Code != http.StatusUnauthorized {
+	if w2 := h.callback("code=c1&state="+state, flow); !isLoginError(w2, LoginFailed) {
 		t.Fatalf("code replay: %d", w2.Code)
 	}
 }
@@ -353,14 +366,16 @@ func TestOIDCCallbackRejects(t *testing.T) {
 				cookies = append(cookies, flow)
 			}
 			w := h.callback(q, cookies...)
-			if w.Code != http.StatusUnauthorized || cookieNamed(w, SessionCookie) != nil {
-				t.Fatalf("got %d, session=%v", w.Code, cookieNamed(w, SessionCookie) != nil)
-			}
-			if strings.TrimSpace(w.Body.String()) != "login failed" {
-				t.Fatalf("error body leaks detail: %q", w.Body)
+			if !isLoginError(w, LoginFailed) || cookieNamed(w, SessionCookie) != nil {
+				t.Fatalf("got %d %q, session=%v", w.Code, w.Header().Get("Location"), cookieNamed(w, SessionCookie) != nil)
 			}
 		})
 	}
+}
+
+// isLoginError: the callback sends the browser back to the login page with only a stable code.
+func isLoginError(w *httptest.ResponseRecorder, code string) bool {
+	return w.Code == http.StatusFound && w.Header().Get("Location") == "/?login_error="+code
 }
 
 func claimsMut(mut func(map[string]any)) func(*oidcHarness, string) string {

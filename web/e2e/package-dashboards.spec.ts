@@ -6,7 +6,7 @@ const NOW = new Date('2026-12-08T12:00:00Z')
 async function signIn(page: Page, path: string) {
   await page.clock.setFixedTime(NOW)
   await page.goto('/')
-  await page.getByRole('button', { name: 'Sign in' }).click()
+  await page.getByRole('button', { name: 'Continue with Acme SSO' }).click()
   await expect(page.getByTestId('current-user')).toHaveText('Alice Example')
   await page.goto(path)
 }

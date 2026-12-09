@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Route, Routes } from 'react-router-dom'
 import type { Me } from './api/client'
-import { fetchCurrentUserPlaceholder } from './api/session'
+import { fetchSession } from './api/session'
 import { Layout } from './components/Layout'
 import { LoginPage } from './pages/LoginPage'
 import { PackagePage } from './pages/PackagePage'
@@ -14,16 +14,17 @@ import { RequestsPage } from './pages/RequestsPage'
 import { AccountPage } from './pages/AccountPage'
 import { Placeholder } from './pages/Placeholder'
 import { AuditPage } from './pages/AuditPage'
+import { UsersPage } from './pages/UsersPage'
 import { ErrorState } from './components/ui/ErrorState'
 
-type Auth = { state: 'loading' } | { state: 'anonymous' } | { state: 'error' } | { state: 'user'; user: Me }
+type Auth = { state: 'loading' } | { state: 'anonymous'; expired: boolean } | { state: 'error' } | { state: 'user'; user: Me }
 
 export function App() {
   const [auth, setAuth] = useState<Auth>({ state: 'loading' })
 
   useEffect(() => {
-    fetchCurrentUserPlaceholder().then(
-      (user) => setAuth(user ? { state: 'user', user } : { state: 'anonymous' }),
+    fetchSession().then(
+      (s) => setAuth(s.user ? { state: 'user', user: s.user } : { state: 'anonymous', expired: s.expired }),
       () => setAuth({ state: 'error' }),
     )
   }, [])
@@ -35,7 +36,7 @@ export function App() {
         <ErrorState message="Could not reach the Yardlock API." />
       </div>
     )
-  if (auth.state === 'anonymous') return <LoginPage />
+  if (auth.state === 'anonymous') return <LoginPage expired={auth.expired} />
 
   return (
     <Routes>
@@ -50,6 +51,7 @@ export function App() {
         <Route path="dashboards" element={<DashboardsPage />} />
         <Route path="audit" element={<AuditPage />} />
         <Route path="account" element={<AccountPage />} />
+        {auth.user.admin && <Route path="admin/users" element={<UsersPage />} />}
         <Route path="*" element={<Placeholder title="Not found" />} />
       </Route>
     </Routes>

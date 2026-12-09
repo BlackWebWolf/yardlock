@@ -22,7 +22,7 @@ var ErrSessionNotFound = errors.New("auth: session not found")
 // SessionRecord is one server-side session. IDHash is SHA-256 of the id the cookie carries.
 type SessionRecord struct {
 	IDHash                                                              []byte
-	Subject, Display, UserAgent                                         string
+	Provider, Subject, Display, UserAgent                               string
 	Groups                                                              []string
 	RefreshEnc                                                          []byte
 	CreatedAt, LastSeenAt, ExpiresAt, GroupsCheckedAt, GroupsVerifiedAt time.Time
@@ -42,6 +42,8 @@ type SessionStore interface {
 	Touch(ctx context.Context, idHash []byte, at time.Time) error
 	// ClaimRecheck moves groups_checked_at from old to at; only one concurrent caller wins.
 	ClaimRecheck(ctx context.Context, idHash []byte, old, at time.Time) (bool, error)
+	// SetGroups stores the next refresh token and, unless groups_checked_at moved away from at since the
+	// claim (a forced re-check after a group removal), the groups.
 	SetGroups(ctx context.Context, idHash []byte, groups []string, refreshEnc []byte, at time.Time) error
 	Revoke(ctx context.Context, idHash []byte, ev SessionEvent) (bool, error)
 	// RevokeSubject ends every live session of subject and audits the action even when none were live.
@@ -110,9 +112,29 @@ func (s *MemorySessionStore) ClaimRecheck(_ context.Context, h []byte, old, at t
 
 func (s *MemorySessionStore) SetGroups(_ context.Context, h []byte, groups []string, enc []byte, at time.Time) error {
 	s.update(h, func(r *SessionRecord) {
-		r.Groups, r.RefreshEnc, r.GroupsCheckedAt, r.GroupsVerifiedAt = slices.Clone(groups), enc, at, at
+		r.RefreshEnc = enc
+		if r.GroupsCheckedAt.Equal(at) {
+			r.Groups, r.GroupsVerifiedAt = slices.Clone(groups), at
+		}
 	})
 	return nil
+}
+
+// DropGroup removes group from the live sessions of subjects signed in through provider and forces
+// their re-check on the next request.
+func (s *MemorySessionStore) DropGroup(provider string, subjects []string, group string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for k, r := range s.rows {
+		if r.RevokedAt == nil && r.Provider == provider && slices.Contains(subjects, r.Subject) {
+			r.Groups = slices.DeleteFunc(slices.Clone(r.Groups), func(g string) bool { return g == group })
+			r.GroupsCheckedAt = time.Time{}
+			s.rows[k] = r
+			n++
+		}
+	}
+	return n
 }
 
 func (s *MemorySessionStore) Revoke(_ context.Context, h []byte, ev SessionEvent) (bool, error) {

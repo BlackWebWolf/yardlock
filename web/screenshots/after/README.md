@@ -2,11 +2,13 @@
 
 Every page in light and dark at 1440×900, against the MSW mock world (`MOCK_NOW` 2026-12-08 12:00 UTC).
 Regenerate with `npm run build:mock`, `npx vite preview --mode mock --outDir dist-mock --port 4199`, then
-`node scripts/screenshots.mjs screenshots/after http://localhost:4199`.
+`node scripts/screenshots.mjs screenshots/after http://localhost:4199` (`ONLY=login,users` for a subset).
 
 | Page | Light | Dark |
 |---|---|---|
 | Sign in | ![](login-light.png) | ![](login-dark.png) |
+| Sign in, refused (`login_error=no_groups`) | ![](login-error-light.png) | ![](login-error-dark.png) |
+| Sign in after the session ended | ![](login-session-expired-light.png) | ![](login-session-expired-dark.png) |
 | Packages (search) | ![](packages-light.png) | ![](packages-dark.png) |
 | Package: terraform `hashicorp/aws` | ![](package-detail-light.png) | ![](package-detail-dark.png) |
 | Package: OCI `docker.io/library/ruby` (tags, platforms, feed track, row actions) | ![](package-detail-oci-light.png) | ![](package-detail-oci-dark.png) |
@@ -28,3 +30,5 @@ Regenerate with `npm run build:mock`, `npx vite preview --mode mock --outDir dis
 | Audit (as the incident revoker) | ![](audit-light.png) | ![](audit-dark.png) |
 | Account | ![](account-light.png) | ![](account-dark.png) |
 | Not found | ![](not-found-light.png) | ![](not-found-dark.png) |
+| Users & groups (admin; sources idp / static / assigned, audit trail) | ![](users-groups-light.png) | ![](users-groups-dark.png) |
+| Remove an assigned group (reason required) | ![](users-groups-remove-dialog-light.png) | ![](users-groups-remove-dialog-dark.png) |

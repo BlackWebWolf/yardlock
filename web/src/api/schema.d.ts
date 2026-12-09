@@ -11,7 +11,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description The authenticated caller. 401 (code unauthenticated) when there is no valid session or token. */
+        /** @description The authenticated caller. 401 code unauthenticated when there is no session or token, or code session_expired when the request's session cookie no longer resolves (expired, idle, revoked, or ended by the group re-check); the cookie is then cleared. */
         get: operations["getMe"];
         put?: never;
         post?: never;
@@ -72,6 +72,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Users seen at sign-in plus pending (pre-assigned, never signed in) emails, with their effective groups and each group's source: idp (ID token / userinfo claim or Google Workspace), static (mapping file) or assigned (this API). IdP and static groups are those of the last sign-in or re-check. Requires one of YARDLOCK_ADMIN_GROUPS (403 otherwise). */
+        get: operations["listUsers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/users/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Group assignment audit events of one user (provider + email), newest first, at most 100. Admins only. */
+        get: operations["listUserEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/users/groups/assign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Assigns a group to the user with this provider and verified email, also before their first sign-in. Applies at the user's next sign-in or group re-check (at most YARDLOCK_SESSION_GROUP_RECHECK). Only group names the configuration uses (feed approver groups, revoker, CI, audit groups) may be assigned; admin groups never (403 group_not_assignable); admins cannot change their own groups (409 self_assignment). Idempotent. Audited as user.group_assign (hash-chained). Admins only. */
+        post: operations["assignGroup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/users/groups/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Removes an assigned group. Takes effect at once: the group is dropped from the user's live sessions and their group re-check is forced on the next request. Groups from the IdP or the static file cannot be removed here (404). Same guardrails as assign. Audited as user.group_remove. Admins only. */
+        post: operations["removeGroup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The sign-in options for the login page, in configuration order. Unauthenticated; carries only id, display name and kind (no issuer, client or domain). Empty when sign-in is not configured. */
+        get: operations["listAuthProviders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/login": {
         parameters: {
             query?: never;
@@ -79,7 +164,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Starts the OIDC authorization-code flow (PKCE, state, nonce in a short-lived HttpOnly cookie) and redirects to the IdP. `return_to` is kept in that cookie and used after the callback. */
+        /** @description Starts the OIDC authorization-code flow (PKCE, state, nonce and the provider in a short-lived HttpOnly cookie) and redirects to the provider. `return_to` is kept in that cookie and used after the callback. Google providers ask for access_type=offline and prompt=consent (refresh token) instead of offline_access. */
         get: operations["login"];
         put?: never;
         post?: never;
@@ -96,7 +181,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description OIDC redirect URI. Verifies state, PKCE and nonce, sets the session cookie and redirects to return_to. */
+        /** @description OIDC redirect URI of every provider. Verifies state, PKCE and nonce (and for Google the hosted domain and a verified email), sets the session cookie and redirects to return_to. A refused sign-in redirects to `/?login_error=<code>` with code login_failed, domain_not_allowed, email_not_verified, no_groups (provider requires a group and the user has none) or idp_unavailable; details are only logged. */
         get: operations["loginCallback"];
         put?: never;
         post?: never;
@@ -524,7 +609,7 @@ export interface components {
              * @description Stable machine code mapped from core sentinel errors.
              * @enum {string}
              */
-            code: "not_found" | "already_exists" | "invalid" | "invalid_transition" | "not_approved" | "digest_mismatch" | "self_approval" | "unauthenticated" | "forbidden" | "protected_ref_required" | "conflict" | "upstream" | "internal" | "unavailable" | "version_revoked";
+            code: "not_found" | "already_exists" | "invalid" | "invalid_transition" | "not_approved" | "digest_mismatch" | "self_approval" | "unauthenticated" | "forbidden" | "protected_ref_required" | "conflict" | "upstream" | "internal" | "unavailable" | "version_revoked" | "session_expired" | "self_assignment" | "group_not_assignable";
             message: string;
             /** @description Correlates with the server log entry for this error. */
             request_id?: string;
@@ -566,6 +651,72 @@ export interface components {
             approver_feeds: string[];
             /** @description Member of a revoker group: may revoke in any feed (never approve). Always false for pipelines. */
             revoker: boolean;
+            /** @description Signed-in member of YARDLOCK_ADMIN_GROUPS: may manage users and group assignments. */
+            admin?: boolean;
+        };
+        AuthProvider: {
+            id: string;
+            /** @description Display name for the sign-in button. */
+            name: string;
+            /** @enum {string} */
+            kind: "oidc" | "google";
+        };
+        GroupChange: {
+            /** @description Provider id (see /auth/providers). */
+            provider: string;
+            /** @description The user's email at that provider (case-insensitive). */
+            email: string;
+            group: string;
+            reason: string;
+        };
+        AdminUserGroup: {
+            name: string;
+            sources: ("idp" | "static" | "assigned")[];
+            /** @description Present when assigned. */
+            assigned_by?: string;
+            /** Format: date-time */
+            assigned_at?: string;
+            reason?: string;
+        };
+        AdminUser: {
+            provider: string;
+            email: string;
+            /** @description Absent when pending. */
+            subject?: string;
+            display?: string;
+            /** @description Assignments and static groups apply only to verified emails. */
+            email_verified: boolean;
+            /** @description Pre-assigned email that has not signed in yet. */
+            pending: boolean;
+            /**
+             * Format: date-time
+             * @description Last sign-in or group re-check.
+             */
+            last_seen_at?: string;
+            groups: components["schemas"]["AdminUserGroup"][];
+        };
+        AdminUserList: {
+            users: components["schemas"]["AdminUser"][];
+            assignable_groups: string[];
+            /** @description Never assignable here. */
+            admin_groups: string[];
+            providers: components["schemas"]["AuthProvider"][];
+        };
+        AdminUserResult: {
+            user: components["schemas"]["AdminUser"];
+        };
+        UserEvent: {
+            /** Format: int64 */
+            seq: number;
+            /** Format: date-time */
+            at: string;
+            actor: string;
+            /** @enum {string} */
+            action: "user.group_assign" | "user.group_remove";
+            subject?: string;
+            data: {
+                [key: string]: unknown;
+            };
         };
         SessionList: {
             sessions: {
@@ -1157,9 +1308,156 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listUsers: {
+        parameters: {
+            query?: {
+                /** @description Substring of email or display name. */
+                q?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Users */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminUserList"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listUserEvents: {
+        parameters: {
+            query: {
+                provider: string;
+                email: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Audit trail */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        events: components["schemas"]["UserEvent"][];
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    assignGroup: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required on cookie-authenticated state-changing requests (ADR 0008); any non-empty value, the UI sends "1". */
+                "X-Yardlock-CSRF"?: components["parameters"]["CSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GroupChange"];
+            };
+        };
+        responses: {
+            /** @description The user after the change */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminUserResult"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    removeGroup: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required on cookie-authenticated state-changing requests (ADR 0008); any non-empty value, the UI sends "1". */
+                "X-Yardlock-CSRF"?: components["parameters"]["CSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GroupChange"];
+            };
+        };
+        responses: {
+            /** @description The user after the change */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminUserResult"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listAuthProviders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Providers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        providers: components["schemas"]["AuthProvider"][];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     login: {
         parameters: {
             query?: {
+                /** @description Provider id from /auth/providers; default `default`, else the first provider. Unknown = 400. */
+                provider?: string;
                 /** @description Same-origin relative path to land on after login. Must start with a single "/" and not "//" or "/\", and contain no scheme or host; anything else is ignored and "/" is used. */
                 return_to?: string;
             };
@@ -1192,7 +1490,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Logged in; redirect to the validated return_to (default "/") */
+            /** @description Logged in (redirect to the validated return_to, default "/") or refused (redirect to /?login_error=<code>) */
             302: {
                 headers: {
                     Location?: string;

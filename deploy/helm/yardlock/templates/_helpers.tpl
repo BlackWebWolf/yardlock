@@ -170,6 +170,26 @@ annotations: {{- toYaml . | nindent 2 }}
 {{- end }}
 {{- end -}}
 
+{{- define "yardlock.authVolumeMounts" -}}
+{{- if or .Values.config.authProviders .Values.config.staticGroups }}
+- {name: auth-config, mountPath: /etc/yardlock/auth, readOnly: true}
+{{- end }}
+{{- if .Values.secrets.authProviders.name }}
+- {name: auth-secrets, mountPath: /var/run/yardlock/auth, readOnly: true}
+{{- end }}
+{{- end -}}
+
+{{- define "yardlock.authVolumes" -}}
+{{- if or .Values.config.authProviders .Values.config.staticGroups }}
+- name: auth-config
+  configMap: {name: {{ include "yardlock.fullname" . }}-auth}
+{{- end }}
+{{- with .Values.secrets.authProviders }}{{ if .name }}
+- name: auth-secrets
+  secret: {secretName: {{ .name }}, defaultMode: 0400}
+{{- end }}{{ end }}
+{{- end -}}
+
 {{- define "yardlock.appVolumes" -}}
 - name: policy
   configMap:
