@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/BlackWebWolf/yardlock/internal/core"
 )
@@ -32,10 +33,31 @@ func (e *revokedError) Error() string {
 	return fmt.Sprintf("%d items are revoked, nothing was requested. %s", len(e.items), strings.Join(parts, " "))
 }
 
-// revokedMessage names the revoked version, when, by whom and why. The revoke reason is approver-entered
-// text that the UI already shows on the version page to every authenticated principal.
-func (a *API) revokedMessage(r *http.Request, v core.Version, asked string) (string, error) {
+// revocation is who revoked a version, when and why. The reason is approver-entered text that the UI
+// already shows on the version page to every authenticated principal.
+type revocation struct {
+	At     time.Time
+	By     string
+	Reason string
+}
+
+func (a *API) revocationOf(r *http.Request, v core.Version) (revocation, error) {
 	ds, err := a.cat.ListDecisions(r.Context(), v.ID)
+	if err != nil {
+		return revocation{}, err
+	}
+	rv := revocation{At: v.StateChangedAt}
+	for _, d := range ds {
+		if d.Kind == core.DecisionRevoke {
+			rv = revocation{At: d.DecidedAt, By: d.Decider.Subject, Reason: d.Reason}
+		}
+	}
+	return rv, nil
+}
+
+// revokedMessage names the revoked version, when, by whom and why.
+func (a *API) revokedMessage(r *http.Request, v core.Version, asked string) (string, error) {
+	rv, err := a.revocationOf(r, v)
 	if err != nil {
 		return "", err
 	}
@@ -43,18 +65,12 @@ func (a *API) revokedMessage(r *http.Request, v core.Version, asked string) (str
 	if asked != v.Name {
 		name = asked + " (" + v.Name + ")"
 	}
-	at, who, why := v.StateChangedAt, "", ""
-	for _, d := range ds {
-		if d.Kind == core.DecisionRevoke {
-			at, who, why = d.DecidedAt, d.Decider.Subject, d.Reason
-		}
+	msg := fmt.Sprintf("%s %s was revoked on %s", v.Ref, name, rv.At.UTC().Format("2006-01-02 15:04 UTC"))
+	if rv.By != "" {
+		msg += " by " + rv.By
 	}
-	msg := fmt.Sprintf("%s %s was revoked on %s", v.Ref, name, at.UTC().Format("2006-01-02 15:04 UTC"))
-	if who != "" {
-		msg += " by " + who
-	}
-	if why != "" {
-		msg += ": " + why
+	if rv.Reason != "" {
+		msg += ": " + rv.Reason
 	}
 	return msg + ". Revoked versions cannot be requested again.", nil
 }

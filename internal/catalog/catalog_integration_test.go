@@ -160,6 +160,7 @@ func TestCatalog(t *testing.T) {
 		"approval queue":              testApprovalQueue,
 		"promotable versions":         testPromotable,
 		"requests by feed":            testListRequestsByFeed,
+		"open requests for version":   testOpenRequestsForVersion,
 		"oci structure":               testOCIStructure,
 	}
 	for name, fn := range tests {

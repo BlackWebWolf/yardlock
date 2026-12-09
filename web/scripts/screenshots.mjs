@@ -8,6 +8,7 @@ if (!outDir) throw new Error('usage: screenshots.mjs <outDir> [baseURL]')
 mkdirSync(outDir, { recursive: true })
 
 const NOW = new Date('2026-12-08T12:00:00Z')
+const preflightSettled = (p) => p.locator('[data-testid=preflight]:not([data-outcome=loading])').first().waitFor()
 const SHOTS = [
   { name: 'login', user: null, path: '/' },
   { name: 'packages', user: 'alice', path: '/packages' },
@@ -23,7 +24,13 @@ const SHOTS = [
     },
   },
   { name: 'requests', user: 'alice', path: '/requests' },
-  { name: 'request-new-from-client-link', user: 'bob', path: '/requests/new?feed=prod&format=npm&package=lodash&version=4.17.22' },
+  { name: 'request-new-from-client-link', user: 'bob', path: '/requests/new?feed=prod&format=npm&package=lodash&version=4.17.22', act: preflightSettled },
+  { name: 'request-preflight-revoked', user: 'bob', path: '/requests/new?feed=dev&format=oci&package=docker.io%2Flibrary%2Fnode&version=14', act: preflightSettled },
+  { name: 'request-preflight-approved', user: 'bob', path: '/requests/new?feed=prod&format=npm&package=lodash&version=4.17.21', act: preflightSettled },
+  { name: 'request-preflight-rejected', user: 'bob', path: '/requests/new?feed=dev&format=terraform&package=hashicorp%2Frandom&version=3.6.3', act: preflightSettled },
+  { name: 'request-preflight-expired', user: 'bob', path: '/requests/new?feed=dev&format=npm&package=%40types%2Fnode&version=22.9.0', act: preflightSettled },
+  { name: 'request-preflight-unknown', user: 'bob', path: '/requests/new?feed=dev&format=oci&package=docker.io%2Flibrary%2Fruby&version=4.1.0-preview2-slim-trixie', act: preflightSettled },
+  { name: 'request-preflight-requestable', user: 'bob', path: '/requests/new?feed=dev&format=terraform&package=hashicorp%2Faws&version=5.60.0', act: preflightSettled },
   { name: 'request-detail', user: 'alice', path: '/requests/101' },
   { name: 'request-detail-break-glass', user: 'alice', path: '/requests/104' },
   { name: 'approvals', user: 'alice', path: '/approvals' },

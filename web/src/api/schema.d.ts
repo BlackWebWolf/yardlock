@@ -171,6 +171,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/packages/{format}/{name}/versions/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What a request for this version into these feeds would run into
+         * @description Read-only preflight for the request form. Resolves `version` (exact version, OCI digest or OCI tag) against the catalog only: a version the catalog does not hold yet is `known: false` and every feed `unknown` (a request would fetch and scan it first); nothing is fetched from upstream. For a known version each requested feed reports approved (servable now), pending (an open request already holds it for that feed; `request_id`), rejected or expired (a new request may be filed), revoked (terminal, ADR 0004; `revocation` says when, who and why) or requestable. `can_request` is false only when POST /requests would refuse the version (revoked). Same access as reading the package.
+         */
+        get: operations["resolvePackageVersion"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/requests": {
         parameters: {
             query?: never;
@@ -583,6 +603,50 @@ export interface components {
             revoked_at?: string | null;
             active: boolean;
         };
+        VersionPreflight: {
+            format: components["schemas"]["Format"];
+            package: string;
+            /** @description The version as asked (a tag stays a tag). */
+            version: string;
+            /** @description The catalog holds the version; false = a request fetches and scans it first. */
+            known: boolean;
+            /** @description The catalog version the asked version resolves to; null when not known. */
+            resolved: {
+                /** Format: int64 */
+                id: number;
+                /** @description Version string or OCI digest. */
+                version: string;
+                digest: string | null;
+                display_version: string;
+                state: components["schemas"]["VersionState"];
+                /** Format: date-time */
+                expires_at: string | null;
+            } | null;
+            /** @description Set when the version is revoked. */
+            revocation: {
+                /** Format: date-time */
+                revoked_at: string;
+                /** @description Subject of the revoker; null if not recorded. */
+                revoked_by: string | null;
+                reason: string;
+            } | null;
+            /** @description One entry per requested feed, in request order. */
+            feeds: {
+                feed: string;
+                /**
+                 * @description unknown = not in the catalog yet; requestable = known, not approved in this feed, no open request; pending = an open request holds it for this feed; approved = servable in this feed now; rejected / expired = may be requested again; revoked = can never be requested.
+                 * @enum {string}
+                 */
+                state: "unknown" | "requestable" | "pending" | "approved" | "rejected" | "expired" | "revoked";
+                /**
+                 * Format: int64
+                 * @description The open request when state is pending.
+                 */
+                request_id: number | null;
+            }[];
+            /** @description False when POST /requests would refuse the version (revoked). */
+            can_request: boolean;
+        };
         Version: {
             /** Format: int64 */
             id: number;
@@ -651,7 +715,7 @@ export interface components {
         VersionActions: {
             /** @description Feeds the caller may promote this version into now with promoteVersion: the version is approved and unexpired, active in the feed's promotes_from and not in the feed, the caller approves the feed, and a pipeline has a protected ref where the feed requires one (F05). The target-feed gate (F09) may still answer 202 with a pending request. */
             promote_to: string[];
-            /** @description Feeds this version is not active in, where the caller may file a normal request with createRequest (any authenticated principal); empty for revoked versions. May overlap promote_to. */
+            /** @description Feeds this version is not served in (an expired version is served nowhere, even where its approval row is not revoked), where the caller may file a normal request with createRequest (any authenticated principal); empty for revoked versions. May overlap promote_to. */
             request_for: string[];
         };
         ScanRun: {
@@ -1258,6 +1322,37 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    resolvePackageVersion: {
+        parameters: {
+            query: {
+                /** @description Version, OCI digest or OCI tag. */
+                version: string;
+                /** @description Target feeds to report on, repeated or comma-separated; none = version-level answer only. */
+                feed?: string[];
+            };
+            header?: never;
+            path: {
+                format: components["schemas"]["Format"];
+                /** @description URL-encoded package name (e.g. hashicorp%2Faws, docker.io%2Flibrary%2Fnode). */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The outcome per requested feed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionPreflight"];
+                };
+            };
+            400: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };

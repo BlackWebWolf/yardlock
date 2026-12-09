@@ -40,21 +40,26 @@ function trackChains(feeds: Feed[], versions: VersionRow[]): string[][] {
   return chains
 }
 
-function FeedTrack({ v, chains }: { v: VersionRow; chains: string[][] }) {
+function FeedTrack({ v, chains, now }: { v: VersionRow; chains: string[][]; now: number }) {
+  // An unrevoked approval row serves nothing once the version is expired (or no longer approved).
+  const served = v.state === 'approved' && (!v.expires_at || Date.parse(v.expires_at) > now)
   const node = (feed: string) => {
     const a = (v.feeds ?? []).find((f) => f.feed === feed)
-    const status = !a ? null : a.active ? 'approved' : 'revoked'
+    const status = !a ? null : !a.active ? 'revoked' : served ? 'approved' : 'expired'
+    const tone = status === 'approved' ? 'ok' : status === 'revoked' ? 'danger' : 'neutral'
     return (
-      <span key={feed} className={status ? `track-node tone-${status === 'approved' ? 'ok' : 'danger'}` : 'track-node'}>
+      <span key={feed} className={status ? `track-node tone-${tone}` : 'track-node'}>
         <Icon name={status ? statusIcon(status) : 'circle'} />
         <span>
           {feed}
-          <span className="sr-only">: {status === 'revoked' ? `revoked ${fmtDate(a?.revoked_at)}` : (status ?? 'not approved')}</span>
+          <span className="sr-only">
+            : {status === 'revoked' ? `revoked ${fmtDate(a?.revoked_at)}` : status === 'expired' ? 'approval not in force' : (status ?? 'not approved')}
+          </span>
         </span>
       </span>
     )
   }
-  const active = (v.feeds ?? []).some((f) => f.active)
+  const active = served && (v.feeds ?? []).some((f) => f.active)
   return (
     <div className="track">
       {!['approved', 'revoked', 'discovered'].includes(v.state) && (
@@ -183,7 +188,7 @@ export function PackagePage() {
                             <Published v={v} now={now} />
                           </td>
                           <td>
-                            <FeedTrack v={v} chains={chains} />
+                            <FeedTrack v={v} chains={chains} now={now} />
                           </td>
                           <td>
                             {v.scan ? (

@@ -45,6 +45,22 @@ func (f *fakeCatalog) ResolveAlias(_ context.Context, pkg core.ID, alias string)
 	return core.Version{}, core.ErrNotFound
 }
 
+func (f *fakeCatalog) OpenRequestsForVersion(_ context.Context, vid core.ID) ([]core.Request, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []core.Request
+	for _, r := range f.requests {
+		if r.Status == core.RequestDecided || r.Status == core.RequestCancelled {
+			continue
+		}
+		if slices.ContainsFunc(r.Items, func(it core.RequestItem) bool { return it.VersionID == vid && it.Status == core.ItemPending }) {
+			out = append(out, core.Request{ID: r.ID, Feeds: r.Feeds, Status: r.Status, CreatedAt: r.CreatedAt})
+		}
+	}
+	slices.SortFunc(out, func(a, b core.Request) int { return int(b.ID - a.ID) })
+	return out, nil
+}
+
 func newFakeCatalog() *fakeCatalog {
 	one, two := core.ID(1), core.ID(2)
 	return &fakeCatalog{

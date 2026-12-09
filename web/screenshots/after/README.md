@@ -12,7 +12,13 @@ Regenerate with `npm run build:mock`, `npx vite preview --mode mock --outDir dis
 | Package: OCI `docker.io/library/ruby` (tags, platforms, feed track, row actions) | ![](package-detail-oci-light.png) | ![](package-detail-oci-dark.png) |
 | Scan drawer (findings by severity, signature, scanner error) | ![](package-scan-drawer-light.png) | ![](package-scan-drawer-dark.png) |
 | Requests | ![](requests-light.png) | ![](requests-dark.png) |
-| Request form opened from a blocked client's link | ![](request-new-from-client-link-light.png) | ![](request-new-from-client-link-dark.png) |
+| Request form opened from a blocked client's link (preflight: already requested) | ![](request-new-from-client-link-light.png) | ![](request-new-from-client-link-dark.png) |
+| Request form preflight, revoked: error card, submit disabled | ![](request-preflight-revoked-light.png) | ![](request-preflight-revoked-dark.png) |
+| Request form preflight, already approved: pull command, no request needed | ![](request-preflight-approved-light.png) | ![](request-preflight-approved-dark.png) |
+| Request form preflight, rejected before: re-request | ![](request-preflight-rejected-light.png) | ![](request-preflight-rejected-dark.png) |
+| Request form preflight, approval expired: re-request | ![](request-preflight-expired-light.png) | ![](request-preflight-expired-dark.png) |
+| Request form preflight, not known yet: fetched and scanned on submit | ![](request-preflight-unknown-light.png) | ![](request-preflight-unknown-dark.png) |
+| Request form preflight, known, not approved in the feed yet | ![](request-preflight-requestable-light.png) | ![](request-preflight-requestable-dark.png) |
 | Request detail (items, evidence, activity) | ![](request-detail-light.png) | ![](request-detail-dark.png) |
 | Request detail, break-glass | ![](request-detail-break-glass-light.png) | ![](request-detail-break-glass-dark.png) |
 | Approvals queue | ![](approvals-light.png) | ![](approvals-dark.png) |

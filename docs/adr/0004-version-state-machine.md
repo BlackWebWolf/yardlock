@@ -37,3 +37,5 @@ unrevoked `feed_versions` row for F (`Version.Servable` + `FeedApproval.Active`)
 - Revoked is terminal so a compromised release cannot be quietly re-approved. `POST /requests` therefore
   refuses a revoked version (409 `version_revoked`, whole request) and the pipeline rejects any item it finds on
   one (rule `version.revoked`); an item is never left waiting on a state that cannot advance.
+  The request form asks `GET /packages/{format}/{name}/versions/resolve` first, so a revoked version is shown as
+  terminal before anyone writes a justification; the 409 stays as the backstop.

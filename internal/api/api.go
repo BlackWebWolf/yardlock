@@ -101,6 +101,7 @@ type API struct {
 	discover          func(ctx context.Context, k core.VersionKey) (core.Version, error)
 	meta              MetaSource
 	scanRuns          ScanRunSource
+	openRequests      OpenRequestSource
 }
 
 // MetaSource supplies the OCI structure of versions; *catalog.Catalog implements it.
@@ -124,6 +125,7 @@ func New(o Options) *API {
 	}
 	a.meta, _ = o.Catalog.(MetaSource)
 	a.scanRuns, _ = o.Catalog.(ScanRunSource)
+	a.openRequests, _ = o.Catalog.(OpenRequestSource)
 	if len(a.auditGroups) == 0 {
 		a.auditGroups = defaultAuditGroups
 	}
@@ -149,6 +151,7 @@ func (a *API) Mount(r chi.Router) {
 		r.Get("/packages", a.searchPackages)
 		r.Get("/packages/{format}/{name}", a.getPackage)
 		r.Get("/packages/{format}/{name}/versions", a.listPackageVersions)
+		r.Get("/packages/{format}/{name}/versions/resolve", a.resolvePackageVersion)
 		r.Get("/feeds", a.listFeeds)
 		r.Get("/feeds/{feed}", a.getFeed)
 		r.Post("/versions/{id}/revoke", a.revoke)

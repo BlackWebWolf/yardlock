@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
@@ -35,8 +35,9 @@ describe('RequestFormPage', () => {
     expect(screen.getByLabelText('Package')).toHaveValue('docker.io/library/ruby')
     expect(screen.getByLabelText('Version(s)')).toHaveValue('4.1.0-preview2-slim-trixie')
     expect(await screen.findByRole('checkbox', { name: 'dev' })).toBeChecked()
-    // Everything but the justification came from the link.
-    expect(screen.getByLabelText('Justification (required)')).toHaveFocus()
+    // Everything but the justification came from the link and the server says it can be requested.
+    expect(await screen.findByText('Not known to Yardlock yet')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByLabelText('Justification (required)')).toHaveFocus())
   })
 
   it('explains what goes in Package and Version for each format', async () => {
@@ -109,10 +110,22 @@ describe('RequestFormPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('version nope@1.0.0 not found')
   })
 
-  it('shows why a revoked version was refused, per item', async () => {
+  it('shows why a revoked version was refused, per item, when it was revoked after the preflight', async () => {
     const message = (v: string) =>
       `docker.io/library/node ${v} was revoked on 2026-11-02 14:03 UTC by oidc:sec: Advisory GHSA-xxxx. Revoked versions cannot be requested again.`
     server.use(
+      http.get('*/api/v1/packages/:format/:name/versions/resolve', ({ request }) =>
+        HttpResponse.json({
+          format: 'oci',
+          package: 'docker.io/library/node',
+          version: new URL(request.url).searchParams.get('version')!,
+          known: false,
+          resolved: null,
+          revocation: null,
+          feeds: [],
+          can_request: true,
+        }),
+      ),
       http.post('*/api/v1/requests', () =>
         HttpResponse.json(
           {

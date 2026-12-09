@@ -1581,24 +1581,38 @@ legend {
   flex-direction: column;
 }
 
-/* Landing summary on the request form */
-.landing {
+/* Preflight on the request form: what a request would run into */
+.preflight-stack {
   display: flex;
-  gap: var(--space-4);
-  align-items: center;
-  padding: var(--space-4) var(--space-5);
-  border: 1px solid var(--accent);
-  background: var(--accent-soft);
-  border-radius: var(--radius-lg);
-}
-.landing {
+  flex-direction: column;
+  gap: var(--space-3);
   margin-bottom: var(--space-4);
 }
-.landing > .icon {
-  color: var(--accent);
-  flex: none;
+.preflight {
+  padding: var(--space-4) var(--space-5);
+  border-radius: var(--radius-lg);
 }
-.landing .pkg {
+.preflight-title {
+  font-weight: 600;
+}
+.callout .pull-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.pull-list li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.pull-list code {
+  overflow-wrap: anywhere;
+}
+.preflight .pkg {
   font-family: var(--font-mono);
   font-weight: 600;
   font-size: var(--text-lg);

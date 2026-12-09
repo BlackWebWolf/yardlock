@@ -14,6 +14,25 @@ func (c *Catalog) ListRequestsByFeed(ctx context.Context, feed string, f core.Re
 	return c.listRequests(ctx, f, feed)
 }
 
+// OpenRequestsForVersion lists the open requests (not decided or cancelled) holding an undecided item on
+// the version, newest first; Items is empty.
+func (c *Catalog) OpenRequestsForVersion(ctx context.Context, versionID core.ID) ([]core.Request, error) {
+	rows, err := c.pool.Query(ctx, `SELECT DISTINCT r.id, r.feeds, r.status, r.created_at FROM requests r
+		JOIN request_items i ON i.request_id = r.id
+		WHERE i.version_id = $1 AND i.status = 'pending' AND r.status NOT IN ('decided', 'cancelled')
+		ORDER BY r.id DESC`, versionID)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (r core.Request, err error) {
+		var status string
+		err = row.Scan(&r.ID, &r.Feeds, &status, &r.CreatedAt)
+		r.Status = core.RequestStatus(status)
+		return r, err
+	})
+	return out, mapErr(err)
+}
+
 // QueueQuery selects undecided request items for an approver.
 type QueueQuery struct {
 	// Feeds are the feeds the caller approves; only requests whose every target feed is among them qualify.
