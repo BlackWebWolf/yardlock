@@ -1,0 +1,10 @@
+{
+  "SchemaVersion": 2,
+  "ArtifactName": "/tmp/yardlock-vuln-1/image",
+  "ArtifactType": "container_image",
+  "Metadata": {
+    "OS": {"Family": "debian", "Name": "10.13", "EOSL": true},
+    "ImageConfig": {"config": {"Env": ["PATH=/usr/local/bin:/usr/bin", "NODE_VERSION=14.21.3", "YARN_VERSION=1.22.19"]}}
+  },
+  "Results": [{"Target": "image (debian 10.13)", "Class": "os-pkgs", "Type": "debian"}]
+}

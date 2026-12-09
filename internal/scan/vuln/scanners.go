@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/BlackWebWolf/yardlock/internal/core"
+	"github.com/BlackWebWolf/yardlock/internal/scan/eol"
 )
 
 // Trivy flags and OSV-Scanner flags live here only.
@@ -31,9 +33,13 @@ func workDir(tmp string) (string, error) {
 }
 
 func finish(name string, cfg Config, start time.Time, fs []core.Finding) core.ScanVerdict {
+	st := cfg.Thresholds.Status(fs)
+	if st == core.VerdictPass && slices.ContainsFunc(fs, eol.Is) {
+		st = core.VerdictWarn
+	}
 	return core.ScanVerdict{
 		Scanner:    name,
-		Status:     cfg.Thresholds.Status(fs),
+		Status:     st,
 		Findings:   fs,
 		Summary:    summarize(name, fs),
 		StartedAt:  start,
@@ -94,6 +100,13 @@ func (t *Trivy) Scan(ctx context.Context, a core.Artifact) (core.ScanVerdict, er
 	}
 	for i := range fs {
 		fs[i].Location = relTo(wd, fs[i].Location)
+	}
+	if a.Version.Ref.Format == core.FormatOCI {
+		eolFs, err := trivyEOL(r.stdout, a.Version.Ref.Name, time.Now())
+		if err != nil {
+			return core.ScanVerdict{}, err
+		}
+		fs = append(eolFs, fs...)
 	}
 	return finish("trivy", t.cfg, start, fs), nil
 }

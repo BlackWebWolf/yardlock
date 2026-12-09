@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"regexp"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -68,7 +70,7 @@ func Validate(path string) []error {
 	if err != nil {
 		return []error{err}
 	}
-	_, errs := Compile(data)
+	_, errs := CompileFile(data)
 	return errs
 }
 
@@ -87,7 +89,7 @@ func (e *Engine) reload() error {
 		return fmt.Errorf("policy: %w", err)
 	}
 	sum := sha256.Sum256(data)
-	rs, errs := Compile(data)
+	rs, errs := CompileFile(data)
 	if len(errs) > 0 {
 		e.sum.Store(&sum)
 		return fmt.Errorf("policy %s: %w", e.path, errors.Join(errs...))
@@ -140,22 +142,35 @@ func (e *Engine) Evaluate(ctx context.Context, in core.PolicyInput) (core.Outcom
 			RuleIDs: []string{InvariantRevoked},
 		}, nil
 	}
+	eol := eolFindings(in, e.opts.VerifyScan)
 	in.Scans = trustedScans(in, e.opts.VerifyScan)
 	rs := e.rules.Load()
 	m := matcher{in: in, baseline: baselineFor(in, e.opts.Baseline), ctx: ctx}
 	if rs.usesBump() && m.baseline == nil {
 		return core.Outcome{}, errors.New("policy: rules use bump matchers but no baseline source is configured")
 	}
+	r := &rs.def
 	for i := range rs.rules {
 		ok, err := m.match(&rs.rules[i])
 		if err != nil {
 			return core.Outcome{}, fmt.Errorf("policy: rule %s: %w", rs.rules[i].id, err)
 		}
 		if ok {
-			return applyInvariants(build(&rs.rules[i], in), in), nil
+			r = &rs.rules[i]
+			break
 		}
 	}
-	return applyInvariants(build(&rs.def, in), in), nil
+	o := applyInvariants(build(r, in), in)
+	if len(eol) > 0 && rs.feeds[in.Feed.Name].eolFail && o.Kind != core.OutcomeReject {
+		o = core.Outcome{Kind: core.OutcomeReject, Reasons: append(o.Reasons, "end of life: "+strings.Join(eol, "; ")),
+			RuleIDs: append(o.RuleIDs, RuleEOL)}
+	}
+	return checkRequired(o, in, rs.RequiredScanners(in.Version.Ref.Format, in.Feed.Name)), nil
+}
+
+// RequiredScanners implements core.ScanRequirements for the loaded rule set.
+func (e *Engine) RequiredScanners(f core.Format, feed string) []string {
+	return e.rules.Load().RequiredScanners(f, feed)
 }
 
 const (
@@ -164,7 +179,71 @@ const (
 	InvariantScanFail    = "invariant:scan-fail"
 	InvariantScanWarn    = "invariant:scan-warn"
 	InvariantScanError   = "invariant:scan-error"
+	// RuleRequiredMissing: a scanner the policy requires for the format and feed has no verdict (F11).
+	RuleRequiredMissing = core.RuleRequiredMissing
+	// RuleEOL: the feed rejects end-of-life findings (eol: fail).
+	RuleEOL = "scan.eol"
 )
+
+var vulnScanners = []string{"trivy", "osv"}
+
+// checkRequired blocks auto-approval while a required scanner has no verdict and records what was checked.
+func checkRequired(o core.Outcome, in core.PolicyInput, required []string) core.Outcome {
+	ran := core.ScannerStatuses(in.Scans)
+	var missing, done []string
+	for _, s := range required {
+		if _, ok := ran[s]; !ok {
+			missing = append(missing, s)
+		}
+	}
+	for _, n := range slices.Sorted(maps.Keys(ran)) {
+		done = append(done, n+"="+string(ran[n]))
+	}
+	checked := "checked: " + orNone(done) + "; required: " + orNone(required)
+	if len(missing) > 0 {
+		checked += "; missing: " + strings.Join(missing, ", ")
+	}
+	if !slices.ContainsFunc(vulnScanners, func(s string) bool { _, ok := ran[s]; return ok }) {
+		checked += "; no vulnerability scan"
+	}
+	o.Reasons = append(o.Reasons, checked)
+	if len(missing) > 0 && o.Kind == core.OutcomeAutoApprove {
+		o.Kind, o.ExpiresAt = core.OutcomeNeedsReview, nil
+		o.Reasons = append(o.Reasons, "auto-approve blocked: required scanners missing: "+strings.Join(missing, ", "))
+		o.RuleIDs = append(o.RuleIDs, RuleRequiredMissing)
+	}
+	return o
+}
+
+func orNone(s []string) string {
+	if len(s) == 0 {
+		return "none"
+	}
+	return strings.Join(s, ", ")
+}
+
+// eolFindings lists the end-of-life findings ("eol.*") of trusted verdicts.
+func eolFindings(in core.PolicyInput, verify func(core.ScanVerdict) bool) []string {
+	var out []string
+	for _, v := range in.Scans {
+		if !trusted(in, v, verify) {
+			continue
+		}
+		for _, f := range v.Findings {
+			if strings.HasPrefix(f.ID, "eol.") && !slices.Contains(out, f.Title) {
+				out = append(out, f.Title)
+			}
+		}
+	}
+	return out
+}
+
+func trusted(in core.PolicyInput, v core.ScanVerdict, verify func(core.ScanVerdict) bool) bool {
+	if verify == nil {
+		return true
+	}
+	return in.Version.Digest != "" && v.VersionID == in.Version.ID && v.Digest == in.Version.Digest && verify(v)
+}
 
 func build(r *rule, in core.PolicyInput) core.Outcome {
 	reason := r.reason
@@ -242,8 +321,7 @@ func trustedScans(in core.PolicyInput, verify func(core.ScanVerdict) bool) []cor
 	out := make([]core.ScanVerdict, len(in.Scans))
 	for i, v := range in.Scans {
 		out[i] = v
-		bound := in.Version.Digest != "" && v.VersionID == in.Version.ID && v.Digest == in.Version.Digest
-		if !bound || !verify(v) {
+		if !trusted(in, v, verify) {
 			out[i].Status = core.VerdictError
 			out[i].Summary = "untrusted verdict (unsigned, unknown key or not bound to the pinned digest): " + v.Summary
 		}

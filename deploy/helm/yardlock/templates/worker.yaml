@@ -1,3 +1,6 @@
+{{- if has "noop" .Values.config.scan.scanners }}
+{{- fail "config.scan.scanners: noop is a test scanner and never satisfies the policy's required_scanners (F11)" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:

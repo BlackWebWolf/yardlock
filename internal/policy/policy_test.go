@@ -46,6 +46,22 @@ type tc struct {
 	approved []string
 	want     core.OutcomeKind
 	rule     string
+	// bare skips adding passing verdicts for the required scanners the case does not mention.
+	bare bool
+}
+
+// withRequired adds a pass for every required scanner the scans do not mention, so cases test their rule.
+func withRequired(e *Engine, f core.Format, feed string, scans []core.ScanVerdict) []core.ScanVerdict {
+	if len(scans) == 0 {
+		return scans
+	}
+	out := slices.Clone(scans)
+	for _, s := range e.RequiredScanners(f, feed) {
+		if !slices.ContainsFunc(out, func(v core.ScanVerdict) bool { return v.Scanner == s }) {
+			out = append(out, pass(s))
+		}
+	}
+	return out
 }
 
 func run(t *testing.T, file string, cases []tc) {
@@ -64,7 +80,11 @@ func run(t *testing.T, file string, cases []tc) {
 			if !c.noAge {
 				v.UpstreamPublishedAt = ago(c.age)
 			}
-			out, err := eng.Evaluate(t.Context(), core.PolicyInput{Version: v, Feed: feeds[c.feed], Scans: c.scans, Now: now})
+			scans := c.scans
+			if !c.bare {
+				scans = withRequired(eng, c.format, c.feed, scans)
+			}
+			out, err := eng.Evaluate(t.Context(), core.PolicyInput{Version: v, Feed: feeds[c.feed], Scans: scans, Now: now})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -114,8 +134,10 @@ func TestStrictProdPolicy(t *testing.T) {
 			scans: ok, want: core.OutcomeHold, rule: "hold-young-release"},
 		{name: "hashicorp minor", feed: "prod", format: core.FormatTerraform, pkg: "hashicorp/aws", version: "6.1.0", age: 20 * day,
 			approved: []string{"6.0.0"}, scans: ok, want: core.OutcomeAutoApprove, rule: "hashicorp-providers"},
-		{name: "hashicorp needs osv verdict", feed: "prod", format: core.FormatTerraform, pkg: "hashicorp/aws", version: "6.1.0", age: 20 * day,
-			approved: []string{"6.0.0"}, scans: []core.ScanVerdict{pass("trivy")}, want: core.OutcomeNeedsReview, rule: "default"},
+		{name: "hashicorp needs a scan", feed: "prod", format: core.FormatTerraform, pkg: "hashicorp/aws", version: "6.1.0", age: 20 * day,
+			approved: []string{"6.0.0"}, want: core.OutcomeNeedsReview, rule: "default"},
+		{name: "integrity-only oci goes to review", feed: "prod", format: core.FormatOCI, pkg: "docker.io/library/alpine", version: "3.20.2", age: 20 * day,
+			approved: []string{"3.20.1"}, scans: []core.ScanVerdict{pass("integrity")}, bare: true, want: core.OutcomeNeedsReview, rule: RuleRequiredMissing},
 		{name: "hashicorp major", feed: "prod", format: core.FormatTerraform, pkg: "hashicorp/aws", version: "7.0.0", age: 20 * day,
 			approved: []string{"6.0.0"}, scans: ok, want: core.OutcomeNeedsReview, rule: "default"},
 		{name: "third-party provider", feed: "prod", format: core.FormatTerraform, pkg: "evil/aws", version: "6.0.1", age: 20 * day,
@@ -167,7 +189,7 @@ func TestOutcomeDetails(t *testing.T) {
 	}
 
 	in.Version.UpstreamPublishedAt = ago(10 * day)
-	in.Scans = []core.ScanVerdict{pass("trivy")}
+	in.Scans = withRequired(eng, core.FormatNPM, "prod", []core.ScanVerdict{pass("trivy")})
 	out, _ = eng.Evaluate(t.Context(), in)
 	if want := now.Add(365 * day); out.ExpiresAt == nil || !out.ExpiresAt.Equal(want) {
 		t.Fatalf("expiry = %v, want feed default %v", out.ExpiresAt, want)
@@ -444,13 +466,14 @@ func TestExamplesDirAllValid(t *testing.T) {
 	}
 }
 
-const policyA = "rules:\n  - {id: a, action: auto-approve}\ndefault: {action: review}\n"
-const policyB = "rules:\n  - {id: b, action: reject}\ndefault: {action: review}\n"
+const requiredAll = "required_scanners: {oci: [integrity], npm: [integrity], terraform: [integrity], raw: [integrity]}\n"
+const policyA = requiredAll + "rules:\n  - {id: a, action: auto-approve}\ndefault: {action: review}\n"
+const policyB = requiredAll + "rules:\n  - {id: b, action: reject}\ndefault: {action: review}\n"
 
 func evalOne(t *testing.T, e *Engine) core.Outcome {
 	t.Helper()
 	o, err := e.Evaluate(t.Context(), core.PolicyInput{
-		Version: core.Version{Name: "1.0.0"}, Feed: feeds["sandbox"], Scans: []core.ScanVerdict{pass("t")}, Now: now,
+		Version: core.Version{Ref: core.PackageRef{Format: core.FormatNPM}, Name: "1.0.0"}, Feed: feeds["sandbox"], Scans: []core.ScanVerdict{pass("integrity")}, Now: now,
 	})
 	if err != nil {
 		t.Fatal(err)

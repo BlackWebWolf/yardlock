@@ -107,7 +107,7 @@ func rank(s core.VerdictStatus) int {
 // Run executes every applicable scanner and combines the results, worst status wins.
 func (r *Runner) Run(ctx context.Context, a core.Artifact) core.ScanVerdict {
 	start := r.clock()
-	out := core.ScanVerdict{Scanner: "combined", Status: core.VerdictPass, StartedAt: start}
+	out := core.ScanVerdict{Scanner: core.CombinedScanner, Status: core.VerdictPass, StartedAt: start}
 	var parts []string
 	for _, s := range r.Scanners {
 		if !s.Applies(a.Version.Ref.Format) {

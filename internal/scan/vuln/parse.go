@@ -6,8 +6,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/BlackWebWolf/yardlock/internal/core"
+	"github.com/BlackWebWolf/yardlock/internal/scan/eol"
 )
 
 const maxDescription = 2000
@@ -109,6 +111,35 @@ func parseTrivy(b []byte) ([]core.Finding, error) {
 	return out, nil
 }
 
+type trivyMeta struct {
+	Metadata struct {
+		OS *struct {
+			Family string
+			Name   string
+			EOSL   bool
+		}
+		ImageConfig struct {
+			Config struct{ Env []string } `json:"config"`
+		}
+	}
+}
+
+// trivyEOL turns trivy's end-of-service-life OS flag and the image's runtime version into eol.* findings.
+func trivyEOL(b []byte, repo string, now time.Time) ([]core.Finding, error) {
+	var m trivyMeta
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, fmt.Errorf("trivy output: %w", err)
+	}
+	var out []core.Finding
+	if o := m.Metadata.OS; o != nil && o.EOSL {
+		out = append(out, eol.OS(o.Family, o.Name, repo))
+	}
+	if f, ok := eol.Runtime(repo, m.Metadata.ImageConfig.Config.Env, "", now); ok {
+		out = append(out, f)
+	}
+	return out, nil
+}
+
 type osvReport struct {
 	Results []struct {
 		Source   struct{ Path string }
@@ -193,6 +224,15 @@ func parseOSV(b []byte) ([]core.Finding, error) {
 }
 
 func summarize(name string, fs []core.Finding) string {
+	var ends []string
+	for _, f := range fs {
+		if eol.Is(f) {
+			ends = append(ends, f.Title)
+		}
+	}
+	if len(ends) > 0 {
+		return summarize(name, slices.DeleteFunc(slices.Clone(fs), eol.Is)) + "; " + strings.Join(ends, "; ")
+	}
 	if len(fs) == 0 {
 		return name + ": no known vulnerabilities"
 	}

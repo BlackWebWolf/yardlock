@@ -124,9 +124,14 @@ func (p *Pipeline) apply(ctx context.Context, req core.Request, item core.Reques
 			merged.ExpiresAt = o.ExpiresAt
 		}
 	}
+	missing := core.RequiredMissing(p.cfg.Policy, v.Ref.Format, req.Feeds, verdicts)
 	switch {
 	case merged.Until != nil:
 		merged.Kind = core.OutcomeHold
+	case allApprove && len(missing) > 0:
+		merged.Kind = core.OutcomeNeedsReview
+		merged.Reasons = append(merged.Reasons, "auto-approve refused: required scanners missing: "+strings.Join(missing, ", "))
+		merged.RuleIDs = append(merged.RuleIDs, core.RuleRequiredMissing)
 	case allApprove && core.AutoApproveAllowed(verdicts):
 		merged.Kind = core.OutcomeAutoApprove
 	case allApprove:

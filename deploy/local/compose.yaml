@@ -185,7 +185,7 @@ services:
       <<: *common-env
       YARDLOCK_DATABASE_DSN_SCAN_FILE: /run/secrets/yardlock/dsn
       YARDLOCK_SCAN_KEY_FILE: /run/secrets/yardlock/scan.key
-      YARDLOCK_SCANNERS: ${YARDLOCK_LOCAL_SCANNERS:-integrity,npm-heuristics}
+      YARDLOCK_SCANNERS: ${YARDLOCK_LOCAL_SCANNERS:-integrity,npm-heuristics,trivy,osv}
       YARDLOCK_VULN_CACHE_DIR: /tmp/vuln
       YARDLOCK_SCAN_CONCURRENCY: "1"
     volumes:
@@ -199,7 +199,7 @@ services:
     networks: [backend]
     read_only: true
     restart: unless-stopped
-    deploy: {resources: {limits: {memory: 512m}}}
+    deploy: {resources: {limits: {memory: 1536m}}}
 
   # One-shot: `make local-anchor` signs the audit chain head; `make local-audit-verify` checks the chain against it.
   audit:

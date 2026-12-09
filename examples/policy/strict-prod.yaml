@@ -1,5 +1,15 @@
 # Production: only first-party Terraform providers, trusted npm scopes and official image
 # patches auto-approve; high/critical findings are rejected outright.
+
+required_scanners:
+  oci: [integrity, trivy]
+  npm: [integrity, osv, npm-heuristics, trivy]
+  terraform: [integrity]
+  raw: [integrity]
+
+feeds:
+  prod: {eol: fail}
+
 rules:
   - id: reject-high-severity
     when:
@@ -19,7 +29,7 @@ rules:
       package: ["hashicorp/*"]
       bump: [patch, minor]
       prerelease: false
-      scan: {scanner: osv, status: [pass]}
+      scan: {status: [pass]}
     action: auto-approve
     expires_in: 180d
     reason: first-party provider, non-major

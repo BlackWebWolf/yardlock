@@ -2,7 +2,9 @@ package core
 
 import (
 	"context"
+	"regexp"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -77,4 +79,87 @@ func LatestVerdicts(scans []ScanVerdict) []ScanVerdict {
 // AutoApproveAllowed re-asserts the policy guarantee (ADR 0006, F10): only an all-pass set of verdicts auto-approves.
 func AutoApproveAllowed(verdicts []ScanVerdict) bool {
 	return len(verdicts) > 0 && !slices.ContainsFunc(verdicts, func(s ScanVerdict) bool { return s.Status != VerdictPass })
+}
+
+// CombinedScanner names the verdict the scan worker signs over all applicable scanners; its signed Summary
+// lists every scanner that ran as "name=status, ...".
+const CombinedScanner = "combined"
+
+var scannerPart = regexp.MustCompile(`^([a-z0-9][a-z0-9-]*)=(pass|warn|fail|error)$`)
+
+func statusRank(s VerdictStatus) int {
+	switch s {
+	case VerdictPass:
+		return 0
+	case VerdictWarn:
+		return 1
+	case VerdictFail:
+		return 3
+	}
+	return 2
+}
+
+// ScannerStatuses expands verdicts into one status per scanner that ran. A combined verdict whose summary does not
+// parse, or whose status is not the worst of its parts (it was rewritten as untrusted), counts as "combined=error".
+func ScannerStatuses(verdicts []ScanVerdict) map[string]VerdictStatus {
+	out := map[string]VerdictStatus{}
+	set := func(n string, s VerdictStatus) {
+		if old, ok := out[n]; !ok || statusRank(s) > statusRank(old) {
+			out[n] = s
+		}
+	}
+	for _, v := range verdicts {
+		if v.Scanner != CombinedScanner {
+			set(v.Scanner, v.Status)
+			continue
+		}
+		parts := map[string]VerdictStatus{}
+		worst, ok := VerdictPass, v.Summary != ""
+		for p := range strings.SplitSeq(v.Summary, ", ") {
+			m := scannerPart.FindStringSubmatch(p)
+			if m == nil {
+				ok = false
+				break
+			}
+			parts[m[1]] = VerdictStatus(m[2])
+			if statusRank(VerdictStatus(m[2])) > statusRank(worst) {
+				worst = VerdictStatus(m[2])
+			}
+		}
+		if !ok || worst != v.Status {
+			set(CombinedScanner, VerdictError)
+			continue
+		}
+		for n, s := range parts {
+			set(n, s)
+		}
+	}
+	return out
+}
+
+// RuleRequiredMissing is the outcome rule id when a required scanner has no verdict (F11).
+const RuleRequiredMissing = "scan.required-missing"
+
+// ScanRequirements is implemented by policy engines that require scanners per format and feed (F11).
+type ScanRequirements interface {
+	RequiredScanners(f Format, feed string) []string
+}
+
+// RequiredMissing lists the scanners pol requires for format f in any of feeds that have no verdict at all;
+// nil when pol declares no requirements. Auto-approval needs this empty (F11).
+func RequiredMissing(pol PolicyEngine, f Format, feeds []string, verdicts []ScanVerdict) []string {
+	r, ok := pol.(ScanRequirements)
+	if !ok {
+		return nil
+	}
+	ran := ScannerStatuses(verdicts)
+	var missing []string
+	for _, feed := range feeds {
+		for _, s := range r.RequiredScanners(f, feed) {
+			if _, ok := ran[s]; !ok && !slices.Contains(missing, s) {
+				missing = append(missing, s)
+			}
+		}
+	}
+	return missing
 }
