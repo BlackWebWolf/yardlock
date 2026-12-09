@@ -130,6 +130,26 @@ describe('ApprovalsPage', () => {
     expect(screen.queryByRole('button', { name: 'Review hashicorp/aws 5.82.0 in request 101' })).not.toBeInTheDocument()
   })
 
+  it('moves through the queue with j/k and opens the decision with a/r', async () => {
+    renderAs('alice')
+    const user = userEvent.setup()
+    const table = await screen.findByRole('table', { name: /awaiting a decision/ })
+    const reviews = within(table).getAllByRole('button', { name: /^Review / })
+    await user.keyboard('j')
+    expect(reviews[1]).toHaveFocus()
+    await user.keyboard('k')
+    expect(reviews[0]).toHaveFocus()
+    await user.keyboard('r')
+    const dialog = await screen.findByRole('dialog', { name: 'Decide hashicorp/aws 5.82.0' })
+    expect(within(dialog).getByRole('button', { name: 'Reject' })).toHaveClass('btn-danger')
+    const reason = await within(dialog).findByLabelText('Reason (required)')
+    await user.keyboard('j') // typing in the dialog never moves the queue
+    expect(reason).toHaveValue('j')
+    await user.clear(reason)
+    await user.type(reason, 'no{Control>}{Enter}{/Control}')
+    expect(await screen.findByText('hashicorp/aws 5.82.0 rejected.')).toBeInTheDocument()
+  })
+
   it('shows a server error inside the dialog', async () => {
     server.use(http.post('*/api/v1/requests/:id/decision', () => HttpResponse.json({ code: 'forbidden', message: 'not an approver of feed prod' }, { status: 403 })))
     renderAs('alice')

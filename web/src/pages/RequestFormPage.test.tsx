@@ -35,6 +35,20 @@ describe('RequestFormPage', () => {
     expect(screen.getByLabelText('Package')).toHaveValue('docker.io/library/ruby')
     expect(screen.getByLabelText('Version(s)')).toHaveValue('4.1.0-preview2-slim-trixie')
     expect(await screen.findByRole('checkbox', { name: 'dev' })).toBeChecked()
+    // Everything but the justification came from the link.
+    expect(screen.getByLabelText('Justification (required)')).toHaveFocus()
+  })
+
+  it('explains what goes in Package and Version for each format', async () => {
+    renderForm('/requests/new?format=oci')
+    const user = userEvent.setup()
+    expect(screen.getByLabelText('Package')).toHaveAttribute('placeholder', 'docker.io/library/ruby')
+    expect(screen.getByLabelText('Package')).toHaveAccessibleDescription(/Full registry path.*library\//)
+    expect(screen.getByLabelText('Version(s)')).toHaveAccessibleDescription(/tag.*sha256: digest/)
+    await user.selectOptions(screen.getByLabelText('Format'), 'npm')
+    expect(screen.getByLabelText('Package')).toHaveAccessibleDescription(/@scope\/pkg/)
+    expect(screen.getByLabelText('Justification (required)')).not.toHaveFocus()
+    await screen.findByRole('checkbox', { name: 'dev' })
   })
 
   it('requires package, version, feed and justification', async () => {

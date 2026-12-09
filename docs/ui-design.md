@@ -1,0 +1,55 @@
+# Web UI design note
+
+The web UI is a calm tool surface: a sidebar (Requests, Approvals with a live count, Packages, Dashboards,
+Audit, Account), a top bar with the promotion path of feeds (feeds you approve are highlighted), theme toggle,
+shortcut sheet and user menu. Screens are in `web/screenshots/after/`.
+
+## Tokens and components
+
+- `web/src/styles/tokens.css` holds every colour, size and radius as CSS custom properties. Light and dark come
+  from one definition through `light-dark()`; `color-scheme` follows the OS unless the toggle pins
+  `data-theme="light|dark"` (stored in `localStorage`).
+- One accent (indigo) plus semantic pairs (ok, warn, danger, info, neutral), each with ink, soft background and
+  border. All text pairs meet WCAG 2.2 AA (4.5:1) in both themes. Status never relies on colour alone:
+  `StatusChip` always renders an icon and a word (approved, pending, rejected, revoked, expired; pass, warn,
+  fail, error).
+- System font stack, no web font, no external requests. Icons are inline SVG paths (`components/ui/Icon.tsx`).
+- Reusable pieces in `web/src/components/ui/`: Button, StatusChip/Chip, Card, PageHeader, Tabs (ARIA tablist with
+  roving focus), Toast (focusable live region), EmptyState (always says what to do next), Skeleton, ErrorState
+  (shows the API `request_id`), KeyHint, Charts (inline SVG bars and daily columns, single hue, direct labels;
+  the table under each chart is the data view). Dialogs and the scan drawer share `Modal` (focus trap, Escape,
+  focus return).
+- No new runtime dependency and no CSS-in-JS. No inline scripts; the theme is applied in `main.tsx` before the
+  first render. The server CSP (`frame-ancestors 'none'`) is unchanged.
+
+## Keyboard
+
+`?` shortcut sheet, `/` package search, `g` then `r a p d u` to navigate. In the approval queue `j`/`k` move the
+selection (the Review button takes focus), `a`/`r` open the decision dialog with approve/reject as the primary
+action, `o` opens the request, and Ctrl+Enter in the reason box submits the chosen decision. Shortcuts never fire
+while typing or while a dialog is open; "g then x" runs in the capture phase so page shortcuts on the same letter
+do not see it.
+
+## Behaviour and API changes
+
+- Request form: reads `package` (falls back to `name`) and preselects `feed` from blocked-client links; per-format
+  hints and placeholders for Package and Version; when everything but the justification is prefilled, the
+  justification is focused.
+- Package page: versions lead with the tag / `display_version`; the digest is secondary, truncated, mono and
+  copyable; platforms are chips; `published_at_source: image_config` shows "image created" with an "unverified"
+  chip; each row shows its feeds as a promotion track; the scan chip opens a drawer from
+  `GET /versions/{id}/scans` (findings sortable by severity, fixed version, links, signature, scanner error); row
+  actions come from `actions.promote_to` / `actions.request_for` and open a dialog with a required reason. A 202
+  promotion is reported as "did not pass the policy, sent for review as request #N". These fields are typed as
+  optional in `api/client.ts` and mocked in MSW until the generated schema has them; `/versions/{id}/scans` is read
+  as `{items: ScanRun[]}`.
+- New Audit page reads `GET /audit/events` (filter tabs by action). The sidebar count calls
+  `GET /approvals/queue` for approvers and refreshes after decisions; the top bar and package matrix call
+  `GET /feeds`.
+- Status labels are humanised ("needs review"); request activity (opened, scans, decisions, comments) is one
+  timeline; the package page lost the always-empty "Last pulled" column.
+
+## Bundle (gzip)
+
+Before: JS 98.1 kB, CSS 1.1 kB. After: JS 112.2 kB, CSS 6.5 kB. The JS growth is the new Audit page, scan drawer,
+action dialogs and shortcut handling; the design system itself is CSS.

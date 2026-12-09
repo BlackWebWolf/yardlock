@@ -14,7 +14,41 @@ export type RequestDetail = Schemas['RequestDetail']
 export type RequestStatus = Schemas['RequestStatus']
 
 export type ScanSummary = Schemas['ScanSummary']
-export type VersionRow = Version
+
+/** Additive fields from the version-readability API change; optional until schema.d.ts is regenerated. */
+export type Platform = { os: string; arch: string; variant?: string | null; digest: string }
+export type VersionActions = { promote_to: string[]; request_for: string[] }
+export type VersionExtras = {
+  tags?: string[]
+  display_version?: string
+  platforms?: Platform[]
+  published_at?: string | null
+  published_at_source?: 'registry' | 'image_config' | null
+  actions?: VersionActions
+}
+export type VersionRow = Version & VersionExtras
+
+export type SeverityCounts = { critical: number; high: number; medium: number; low: number; unknown: number }
+export type ScanFindingDetail = {
+  id: string
+  severity: string
+  title?: string | null
+  package?: string | null
+  installed_version?: string | null
+  fixed_version?: string | null
+  url?: string | null
+}
+export type ScanRun = {
+  scanner: string
+  status: 'pass' | 'warn' | 'fail' | 'error'
+  started_at?: string | null
+  finished_at?: string | null
+  key_id?: string | null
+  signature_valid?: boolean | null
+  summary?: SeverityCounts | null
+  findings?: ScanFindingDetail[]
+  error?: string | null
+}
 export type RequestKind = Schemas['RequestKind']
 export type QueueItem = Schemas['QueueItem']
 export type PromotableVersion = Schemas['PromotableVersion']
@@ -29,6 +63,7 @@ export class ApiError extends Error {
     public status: number,
     public code: string,
     message: string,
+    public requestId?: string,
   ) {
     super(message)
     this.name = 'ApiError'
@@ -51,7 +86,7 @@ type Result<T> = { data?: T; error?: unknown; response: Response }
 function unwrap<T>({ data, error, response }: Result<T>): T {
   if (error !== undefined || data === undefined) {
     const e = (error ?? {}) as Partial<Schemas['Error']>
-    throw new ApiError(response.status, e.code ?? 'internal', e.message ?? response.statusText)
+    throw new ApiError(response.status, e.code ?? 'internal', e.message ?? response.statusText, e.request_id)
   }
   return data
 }
@@ -207,7 +242,21 @@ export async function listFeeds(signal?: AbortSignal) {
   return unwrap(await client.GET('/feeds', { signal })).items
 }
 
-export type SessionInfo = Schemas['SessionList']['sessions'][number]
+/** GET /versions/{id}/scans is not in the generated schema yet, so it goes through plain fetch. */
+export async function listVersionScans(id: number, signal?: AbortSignal): Promise<ScanRun[]> {
+  const res = await globalThis.fetch(`${window.location.origin}/api/v1/versions/${id}/scans`, { credentials: 'same-origin', signal })
+  const body = (await res.json().catch(() => ({}))) as { items?: ScanRun[] } & Partial<Schemas['Error']>
+  if (!res.ok) throw new ApiError(res.status, body.code ?? 'internal', body.message ?? res.statusText, body.request_id)
+  return body.items ?? []
+}
+
+export type AuditEvent = Schemas['AuditEvent']
+
+export async function listAuditEvents(type: string | undefined, signal?: AbortSignal): Promise<AuditEvent[]> {
+  return unwrap(await client.GET('/audit/events', { params: { query: { type, limit: 100 } }, signal })).items
+}
+
+export type SessionInfo =Schemas['SessionList']['sessions'][number]
 
 export async function listMySessions(signal?: AbortSignal) {
   return unwrap(await client.GET('/me/sessions', { signal })).sessions
@@ -217,6 +266,6 @@ export async function revokeMySessions() {
   const { error, response } = await client.POST('/me/sessions/revoke-all', { headers: CSRF })
   if (!response.ok) {
     const e = (error ?? {}) as Partial<Schemas['Error']>
-    throw new ApiError(response.status, e.code ?? 'internal', e.message ?? response.statusText)
+    throw new ApiError(response.status, e.code ?? 'internal', e.message ?? response.statusText, e.request_id)
   }
 }

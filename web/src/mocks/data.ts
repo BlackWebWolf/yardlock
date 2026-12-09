@@ -1,4 +1,4 @@
-import type { BlockedStat, Feed, Me, Pkg, Request, RequestDetail, ScanSummary, ScanVerdict, VersionRow } from '../api/client'
+import type { AuditEvent, ScanRun, BlockedStat, Feed, Me, Pkg, Request, RequestDetail, ScanSummary, ScanVerdict, VersionRow } from '../api/client'
 
 /** The mock world's "today"; e2e pins the browser clock to this instant. */
 export const MOCK_NOW = '2026-12-08T12:00:00Z'
@@ -44,9 +44,47 @@ export const mockPackages: Pkg[] = [
   { id: 4, format: 'npm', name: '@types/node', upstream: 'registry.npmjs.org' },
   { id: 5, format: 'oci', name: 'docker.io/alpine/terragrunt', upstream: 'registry-1.docker.io' },
   { id: 6, format: 'raw', name: 'github.com/tflint/tflint-linux-amd64', upstream: 'github.com' },
+  { id: 7, format: 'oci', name: 'docker.io/library/ruby', upstream: 'registry-1.docker.io' },
 ]
 
 const D = (n: string) => `sha256:${n.repeat(64).slice(0, 64)}`
+const plat = (arch: string, d: string, variant: string | null = null) => ({ os: 'linux', arch, variant, digest: D(d) })
+
+/** Detailed scan runs per version id, newest first; versions not listed derive one run from their summary. */
+export const mockScanRuns: Record<number, ScanRun[]> = {
+  72: [
+    {
+      scanner: 'trivy',
+      status: 'fail',
+      started_at: '2026-12-05T08:00:00Z',
+      finished_at: '2026-12-05T08:02:10Z',
+      key_id: 'scanner-2026',
+      signature_valid: true,
+      summary: { critical: 1, high: 3, medium: 2, low: 1, unknown: 0 },
+      findings: [
+        { id: 'CVE-2026-2201', severity: 'high', title: 'Heap overflow in libyaml', package: 'libyaml-0-2', installed_version: '0.2.5-1', fixed_version: '0.2.5-2', url: 'https://example.com/CVE-2026-2201' },
+        { id: 'CVE-2026-2100', severity: 'critical', title: 'OpenSSL remote code execution', package: 'libssl3', installed_version: '3.0.15-1', fixed_version: '3.0.16-1', url: 'https://example.com/CVE-2026-2100' },
+        { id: 'CVE-2026-2310', severity: 'low', title: 'Information leak in tzdata parser', package: 'tzdata', installed_version: '2025b-1', fixed_version: null },
+        { id: 'CVE-2026-2202', severity: 'high', title: 'Use after free in zlib inflate', package: 'zlib1g', installed_version: '1:1.3.dfsg-3', fixed_version: '1:1.3.dfsg-4' },
+        { id: 'CVE-2026-2290', severity: 'medium', title: 'Regex DoS in uri gem', package: 'uri', installed_version: '1.0.1', fixed_version: '1.0.3', url: 'https://example.com/CVE-2026-2290' },
+        { id: 'CVE-2026-2203', severity: 'high', title: 'Integer overflow in libxml2', package: 'libxml2', installed_version: '2.9.14', fixed_version: null },
+        { id: 'CVE-2026-2291', severity: 'medium', title: 'Header injection in net-http', package: 'net-http', installed_version: '0.4.1', fixed_version: '0.6.0' },
+      ],
+      error: null,
+    },
+    {
+      scanner: 'osv',
+      status: 'error',
+      started_at: '2026-12-05T08:00:00Z',
+      finished_at: '2026-12-05T08:05:00Z',
+      key_id: null,
+      signature_valid: null,
+      summary: null,
+      findings: [],
+      error: 'osv: database download timed out after 300s',
+    },
+  ],
+}
 const ap = (feed: string, at: string, active = true, revoked_at: string | null = null) => ({
   feed,
   approved_at: at,
@@ -75,7 +113,7 @@ export function seedVersions(): VersionRow[] {
     scan: null,
     ...rest,
   })
-  const [aws, random, lodash, node, oci, raw] = mockPackages
+  const [aws, random, lodash, node, oci, raw, ruby] = mockPackages
   return [
     v(aws, 11, {
       version: '5.80.0',
@@ -146,9 +184,63 @@ export function seedVersions(): VersionRow[] {
       expires_at: '2027-02-01T00:00:00Z',
       feeds: [ap('dev', '2026-11-20T09:00:00Z'), ap('prod', '2026-11-22T09:00:00Z')],
       aliases: ['1.9', 'latest'],
+      tags: ['1.9', 'latest'],
+      display_version: '1.9',
+      platforms: [plat('amd64', '1a'), plat('arm64', '1b', 'v8')],
+      published_at: '2026-11-18T09:00:00Z',
+      published_at_source: 'registry',
       scan: scan('pass', 0, 'unknown', 'no findings'),
     }),
-    v(oci, 52, { version: D('29'), digest: D('29'), upstream_published_at: '2026-10-02T09:00:00Z', aliases: ['1.8'] }),
+    v(oci, 52, {
+      version: D('29'),
+      digest: D('29'),
+      upstream_published_at: '2026-10-02T09:00:00Z',
+      aliases: ['1.8'],
+      tags: ['1.8'],
+      display_version: '1.8',
+      platforms: [plat('amd64', '2a')],
+      published_at: '2026-10-02T09:00:00Z',
+      published_at_source: 'registry',
+    }),
+    v(ruby, 71, {
+      version: D('4c'),
+      digest: D('4c'),
+      upstream_published_at: '2026-11-25T09:00:00Z',
+      state: 'approved',
+      expires_at: '2027-05-01T00:00:00Z',
+      feeds: [ap('dev', '2026-11-27T09:00:00Z'), ap('prod', '2026-12-02T09:00:00Z')],
+      aliases: ['3.3-slim', '3.3'],
+      tags: ['3.3-slim', '3.3'],
+      display_version: '3.3-slim',
+      platforms: [plat('amd64', '5a'), plat('arm64', '5b', 'v8')],
+      published_at: '2026-11-25T09:00:00Z',
+      published_at_source: 'registry',
+      scan: scan('warn', 4, 'medium', '2 medium, 2 low findings'),
+    }),
+    v(ruby, 72, {
+      version: D('5d'),
+      digest: D('5d'),
+      upstream_published_at: '2026-12-03T09:00:00Z',
+      state: 'approved',
+      expires_at: '2027-06-01T00:00:00Z',
+      feeds: [ap('dev', '2026-12-05T09:00:00Z')],
+      aliases: ['3.4-slim'],
+      tags: ['3.4-slim'],
+      display_version: '3.4-slim',
+      platforms: [plat('amd64', '6a'), plat('arm64', '6b', 'v8')],
+      published_at: '2026-12-03T09:00:00Z',
+      published_at_source: 'image_config',
+      scan: scan('fail', 7, 'critical', '1 critical, 3 high findings'),
+    }),
+    v(ruby, 73, {
+      version: D('6e'),
+      digest: D('6e'),
+      upstream_published_at: '2026-12-07T09:00:00Z',
+      display_version: 'sha256:6e6e6e6e6e6e',
+      platforms: [plat('amd64', '7a')],
+      published_at: '2026-12-07T09:00:00Z',
+      published_at_source: 'image_config',
+    }),
     v(random, 21, { version: '3.6.3', digest: D('3a'), state: 'rejected', upstream_published_at: '2026-11-01T09:00:00Z' }),
     v(node, 41, { version: '22.10.0', upstream_published_at: '2026-11-11T09:00:00Z' }),
     v(raw, 61, { version: 'v0.54.0', upstream_published_at: '2026-08-11T09:00:00Z' }),
@@ -236,4 +328,28 @@ export const mockBlocked: BlockedStat[] = [
   { feed: 'prod', format: 'npm', package: 'lodash', version: '4.17.22', count: 41, principals: 6, first_at: '2026-12-01T09:00:00Z', last_at: '2026-12-08T10:30:00Z' },
   { feed: 'dev', format: 'terraform', package: 'hashicorp/aws', version: '5.82.0', count: 9, principals: 2, first_at: '2026-12-05T09:00:00Z', last_at: '2026-12-07T16:00:00Z' },
   { feed: 'prod', format: 'oci', package: 'docker.io/alpine/terragrunt', version: '', count: 3, principals: 1, first_at: '2026-12-06T09:00:00Z', last_at: '2026-12-06T09:05:00Z' },
+]
+
+const h = (n: number) => n.toString(16).padStart(2, '0').repeat(32)
+const ev = (seq: number, at: string, actor: string, action: string, subject: string, data: Record<string, unknown> = {}): AuditEvent => ({
+  seq,
+  at,
+  actor,
+  action,
+  subject,
+  data,
+  prev_hash: h(seq - 1),
+  hash: h(seq),
+})
+
+/** Newest first, like the server. */
+export const mockAudit: AuditEvent[] = [
+  ev(212, '2026-12-08T09:30:00Z', 'oidc:carol@example.com', 'request.break_glass', 'request:104', { feeds: ['prod'], reason: 'INC-4711 prod outage, patched lodash needed now' }),
+  ev(211, '2026-12-08T08:15:00Z', 'oidc:alice@example.com', 'request.create', 'request:103', { feeds: ['dev', 'prod'] }),
+  ev(210, '2026-12-07T15:30:00Z', 'oidc:carol@example.com', 'request.create', 'request:102', { feeds: ['dev'] }),
+  ev(209, '2026-12-05T10:00:00Z', 'oidc:bob@example.com', 'request.create', 'request:101', { feeds: ['prod'] }),
+  ev(208, '2026-12-02T09:00:00Z', 'system:seed', 'request.create', 'request:105', { kind: 'seed' }),
+  ev(207, '2026-11-12T09:00:00Z', 'oidc:alice@example.com', 'feed.approve', 'version:12', { feed: 'dev', request: 91, reason: 'Routine bump' }),
+  ev(206, '2026-10-25T09:00:00Z', 'oidc:alice@example.com', 'version.promote', 'version:11', { from: 'dev', to: 'prod' }),
+  ev(205, '2026-09-01T09:00:00Z', 'oidc:sec@example.com', 'version.revoked', 'version:15', { reason: 'Advisory GHSA-xxxx' }),
 ]

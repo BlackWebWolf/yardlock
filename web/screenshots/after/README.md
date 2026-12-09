@@ -1,0 +1,24 @@
+# UI redesign: screenshots
+
+Every page in light and dark at 1440×900, against the MSW mock world (`MOCK_NOW` 2026-12-08 12:00 UTC).
+Regenerate with `npm run build:mock`, `npx vite preview --mode mock --outDir dist-mock --port 4199`, then
+`node scripts/screenshots.mjs screenshots/after http://localhost:4199`.
+
+| Page | Light | Dark |
+|---|---|---|
+| Sign in | ![](login-light.png) | ![](login-dark.png) |
+| Packages (search) | ![](packages-light.png) | ![](packages-dark.png) |
+| Package: terraform `hashicorp/aws` | ![](package-detail-light.png) | ![](package-detail-dark.png) |
+| Package: OCI `docker.io/library/ruby` (tags, platforms, feed track, row actions) | ![](package-detail-oci-light.png) | ![](package-detail-oci-dark.png) |
+| Scan drawer (findings by severity, signature, scanner error) | ![](package-scan-drawer-light.png) | ![](package-scan-drawer-dark.png) |
+| Requests | ![](requests-light.png) | ![](requests-dark.png) |
+| Request form opened from a blocked client's link | ![](request-new-from-client-link-light.png) | ![](request-new-from-client-link-dark.png) |
+| Request detail (items, evidence, activity) | ![](request-detail-light.png) | ![](request-detail-dark.png) |
+| Request detail, break-glass | ![](request-detail-break-glass-light.png) | ![](request-detail-break-glass-dark.png) |
+| Approvals queue | ![](approvals-light.png) | ![](approvals-dark.png) |
+| Decision dialog | ![](approvals-decision-dialog-light.png) | ![](approvals-decision-dialog-dark.png) |
+| Keyboard shortcuts (`?`) | ![](shortcut-sheet-light.png) | ![](shortcut-sheet-dark.png) |
+| Dashboards | ![](dashboards-light.png) | ![](dashboards-dark.png) |
+| Audit (as the incident revoker) | ![](audit-light.png) | ![](audit-dark.png) |
+| Account | ![](account-light.png) | ![](account-dark.png) |
+| Not found | ![](not-found-light.png) | ![](not-found-dark.png) |

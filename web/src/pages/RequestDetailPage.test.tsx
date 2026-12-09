@@ -54,9 +54,17 @@ describe('RequestDetailPage', () => {
     expect(await screen.findByText('A comment cannot be empty.')).toBeInTheDocument()
     await user.type(screen.getByLabelText('Add a comment'), 'Looks fine')
     await user.click(screen.getByRole('button', { name: 'Post comment' }))
-    const list = await screen.findByRole('list', { name: 'Comments' })
-    expect(within(list).getByText('Looks fine')).toBeInTheDocument()
-    expect(within(list).getByText('Carol Ops')).toBeInTheDocument()
+    const list = await screen.findByRole('list', { name: 'Activity' })
+    const entry = (await within(list).findByText('Looks fine')).closest('li')!
+    expect(entry).toHaveTextContent('Carol Ops commented')
+  })
+
+  it('shows the human version and opens the scan details of an item', async () => {
+    renderAs('alice', 101)
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Scan details for hashicorp/aws 5.82.0' }))
+    const drawer = await screen.findByRole('dialog', { name: 'Scans of hashicorp/aws 5.82.0' })
+    expect(await within(drawer).findByRole('table', { name: /trivy findings/ })).toHaveTextContent('CVE-2026-1001')
   })
 
   it('offers promotion where the feed promotes_from and the user approves the target', async () => {

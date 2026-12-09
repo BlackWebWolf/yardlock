@@ -11,6 +11,10 @@ import {
   type ParseResult,
   type VersionRef,
 } from '../api/client'
+import { ErrorState } from '../components/ui/ErrorState'
+import { Icon } from '../components/ui/Icon'
+import { PageHeader } from '../components/ui/PageHeader'
+import { Skeleton } from '../components/ui/Skeleton'
 import { parseBatch } from '../lib/requests'
 
 /** Splits on commas and whitespace; one request item per version. */
@@ -23,6 +27,39 @@ const PREVIEW_ROWS = 200
 
 type Mode = 'single' | 'batch' | 'file'
 const chunk = <T,>(all: T[], n: number): T[][] => Array.from({ length: Math.ceil(all.length / n) }, (_, i) => all.slice(i * n, (i + 1) * n))
+
+export const FORMAT_HELP: Record<Format, { label: string; pkg: string; pkgHint: string; version: string; versionHint: string }> = {
+  terraform: {
+    label: 'Terraform provider',
+    pkg: 'hashicorp/aws',
+    pkgHint: 'Provider source as namespace/type, e.g. hashicorp/aws.',
+    version: '5.80.0',
+    versionHint: 'Provider version, e.g. 5.80.0.',
+  },
+  npm: {
+    label: 'npm package',
+    pkg: 'lodash',
+    pkgHint: 'Package name as on the npm registry: lodash, or @scope/pkg for scoped packages.',
+    version: '4.17.21',
+    versionHint: 'Exact version, e.g. 4.17.21.',
+  },
+  oci: {
+    label: 'OCI / Docker image',
+    pkg: 'docker.io/library/ruby',
+    pkgHint: 'Full registry path. Docker Hub official images need library/, e.g. docker.io/library/ruby.',
+    version: '3.3-slim',
+    versionHint: 'An image tag (e.g. 3.3-slim) or a sha256: digest.',
+  },
+  raw: {
+    label: 'Raw file',
+    pkg: 'publisher/tool',
+    pkgHint: 'The file as publisher/tool, e.g. github.com/tflint/tflint-linux-amd64.',
+    version: 'v0.54.0',
+    versionHint: 'The release version, e.g. v0.54.0.',
+  },
+}
+
+const fmtDuration = (s: number) => (s >= 86_400 ? `${Math.round(s / 86_400)} d` : s >= 3600 ? `${Math.round(s / 3600)} h` : `${s} s`)
 
 export function RequestFormPage() {
   const [params] = useSearchParams()
@@ -37,18 +74,26 @@ export function RequestFormPage() {
   const [versions, setVersions] = useState(params.get('version') ?? '')
   const [lines, setLines] = useState('')
   const [feeds, setFeeds] = useState<Feed[] | null>(null)
-  const [feedsFailed, setFeedsFailed] = useState(false)
+  const [feedsError, setFeedsError] = useState<unknown>(null)
   const [chosen, setChosen] = useState<string[]>(() => params.getAll('feed').filter(Boolean))
   const [reason, setReason] = useState('')
   const [errors, setErrors] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const errRef = useRef<HTMLDivElement>(null)
+  const reasonRef = useRef<HTMLTextAreaElement>(null)
+  const [fromLink] = useState(() => !!pkg && !!versions && params.has('format'))
+  const [linkFeeds] = useState(chosen)
 
   useEffect(() => {
     const ctl = new AbortController()
-    listFeeds(ctl.signal).then(setFeeds, () => !ctl.signal.aborted && setFeedsFailed(true))
+    listFeeds(ctl.signal).then(setFeeds, (e) => !ctl.signal.aborted && setFeedsError(e ?? true))
     return () => ctl.abort()
   }, [])
+
+  useEffect(() => {
+    // Opened from a blocked client's link with everything filled in: only the justification is left.
+    if (fromLink && linkFeeds.length > 0) reasonRef.current?.focus()
+  }, [fromLink, linkFeeds])
 
   useEffect(() => {
     if (errors.length) errRef.current?.focus()
@@ -122,117 +167,212 @@ export function RequestFormPage() {
   }
 
   const toggle = (name: string) => setChosen((c) => (c.includes(name) ? c.filter((x) => x !== name) : [...c, name]))
+  const help = FORMAT_HELP[format]
 
   return (
     <section>
-      <h1>Request a version</h1>
-      <form onSubmit={(e) => void submit(e)} noValidate>
+      <PageHeader
+        title="Request a version"
+        crumbs={[{ to: '/requests', label: 'Requests' }]}
+        lede="Ask for a package version to be approved into one or more feeds. It is scanned first; an approver then decides."
+      />
+      {fromLink && (
+        <div className="landing form-card">
+          <Icon name="lock" size={20} />
+          <div className="callout-body">
+            <p className="muted small">
+              {linkFeeds.length ? `Not approved in ${linkFeeds.join(', ')} yet` : `Requesting a ${FORMAT_HELP[initialFormat].label}`}
+            </p>
+            <p className="pkg">
+              {pkg} <span className="muted">{versions}</span>
+            </p>
+            <p className="muted small">
+              {linkFeeds.length ? 'Everything is filled in: add a short justification and submit.' : 'Choose the target feeds, add a justification and submit.'}
+            </p>
+          </div>
+        </div>
+      )}
+      <form onSubmit={(e) => void submit(e)} noValidate className="card form-card">
         {errors.length > 0 && (
-          <div ref={errRef} role="alert" tabIndex={-1} className="error">
-            <p>Fix the following:</p>
-            <ul>
-              {errors.map((m) => (
-                <li key={m}>{m}</li>
-              ))}
-            </ul>
+          <div className="form-section">
+            <div ref={errRef} role="alert" tabIndex={-1} className="callout tone-danger">
+              <Icon name="octagon" />
+              <div className="callout-body">
+                <p>Fix the following:</p>
+                <ul>
+                  {errors.map((m) => (
+                    <li key={m}>{m}</li>
+                  ))}
+                </ul>
+              </div>
+            </div>
           </div>
         )}
 
-        <fieldset>
-          <legend>Mode</legend>
-          <label>
-            <input type="radio" name="mode" checked={mode === 'single'} onChange={() => setMode('single')} /> One package
-          </label>{' '}
-          <label>
-            <input type="radio" name="mode" checked={mode === 'batch'} onChange={() => setMode('batch')} /> Batch list
-          </label>{' '}
-          <label>
-            <input type="radio" name="mode" checked={mode === 'file'} onChange={() => setMode('file')} /> Lock file
-          </label>
-        </fieldset>
+        <div className="form-section">
+          <fieldset>
+            <legend>What do you need?</legend>
+            <div className="segmented">
+              <label>
+                <input type="radio" name="mode" checked={mode === 'single'} onChange={() => setMode('single')} />
+                One package
+              </label>
+              <label>
+                <input type="radio" name="mode" checked={mode === 'batch'} onChange={() => setMode('batch')} />
+                Batch list
+              </label>
+              <label>
+                <input type="radio" name="mode" checked={mode === 'file'} onChange={() => setMode('file')} />
+                Lock file
+              </label>
+            </div>
+          </fieldset>
 
-        {mode === 'file' ? (
-          <div>
-            <label htmlFor="rq-file">Lock file or manifest (up to 5 MiB)</label>
-            <input
-              id="rq-file"
-              type="file"
-              aria-describedby="rq-file-help"
-              onChange={(e) => void upload(e.target.files?.[0])}
-            />
-            <p id="rq-file-help" className="muted">
-              package-lock.json, npm-shrinkwrap.json, .terraform.lock.hcl, yardlock-tools.yaml, Dockerfile or an image YAML.
-              The server reads the file and shows what it found; nothing is requested until you submit.
-            </p>
-            {parsing && <p role="status">Reading the file…</p>}
-            {parsed && <ParsePreview result={parsed} />}
-          </div>
-        ) : mode === 'batch' ? (
-          <div>
-            <label htmlFor="rq-lines">Items, one per line: format package version</label>
+          {mode === 'file' ? (
+            <div className="field">
+              <label htmlFor="rq-file">Lock file or manifest (up to 5 MiB)</label>
+              <input id="rq-file" type="file" aria-describedby="rq-file-help" onChange={(e) => void upload(e.target.files?.[0])} />
+              <p id="rq-file-help" className="hint">
+                package-lock.json, npm-shrinkwrap.json, .terraform.lock.hcl, yardlock-tools.yaml, Dockerfile or an image YAML.
+                The server reads the file and shows what it found; nothing is requested until you submit.
+              </p>
+              {parsing && <Skeleton rows={3} label="Reading the file…" />}
+              {parsed && <ParsePreview result={parsed} />}
+            </div>
+          ) : mode === 'batch' ? (
+            <div className="field">
+              <label htmlFor="rq-lines">Items, one per line: format package version</label>
+              <textarea
+                id="rq-lines"
+                rows={8}
+                className="mono"
+                value={lines}
+                onChange={(e) => setLines(e.target.value)}
+                aria-describedby="rq-lines-help"
+                placeholder={'npm lodash 4.17.22\noci docker.io/library/ruby 3.3-slim'}
+              />
+              <p id="rq-lines-help" className="hint">
+                Formats: {FORMATS.join(', ')}. Lines starting with # are ignored.
+              </p>
+            </div>
+          ) : (
+            <div className="stack">
+              <div className="two-col">
+                <div className="field">
+                  <label htmlFor="rq-format">Format</label>
+                  <select id="rq-format" value={format} onChange={(e) => setFormat(e.target.value as Format)}>
+                    {FORMATS.map((f) => (
+                      <option key={f} value={f}>
+                        {f}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label htmlFor="rq-package">Package</label>
+                  <input
+                    id="rq-package"
+                    className="mono"
+                    value={pkg}
+                    placeholder={help.pkg}
+                    autoComplete="off"
+                    spellCheck={false}
+                    aria-describedby="rq-package-help"
+                    onChange={(e) => setPkg(e.target.value)}
+                  />
+                  <p id="rq-package-help" className="hint">
+                    {help.pkgHint}
+                  </p>
+                </div>
+              </div>
+              <div className="field">
+                <label htmlFor="rq-versions">Version(s)</label>
+                <input
+                  id="rq-versions"
+                  className="mono"
+                  value={versions}
+                  placeholder={help.version}
+                  autoComplete="off"
+                  spellCheck={false}
+                  onChange={(e) => setVersions(e.target.value)}
+                  aria-describedby="rq-versions-help"
+                />
+                <p id="rq-versions-help" className="hint">
+                  {help.versionHint} Separate several versions with spaces or commas.
+                </p>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="form-section">
+          <fieldset>
+            <legend>Target feeds</legend>
+            {feedsError !== null && <ErrorState message="Could not load feeds." error={feedsError} />}
+            {!feeds && feedsError === null && <Skeleton rows={1} label="Loading feeds…" />}
+            {feeds && (
+              <div className="options">
+                {feeds.map((f) => (
+                  <div key={f.name} className="option">
+                    <input id={`feed-${f.name}`} type="checkbox" checked={chosen.includes(f.name)} onChange={() => toggle(f.name)} aria-describedby={`feed-${f.name}-help`} />
+                    <div>
+                      <label htmlFor={`feed-${f.name}`} className="option-title">
+                        {f.name}
+                      </label>
+                      <span id={`feed-${f.name}-help`} className="hint">
+                        {f.promotes_from ? `Promotes from ${f.promotes_from}` : 'Direct'}
+                        {f.min_release_age_seconds ? ` · min. release age ${fmtDuration(f.min_release_age_seconds)}` : ''}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </fieldset>
+        </div>
+
+        <div className="form-section">
+          <div className="field">
+            <label htmlFor="rq-reason">Justification (required)</label>
             <textarea
-              id="rq-lines"
-              rows={8}
-              value={lines}
-              onChange={(e) => setLines(e.target.value)}
-              aria-describedby="rq-lines-help"
-              placeholder="npm lodash 4.17.22"
+              ref={reasonRef}
+              id="rq-reason"
+              rows={4}
+              value={reason}
+              required
+              aria-describedby="rq-reason-help"
+              placeholder="What is it for? Link a ticket if there is one."
+              onChange={(e) => setReason(e.target.value)}
             />
-            <p id="rq-lines-help" className="muted">
-              Formats: {FORMATS.join(', ')}. Lines starting with # are ignored.
+            <p id="rq-reason-help" className="hint">
+              Approvers see this next to the scan results.
             </p>
           </div>
-        ) : (
-          <div>
-            <label htmlFor="rq-format">Format</label>
-            <select id="rq-format" value={format} onChange={(e) => setFormat(e.target.value as Format)}>
-              {FORMATS.map((f) => (
-                <option key={f}>{f}</option>
-              ))}
-            </select>
-            <label htmlFor="rq-package">Package</label>
-            <input id="rq-package" value={pkg} onChange={(e) => setPkg(e.target.value)} />
-            <label htmlFor="rq-versions">Version(s)</label>
-            <input
-              id="rq-versions"
-              value={versions}
-              onChange={(e) => setVersions(e.target.value)}
-              aria-describedby="rq-versions-help"
-            />
-            <p id="rq-versions-help" className="muted">
-              Separate several versions with spaces or commas.
-            </p>
-          </div>
-        )}
 
-        <fieldset>
-          <legend>Target feeds</legend>
-          {feedsFailed && <p role="alert">Could not load feeds.</p>}
-          {!feeds && !feedsFailed && <p>Loading…</p>}
-          {feeds?.map((f) => (
-            <label key={f.name} className="check">
-              <input type="checkbox" checked={chosen.includes(f.name)} onChange={() => toggle(f.name)} /> {f.name}
-              {f.promotes_from && <span className="muted"> (promotes from {f.promotes_from})</span>}
+          <div className="break-glass-box">
+            <label className="check">
+              <input type="checkbox" checked={breakGlass} onChange={(e) => setBreakGlass(e.target.checked)} />
+              <span>Break-glass request</span>
             </label>
-          ))}
-        </fieldset>
+            {breakGlass ? (
+              <p role="note" className="callout tone-warn note">
+                <Icon name="zap" />
+                <span>
+                  Break-glass is for emergencies. The justification is required and must name the incident. The request is
+                  flagged in the audit log and approvers are alerted. Another approver must still approve it.
+                </span>
+              </p>
+            ) : (
+              <p className="hint">Only during an incident: flags the request for urgent review.</p>
+            )}
+          </div>
+        </div>
 
-        <label className="check">
-          <input type="checkbox" checked={breakGlass} onChange={(e) => setBreakGlass(e.target.checked)} /> Break-glass request
-        </label>
-        {breakGlass && (
-          <p role="note" className="warning">
-            Break-glass is for emergencies. The justification is required and must name the incident. The request is
-            flagged in the audit log and approvers are alerted. Another approver must still approve it.
-          </p>
-        )}
-
-        <label htmlFor="rq-reason">Justification (required)</label>
-        <textarea id="rq-reason" rows={4} value={reason} required onChange={(e) => setReason(e.target.value)} />
-
-        <div className="actions">
-          <Link to="/requests">Cancel</Link>
-          <button type="submit" disabled={busy}>
+        <div className="form-footer">
+          <Link to="/requests" className="btn btn-ghost">
+            Cancel
+          </Link>
+          <button type="submit" className="btn btn-primary btn-lg" disabled={busy}>
             Submit request
           </button>
         </div>
@@ -245,48 +385,53 @@ function ParsePreview({ result }: { result: ParseResult }) {
   const n = result.items.length
   const requests = Math.ceil(n / MAX_ITEMS)
   return (
-    <div>
+    <div className="stack">
       <p role="status">
         {n === 0 ? `No items found in ${result.filename}.` : `${n} item${n === 1 ? '' : 's'} found in ${result.filename}.`}
       </p>
       {requests > 1 && (
-        <p className="warning">
+        <p className="callout tone-info">
           A request holds at most {MAX_ITEMS} items, so these will be submitted as {requests} requests.
         </p>
       )}
       {result.warnings.length > 0 && (
-        <div>
-          <p>Warnings from the parser:</p>
-          <ul aria-label="Parser warnings">
-            {result.warnings.map((w, i) => (
-              <li key={`${i}-${w.message}`}>
-                {w.source ? `${w.source}: ` : ''}
-                {w.message}
-              </li>
-            ))}
-          </ul>
+        <div className="callout tone-warn">
+          <Icon name="alert" />
+          <div className="callout-body">
+            <p>Warnings from the parser:</p>
+            <ul aria-label="Parser warnings">
+              {result.warnings.map((w, i) => (
+                <li key={`${i}-${w.message}`}>
+                  {w.source ? `${w.source}: ` : ''}
+                  {w.message}
+                </li>
+              ))}
+            </ul>
+          </div>
         </div>
       )}
       {n > 0 && (
-        <table>
-          <caption>Items to request</caption>
-          <thead>
-            <tr>
-              <th scope="col">Format</th>
-              <th scope="col">Package</th>
-              <th scope="col">Version</th>
-            </tr>
-          </thead>
-          <tbody>
-            {result.items.slice(0, PREVIEW_ROWS).map((it) => (
-              <tr key={`${it.format}\0${it.package}\0${it.version}`}>
-                <td>{it.format}</td>
-                <th scope="row">{it.package}</th>
-                <td>{it.version}</td>
+        <div className="table-wrap">
+          <table>
+            <caption className="visible">Items to request</caption>
+            <thead>
+              <tr>
+                <th scope="col">Format</th>
+                <th scope="col">Package</th>
+                <th scope="col">Version</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {result.items.slice(0, PREVIEW_ROWS).map((it) => (
+                <tr key={`${it.format}\0${it.package}\0${it.version}`}>
+                  <td>{it.format}</td>
+                  <th scope="row">{it.package}</th>
+                  <td className="mono">{it.version}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
       {n > PREVIEW_ROWS && <p className="muted">…and {n - PREVIEW_ROWS} more.</p>}
     </div>

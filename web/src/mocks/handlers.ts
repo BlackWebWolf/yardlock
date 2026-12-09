@@ -1,11 +1,13 @@
 import { http, HttpResponse } from 'msw'
-import type { Me, ParseResult, QueueItem, RequestDetail, Schemas, VersionRow } from '../api/client'
+import type { Me, ParseResult, QueueItem, RequestDetail, ScanRun, Schemas, VersionActions, VersionRow } from '../api/client'
 import {
   buildRequests,
+  mockAudit,
   mockBlocked,
   mockFeeds,
   mockMe,
   mockPackages,
+  mockScanRuns,
   mockUsers,
   scanVerdict,
   seedVersions,
@@ -61,7 +63,51 @@ const principal = (me: Me) => ({ subject: me.subject, display: me.display, kind:
 const now = () => new Date().toISOString()
 
 const err = (status: number, code: Schemas['Error']['code'], message: string) =>
-  HttpResponse.json({ code, message } satisfies Schemas['Error'], { status })
+  HttpResponse.json({ code, message, request_id: `mock-${status}-${code}` } satisfies Schemas['Error'], { status })
+
+/** What the caller may do next with a version: promote along a chain they approve, or request into the next feed. */
+function actionsFor(v: VersionRow, me: Me | null): VersionActions {
+  const active = new Set((v.feeds ?? []).filter((f) => f.active).map((f) => f.feed))
+  const promote_to: string[] = []
+  const request_for: string[] = []
+  if (!me || v.state === 'revoked') return { promote_to, request_for }
+  for (const f of mockFeeds) {
+    if (active.has(f.name)) continue
+    const fromActive = !!f.promotes_from && active.has(f.promotes_from)
+    if (fromActive && me.approver_feeds.includes(f.name)) promote_to.push(f.name)
+    else if (fromActive || (!f.promotes_from && ['discovered', 'rejected', 'expired'].includes(v.state) && f.name !== 'infra')) request_for.push(f.name)
+  }
+  return { promote_to, request_for }
+}
+
+function scanRunsFor(v: VersionRow): ScanRun[] {
+  if (mockScanRuns[v.id]) return mockScanRuns[v.id]
+  if (!v.scan) return []
+  const verdict = scanVerdict(v.id, v.scan)
+  const findings = (verdict.findings ?? []).map((f) => ({
+    id: f.id,
+    severity: f.severity,
+    title: f.title,
+    package: v.package,
+    installed_version: v.version,
+    fixed_version: f.fixed_in ?? null,
+    url: f.url,
+  }))
+  const count = (s: string) => findings.filter((f) => f.severity === s).length
+  return [
+    {
+      scanner: v.scan.scanner,
+      status: v.scan.status,
+      started_at: verdict.started_at,
+      finished_at: v.scan.finished_at,
+      key_id: verdict.signature ? 'scanner-2026' : null,
+      signature_valid: verdict.signature ? true : null,
+      summary: { critical: count('critical'), high: count('high'), medium: count('medium'), low: count('low'), unknown: count('unknown') },
+      findings,
+      error: v.scan.status === 'error' ? v.scan.summary : null,
+    },
+  ]
+}
 
 /** Item versions are served live so approvals show up on request pages. */
 const fresh = (r: RequestDetail): RequestDetail => ({
@@ -107,7 +153,14 @@ export const handlers = [
   http.get('*/api/v1/packages/:format/:name/versions', ({ params }) => {
     const name = decodeURIComponent(String(params.name))
     const p = mockPackages.find((x) => x.format === params.format && x.name === name)
-    return p ? HttpResponse.json({ items: versionsOf(state.versions, p) }) : err(404, 'not_found', 'package not found')
+    if (!p) return err(404, 'not_found', 'package not found')
+    const me = sessionUser()
+    return HttpResponse.json({ items: versionsOf(state.versions, p).map((v) => ({ ...v, actions: actionsFor(v, me) })) })
+  }),
+  http.get('*/api/v1/versions/:id/scans', ({ params }) => {
+    const v = state.versions.find((x) => x.id === Number(params.id))
+    if (!v) return err(404, 'not_found', 'version not found')
+    return HttpResponse.json({ items: scanRunsFor(v) })
   }),
   http.post('*/api/v1/versions/:id/revoke', async ({ request, params }) => {
     if (!request.headers.get('X-Yardlock-CSRF')) return err(403, 'forbidden', 'missing X-Yardlock-CSRF header')
@@ -264,6 +317,26 @@ export const handlers = [
     if (!(v.feeds ?? []).some((f) => f.feed === source && f.active))
       return err(409, 'not_approved', `version holds no active approval in ${source}`)
     const at = now()
+    const published = v.upstream_published_at ? Date.parse(v.upstream_published_at) : 0
+    if (target.min_release_age_seconds && Date.now() - published < target.min_release_age_seconds * 1000) {
+      const detail: RequestDetail = {
+        id: ++state.seq,
+        requester: principal(g.me),
+        reason: b.reason || `promotion ${source} -> ${target.name} needs review`,
+        feeds: [target.name],
+        status: 'needs_review',
+        kind: 'normal',
+        expires_at: null,
+        items: [{ id: ++state.seq, status: 'pending', version: v, outcome: { kind: 'needs_review', rule_ids: ['min-release-age'], reasons: [`younger than ${target.name} minimum release age`] } }],
+        created_at: at,
+        scans: v.scan ? [scanVerdict(v.id, v.scan)] : [],
+        decisions: [],
+        comments: [],
+      }
+      state.requests.push(detail)
+      save()
+      return HttpResponse.json(summary(detail), { status: 202 })
+    }
     v.feeds = [
       ...(v.feeds ?? []).filter((f) => f.feed !== target.name),
       { feed: target.name, approved_at: at, promoted_from: source, revoked_at: null, active: true },
@@ -348,6 +421,13 @@ export const handlers = [
     return HttpResponse.json({ items })
   }),
   http.get('*/api/v1/stats/blocked', () => HttpResponse.json({ items: mockBlocked })),
+  http.get('*/api/v1/audit/events', ({ request }) => {
+    const me = sessionUser()
+    if (!me) return err(401, 'unauthenticated', 'no session')
+    if (!me.revoker && !me.groups.includes('platform-approvers')) return err(403, 'forbidden', 'audit events are restricted to auditor groups')
+    const type = new URL(request.url).searchParams.get('type')
+    return HttpResponse.json({ items: mockAudit.filter((e) => !type || e.action === type) })
+  }),
 ]
 
 /** A tiny stand-in for the server parser: package-lock.json only, which is all the UI tests need. */
