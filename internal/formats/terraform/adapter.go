@@ -167,7 +167,7 @@ func (a *Adapter) versionJSON(w http.ResponseWriter, r *http.Request, t target, 
 			a.fail(w, err)
 			return
 		}
-		archives[platform] = archiveEntry{URL: "archives/" + url.PathEscape(f.Path), Hashes: []string{"zh:" + zh, h1}}
+		archives[platform] = archiveEntry{URL: a.archiveURL(r, t, v, f), Hashes: []string{"zh:" + zh, h1}}
 	}
 	if len(archives) == 0 {
 		a.refuse(w, r, t, v.Name)
@@ -215,6 +215,22 @@ func (a *Adapter) archive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.refuse(w, r, t, ver)
+}
+
+// archiveURL hands out a presigned blob URL when the store supports it: terraform sends no credentials when it
+// downloads an archive from a network mirror, so a relative archives/ URL only works for clients that do.
+func (a *Adapter) archiveURL(r *http.Request, t target, v core.Version, f core.VersionFile) string {
+	ctx := r.Context()
+	u, err := a.deps.Blobs.PresignGet(ctx, f.Digest, presignTTL)
+	if err != nil {
+		return "archives/" + url.PathEscape(f.Path)
+	}
+	rec := core.PullRecord{At: a.deps.Now(), Feed: t.feed, VersionID: v.ID, Digest: f.Digest, Served: true}
+	if p, ok := auth.PrincipalFrom(ctx); ok {
+		rec.Client = p.Subject
+	}
+	_ = a.deps.Catalog.LogPull(ctx, rec)
+	return u
 }
 
 func (a *Adapter) serve(w http.ResponseWriter, r *http.Request, t target, v core.Version, f core.VersionFile) {

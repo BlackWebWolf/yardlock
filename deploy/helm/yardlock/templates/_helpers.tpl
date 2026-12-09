@@ -81,6 +81,15 @@ seccompProfile:
   type: RuntimeDefault
 {{- end -}}
 
+{{/* pod annotations of gateway/jobs: call with (dict "ctx" . "extra" .Values.<component>.podAnnotations) */}}
+{{- define "yardlock.appPodAnnotations" -}}
+{{- $a := deepCopy (.extra | default dict) -}}
+{{- with .ctx.Values.config.feeds }}{{ $_ := set $a "checksum/feeds" (toYaml . | sha256sum) }}{{ end -}}
+{{- with $a }}
+annotations: {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- end -}}
+
 {{/* env shared by every yardlock container that reads config */}}
 {{- define "yardlock.commonEnv" -}}
 - {name: YARDLOCK_LOG_LEVEL, value: {{ .Values.config.logLevel | quote }}}
@@ -128,6 +137,9 @@ seccompProfile:
 {{- with .Values.config.scan.trustedKeys }}
 - {name: YARDLOCK_SCAN_TRUSTED_KEYS, value: {{ join "," . | quote }}}
 {{- end }}
+{{- if .Values.config.feeds }}
+- {name: YARDLOCK_FEEDS_FILE, value: /etc/yardlock/feeds/feeds.yaml}
+{{- end }}
 {{- if .Values.files.rawArtifacts.name }}
 - {name: YARDLOCK_RAW_ARTIFACTS_FILE, value: /etc/yardlock/raw/artifacts.json}
 {{- end }}
@@ -144,6 +156,9 @@ seccompProfile:
 
 {{- define "yardlock.appVolumeMounts" -}}
 - {name: policy, mountPath: /etc/yardlock/policy, readOnly: true}
+{{- if .Values.config.feeds }}
+- {name: feeds, mountPath: /etc/yardlock/feeds, readOnly: true}
+{{- end }}
 {{- if .Values.files.rawArtifacts.name }}
 - {name: raw-artifacts, mountPath: /etc/yardlock/raw, readOnly: true}
 {{- end }}
@@ -160,6 +175,10 @@ seccompProfile:
   configMap:
     name: {{ .Values.policy.configMap.name }}
     items: [{key: {{ .Values.policy.configMap.key }}, path: policy.yaml}]
+{{- if .Values.config.feeds }}
+- name: feeds
+  configMap: {name: {{ include "yardlock.fullname" . }}-feeds, items: [{key: feeds.yaml, path: feeds.yaml}]}
+{{- end }}
 {{- with .Values.files.rawArtifacts }}{{ if .name }}
 - name: raw-artifacts
   configMap: {name: {{ .name }}, items: [{key: {{ .key }}, path: artifacts.json}]}

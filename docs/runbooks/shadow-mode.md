@@ -18,6 +18,7 @@ A feed in `mode: shadow` serves versions that are not approved, so a team can ad
 YARDLOCK_FEED_MODES=sandbox=shadow,staging=enforce,prod=enforce
 ```
 
+- With `YARDLOCK_FEEDS_FILE` (Helm: `config.feeds`) the mode can be set per feed as `mode: shadow|enforce` instead; when both are set they must agree, or the process refuses to start.
 - Feeds not listed enforce. An unknown mode, a duplicate entry or a feed that does not exist is a startup error.
 - The feeds in `YARDLOCK_REQUIRE_PROTECTED_REF_FEEDS` (default `staging,prod`; chart `config.requireProtectedRefFeeds`) must not run in shadow: the process refuses to start. `YARDLOCK_ALLOW_SHADOW_PROTECTED=true` (Helm: `config.allowShadowProtected`) overrides this knowingly; shadow on a protected feed serves unapproved bytes to production builds.
 - All adapters receive the public URL (`YARDLOCK_PUBLIC_URL`), so enforce-mode refusals carry the request link in `X-Yardlock-Request-URL`.

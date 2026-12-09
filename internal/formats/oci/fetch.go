@@ -42,46 +42,15 @@ const (
 // scanning and promoting the index covers the whole image. A tag only becomes an alias after the
 // whole image is pinned; a moved tag is audited as "oci.tag_moved".
 func (a *Adapter) FetchUpstream(ctx context.Context, k core.VersionKey) (core.UpstreamVersion, error) {
-	if a.up == nil || a.fetcher == nil {
+	if a.fetcher == nil {
 		return core.UpstreamVersion{}, fmt.Errorf("%w: oci upstream pulling is not configured", core.ErrUpstream)
 	}
-	if k.Ref.Format != core.FormatOCI {
-		return core.UpstreamVersion{}, fmt.Errorf("%w: not an oci package", core.ErrInvalid)
-	}
-	if canon, ok := canonicalName(k.Ref.Name); !ok || canon != k.Ref.Name {
-		return core.UpstreamVersion{}, fmt.Errorf("%w: invalid repository name %q", core.ErrInvalid, k.Ref.Name)
-	}
-	host, path, _ := strings.Cut(k.Ref.Name, "/")
-	if !a.up.allowedRegistry(host) {
-		return core.UpstreamVersion{}, fmt.Errorf("%w: registry %q is not allowed (add it to the OCI endpoints)", core.ErrInvalid, host)
-	}
-	endpoint := a.up.endpoint(host)
-	repo, err := name.NewRepository(endpoint + "/" + path)
+	h, err := a.head(ctx, k)
 	if err != nil {
-		return core.UpstreamVersion{}, fmt.Errorf("%w: %v", core.ErrInvalid, err)
+		return core.UpstreamVersion{}, err
 	}
-	au, err := a.up.auth(endpoint)
-	if err != nil {
-		return core.UpstreamVersion{}, fmt.Errorf("%w: credentials for %s: %v", core.ErrUpstream, host, err)
-	}
-	var ref name.Reference
-	tag := ""
-	if d, isDigest := parseDigest(k.Version); isDigest {
-		ref = repo.Digest(string(d))
-	} else if tagRe.MatchString(k.Version) {
-		tag = k.Version
-		ref = repo.Tag(tag)
-	} else {
-		return core.UpstreamVersion{}, fmt.Errorf("%w: invalid reference %q", core.ErrInvalid, k.Version)
-	}
-	desc, err := remote.Head(ref, remote.WithContext(ctx), remote.WithAuth(au), remote.WithTransport(a.up.limited))
-	if err != nil {
-		return core.UpstreamVersion{}, fmt.Errorf("%w: resolve %s: %v", core.ErrUpstream, k, err)
-	}
-	if desc.Digest.Algorithm != "sha256" || desc.MediaType == "" {
-		return core.UpstreamVersion{}, fmt.Errorf("%w: unusable descriptor for %s", core.ErrUpstream, k)
-	}
-	pkg, err := a.deps.Catalog.UpsertPackage(ctx, k.Ref, repo.Scheme()+"://"+endpoint)
+	repo, desc, tag := h.repo, h.desc, h.tag
+	pkg, err := a.deps.Catalog.UpsertPackage(ctx, k.Ref, h.upstream)
 	if err != nil {
 		return core.UpstreamVersion{}, err
 	}
@@ -101,6 +70,70 @@ func (a *Adapter) FetchUpstream(ctx context.Context, k core.VersionKey) (core.Up
 		"reference": k.Version, "files": len(rows), "bytes": run.total,
 	})
 	return core.UpstreamVersion{Name: root.Name, Files: rows, Aliases: aliases}, nil
+}
+
+type upstreamHead struct {
+	repo     name.Repository
+	upstream string
+	tag      string
+	desc     *v1.Descriptor
+}
+
+// head validates k and resolves it upstream with one HEAD request.
+func (a *Adapter) head(ctx context.Context, k core.VersionKey) (upstreamHead, error) {
+	if a.up == nil {
+		return upstreamHead{}, fmt.Errorf("%w: oci upstream pulling is not configured", core.ErrUpstream)
+	}
+	if k.Ref.Format != core.FormatOCI {
+		return upstreamHead{}, fmt.Errorf("%w: not an oci package", core.ErrInvalid)
+	}
+	if canon, ok := canonicalName(k.Ref.Name); !ok || canon != k.Ref.Name {
+		return upstreamHead{}, fmt.Errorf("%w: invalid repository name %q", core.ErrInvalid, k.Ref.Name)
+	}
+	host, path, _ := strings.Cut(k.Ref.Name, "/")
+	if !a.up.allowedRegistry(host) {
+		return upstreamHead{}, fmt.Errorf("%w: registry %q is not allowed (add it to the OCI endpoints)", core.ErrInvalid, host)
+	}
+	endpoint := a.up.endpoint(host)
+	repo, err := name.NewRepository(endpoint + "/" + path)
+	if err != nil {
+		return upstreamHead{}, fmt.Errorf("%w: %v", core.ErrInvalid, err)
+	}
+	au, err := a.up.auth(endpoint)
+	if err != nil {
+		return upstreamHead{}, fmt.Errorf("%w: credentials for %s: %v", core.ErrUpstream, host, err)
+	}
+	var ref name.Reference
+	tag := ""
+	if d, isDigest := parseDigest(k.Version); isDigest {
+		ref = repo.Digest(string(d))
+	} else if tagRe.MatchString(k.Version) {
+		tag = k.Version
+		ref = repo.Tag(tag)
+	} else {
+		return upstreamHead{}, fmt.Errorf("%w: invalid reference %q", core.ErrInvalid, k.Version)
+	}
+	desc, err := remote.Head(ref, remote.WithContext(ctx), remote.WithAuth(au), remote.WithTransport(a.up.limited))
+	if err != nil {
+		return upstreamHead{}, fmt.Errorf("%w: resolve %s: %v", core.ErrUpstream, k, err)
+	}
+	if desc.Digest.Algorithm != "sha256" || desc.MediaType == "" {
+		return upstreamHead{}, fmt.Errorf("%w: unusable descriptor for %s", core.ErrUpstream, k)
+	}
+	return upstreamHead{repo: repo, upstream: repo.Scheme() + "://" + endpoint, tag: tag, desc: desc}, nil
+}
+
+// Discover records the digest k resolves to upstream as a discovered version so it can be requested.
+// It fetches nothing; a tag becomes an alias only once the fetch job has pinned the image.
+func (a *Adapter) Discover(ctx context.Context, k core.VersionKey) (core.Version, error) {
+	h, err := a.head(ctx, k)
+	if err != nil {
+		return core.Version{}, err
+	}
+	if _, err := a.deps.Catalog.UpsertPackage(ctx, k.Ref, h.upstream); err != nil {
+		return core.Version{}, err
+	}
+	return a.deps.Catalog.DiscoverVersion(ctx, core.Version{Ref: k.Ref, Name: h.desc.Digest.String()})
 }
 
 func (a *Adapter) recordTag(ctx context.Context, ref core.PackageRef, pkgID core.ID, tag string, v core.Version) error {

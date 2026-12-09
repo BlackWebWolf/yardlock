@@ -138,14 +138,22 @@ func (a *API) notifyBreakGlass(r *http.Request, req core.Request) {
 // resolve finds a version by name; for OCI a tag alias is accepted.
 func (a *API) resolve(r *http.Request, k core.VersionKey) (core.Version, error) {
 	v, err := a.cat.GetVersion(r.Context(), k)
-	if err == nil || k.Ref.Format != core.FormatOCI || !isNotFound(err) {
+	if err == nil || !isNotFound(err) {
 		return v, err
 	}
-	pkg, err := a.cat.GetPackage(r.Context(), k.Ref)
-	if err != nil {
+	if k.Ref.Format == core.FormatOCI {
+		if pkg, perr := a.cat.GetPackage(r.Context(), k.Ref); perr == nil {
+			if v, err = a.cat.ResolveAlias(r.Context(), pkg.ID, k.Version); err == nil || !isNotFound(err) {
+				return v, err
+			}
+		} else if !isNotFound(perr) {
+			return core.Version{}, perr
+		}
+	}
+	if a.discover == nil {
 		return core.Version{}, err
 	}
-	return a.cat.ResolveAlias(r.Context(), pkg.ID, k.Version)
+	return a.discover(r.Context(), k)
 }
 
 func (a *API) listRequests(w http.ResponseWriter, r *http.Request) {

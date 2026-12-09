@@ -71,6 +71,9 @@ type Options struct {
 	ProtectedRefFeeds []string
 	// RevokerGroups may revoke in any feed without approving anywhere (F23).
 	RevokerGroups []string
+	// Discover records a version the catalog does not know yet after checking it exists upstream, so a
+	// request can name it (formats without a metadata crawl); nil = only known versions can be requested.
+	Discover func(ctx context.Context, k core.VersionKey) (core.Version, error)
 }
 
 // Promoter is satisfied by *approval.Promotions.
@@ -94,11 +97,12 @@ type API struct {
 	promoter          Promoter
 	protectedRefFeeds []string
 	revokerGroups     []string
+	discover          func(ctx context.Context, k core.VersionKey) (core.Version, error)
 }
 
 func New(o Options) *API {
 	a := &API{cat: o.Catalog, flow: o.Flow, hooks: o.Hooks, log: o.Logger, now: o.Now, verify: o.VerifyScan, audit: o.Audit, auditGroups: o.AuditGroups,
-		notifier: o.Notifier, queries: o.Queries, promoter: o.Promoter, protectedRefFeeds: o.ProtectedRefFeeds, revokerGroups: o.RevokerGroups}
+		notifier: o.Notifier, queries: o.Queries, promoter: o.Promoter, protectedRefFeeds: o.ProtectedRefFeeds, revokerGroups: o.RevokerGroups, discover: o.Discover}
 	if a.flow == nil {
 		a.flow, _ = o.Catalog.(core.ApprovalFlow)
 	}

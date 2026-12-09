@@ -7,6 +7,7 @@ build:
 
 test:
 	go test ./...
+	go test -tags devidp ./internal/devidp/... ./cmd/devidp/...
 
 COLIMA_SOCK := $(HOME)/.colima/default/docker.sock
 
@@ -18,7 +19,7 @@ else
 endif
 
 lint:
-	go tool golangci-lint run --build-tags integration
+	go tool golangci-lint run --build-tags integration,devidp
 
 # Fails on GPL/LGPL/AGPL/SSPL/BUSL or unrecognised licences in binary and test deps; MPL-2.0 allowed.
 licenses:
@@ -83,3 +84,26 @@ ci-local: lint licenses test
 	@if docker info >/dev/null 2>&1 || [ -S "$(COLIMA_SOCK)" ]; then $(MAKE) test-integration; else echo "ci-local: no Docker, skipping integration"; fi
 	go test -tags "integration e2e scanners" ./internal/formats/... ./internal/scan/...
 	$(MAKE) govulncheck
+
+.PHONY: local-up local-down local-reset local-smoke local-logs local-anchor
+
+# Local stack in Docker (colima): docs/runbooks/local.md.
+LOCAL_DC = deploy/local/lib.sh
+
+local-up:
+	deploy/local/up.sh
+
+local-down:
+	bash -c '. $(LOCAL_DC) && dc --profile tools down --remove-orphans'
+
+local-reset:
+	deploy/local/reset.sh
+
+local-smoke:
+	deploy/local/smoke.sh
+
+local-logs:
+	bash -c '. $(LOCAL_DC) && dc logs -f --tail=100'
+
+local-anchor:
+	bash -c '. $(LOCAL_DC) && dc run --rm audit audit anchor && dc run --rm audit audit verify --anchors'

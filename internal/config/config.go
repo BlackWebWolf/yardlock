@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BlackWebWolf/yardlock/internal/feedconfig"
 	"github.com/BlackWebWolf/yardlock/internal/formats/blocked"
 )
 
@@ -102,6 +103,11 @@ type Config struct {
 	FeedModes map[string]blocked.Mode
 	// AllowShadowProtected lets ProtectedRefFeeds run in shadow mode.
 	AllowShadowProtected bool
+	// FeedsFile declares every feed (approver groups, TTLs, promotion, mode, protected ref); Feeds is its
+	// parsed content, nil without a file. Its mode and require_protected_ref settings are merged into
+	// FeedModes and ProtectedRefFeeds and must agree with those variables when both are set.
+	FeedsFile string
+	Feeds     *feedconfig.File
 
 	// UpstreamAllowCIDRs re-permit private ranges for internal mirrors; UpstreamDenyCIDRs add refused
 	// ranges (cluster service CIDRs); UpstreamAllowHTTPHosts may be fetched over plain http.
@@ -358,6 +364,15 @@ func load(l *loader) (Config, error) {
 	c.UpstreamDenyCIDRs = list(l.str("UPSTREAM_DENY_CIDRS", ""))
 	c.UpstreamAllowHTTPHosts = list(l.str("UPSTREAM_ALLOW_HTTP_HOSTS", ""))
 	c.FeedModes = feedModes(l.str("FEED_MODES", ""), &l.errs)
+	if c.FeedsFile = l.str("FEEDS_FILE", ""); c.FeedsFile != "" {
+		f, err := feedconfig.LoadWith(l.readFile, c.FeedsFile)
+		if err != nil {
+			l.errorf("%sFEEDS_FILE: %v", prefix, err)
+		} else {
+			c.Feeds = &f
+			c.mergeFeedsFile(f, l.raw("FEED_MODES") != "", l.raw("REQUIRE_PROTECTED_REF_FEEDS") != "", &l.errs)
+		}
+	}
 	c.OCIEndpoints = pairs("OCI_ENDPOINTS", l.str("OCI_ENDPOINTS", ""), &l.errs)
 	if v := l.secret("OCI_TOKEN_KEY"); v != "" {
 		c.OCITokenKey = key("OCI_TOKEN_KEY", v, &l.errs)
@@ -421,6 +436,37 @@ func feedModes(s string, errs *[]error) map[string]blocked.Mode {
 		out[name] = m
 	}
 	return out
+}
+
+// mergeFeedsFile applies the file's per-feed mode and protected-ref settings; when the matching
+// variable is set as well, the two must agree.
+func (c *Config) mergeFeedsFile(f feedconfig.File, envModes, envProtected bool, errs *[]error) {
+	for _, s := range f.Feeds {
+		if s.Mode != nil {
+			cur, ok := c.FeedModes[s.Name]
+			if !ok {
+				cur = blocked.Enforce
+			}
+			switch {
+			case !envModes:
+				c.FeedModes[s.Name] = *s.Mode
+			case cur != *s.Mode:
+				*errs = append(*errs, fmt.Errorf("%sFEEDS_FILE: feed %q has mode %s but %sFEED_MODES says %s", prefix, s.Name, *s.Mode, prefix, cur))
+			}
+		}
+		if s.RequireProtectedRef != nil {
+			in := slices.Contains(c.ProtectedRefFeeds, s.Name)
+			switch {
+			case envProtected && in != *s.RequireProtectedRef:
+				*errs = append(*errs, fmt.Errorf("%sFEEDS_FILE: feed %q has require_protected_ref %t but %sREQUIRE_PROTECTED_REF_FEEDS disagrees",
+					prefix, s.Name, *s.RequireProtectedRef, prefix))
+			case !envProtected && *s.RequireProtectedRef && !in:
+				c.ProtectedRefFeeds = append(c.ProtectedRefFeeds, s.Name)
+			case !envProtected && !*s.RequireProtectedRef && in:
+				c.ProtectedRefFeeds = slices.DeleteFunc(c.ProtectedRefFeeds, func(n string) bool { return n == s.Name })
+			}
+		}
+	}
 }
 
 // key decodes a base64 key of at least MinSessionKeyBytes; the empty string yields nil.

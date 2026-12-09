@@ -14,9 +14,7 @@ spec:
   template:
     metadata:
       labels: {{- include "yardlock.selector" (dict "ctx" . "component" "gateway") | nindent 8 }}
-      {{- with .Values.gateway.podAnnotations }}
-      annotations: {{- toYaml . | nindent 8 }}
-      {{- end }}
+      {{- include "yardlock.appPodAnnotations" (dict "ctx" . "extra" .Values.gateway.podAnnotations) | nindent 6 }}
     spec:
       serviceAccountName: {{ include "yardlock.gatewaySA" . }}
       automountServiceAccountToken: false

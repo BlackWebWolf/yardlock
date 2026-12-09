@@ -37,7 +37,7 @@ Commit `.terraform.lock.hcl`. If upstream later re-publishes different bytes for
 
 ## Authentication
 
-Requests carry `Authorization: Bearer <token>`: an API token (prefix `ylk_`) or a GitLab CI job JWT. In Terraform use the `credentials` block above or `TF_TOKEN_yardlock_example_com` (dots become underscores).
+Requests carry `Authorization: Bearer <token>`: an API token (prefix `ylk_`) or a GitLab CI job JWT. In Terraform use the `credentials` block above or `TF_TOKEN_yardlock_example_com` (dots become underscores). Terraform sends these credentials only for the mirror's JSON; the archive URL in `<version>.json` is a presigned blob URL valid for 5 minutes (with the `fs` blob backend it is the authenticated `archives/` route, which `terraform init` cannot use).
 
 ## GitLab CI
 
