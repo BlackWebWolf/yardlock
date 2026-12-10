@@ -6,7 +6,7 @@
 	admin localhost:2019
 }
 
-https://yardlock.localhost:8443 {
+{$YARDLOCK_CADDY_SITE} {
 	tls internal
 	handle_path /idp/* {
 		reverse_proxy devidp:9000
@@ -17,7 +17,7 @@ https://yardlock.localhost:8443 {
 }
 
 # Presigned blob downloads: the S3 endpoint must be reachable by clients under the same signed host.
-https://s3.yardlock.localhost:8443 {
+{$YARDLOCK_CADDY_S3_SITE} {
 	tls internal
 	request_body {
 		max_size 2GB

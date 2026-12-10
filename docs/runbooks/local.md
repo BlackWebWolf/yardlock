@@ -11,9 +11,13 @@ make local-up      # build native-arch images, generate secrets, start, wait for
 make local-smoke   # end-to-end check, prints a table
 make local-logs    # follow all logs
 make local-anchor  # sign the audit chain head, then audit verify --anchors
+make local-shell   # shell in the clients container
 make local-down    # stop; data is kept
 make local-reset   # asks, then deletes containers, volumes and deploy/local/.state
 ```
+
+Run compose by hand through the scripts' environment: `bash -c '. deploy/local/lib.sh && dc ps'`. Plain
+`docker compose -f ...` does not know the saved host name.
 
 With colima the scripts pick `~/.colima/default/docker.sock` when `DOCKER_HOST` is unset. `SKIP_BUILD=1 make local-up`
 reuses the images already built.
@@ -30,6 +34,98 @@ Only `127.0.0.1:8443` is published. Caddy's internal CA signs the certificates; 
 `deploy/local/.state/ca.crt` and is not installed in any trust store. Use `curl --cacert deploy/local/.state/ca.crt`,
 or accept the warning in the browser (browsers resolve `*.localhost` to 127.0.0.1 themselves). To trust it in a
 browser profile, import that file there by hand.
+
+## Another host name
+
+Google OAuth rejects redirect URIs on `.localhost`, so testing Google sign-in needs a name under a public domain
+(docs/runbooks/google-sign-in.md, section 4). The name is configurable:
+
+```sh
+# 1. /etc/hosts (by hand; the scripts never edit it):
+127.0.0.1 yardlock.blackwebwolf.pl s3.yardlock.blackwebwolf.pl
+# 2.
+YARDLOCK_LOCAL_HOST=yardlock.blackwebwolf.pl make local-up
+```
+
+`make local-up` stops and prints the exact `/etc/hosts` line when the name does not resolve to 127.0.0.1
+(`YARDLOCK_LOCAL_SKIP_HOST_CHECK=1` skips the check, for CI). The choice is saved in `.state/hostname`, so later
+`make local-*` runs keep it; set `YARDLOCK_LOCAL_HOST=yardlock.localhost` once to go back. Changing the name needs no
+`local-reset`: the same Caddy root signs the new certificates (so `ca.crt` stays valid), the dev IdP issuer and redirect
+URI are rewritten in the saved secrets (database passwords, keys and tokens are kept), and the stack is recreated.
+Existing UI sessions end. Dev users keep their `@yardlock.localhost` emails: they are identities, not hosts, and
+group assignments for Google emails are unaffected.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `YARDLOCK_LOCAL_HOST` | saved choice, else `yardlock.localhost` | host name; S3 is `s3.<host>` |
+| `YARDLOCK_LOCAL_PORT` | `8443` | port Caddy listens on and the Mac publishes (127.0.0.1) |
+| `YARDLOCK_LOCAL_PUBLIC_PORT` | `YARDLOCK_LOCAL_PORT`, saved | port in every URL; `443` drops it from the URL (tunnel) |
+| `YARDLOCK_LOCAL_PROJECT` | `yardlock-local` | compose project name |
+| `YARDLOCK_LOCAL_STATE_DIR` | `deploy/local/.state` | secrets, CA and saved choices |
+| `YARDLOCK_LOCAL_SKIP_HOST_CHECK` | unset | `1` skips the /etc/hosts check |
+
+A second stack next to the first (for tests) needs its own project, state directory and port, for example
+`YARDLOCK_LOCAL_PROJECT=yl-test YARDLOCK_LOCAL_PORT=9443 YARDLOCK_LOCAL_STATE_DIR=/tmp/yl-test-state`.
+
+### Docker pulls from the host daemon
+
+The `clients` container already trusts the CA and resolves the name through compose network aliases. The Docker
+daemon in the colima VM does neither (this was also true for `yardlock.localhost`: a daemon pull never worked without
+these steps). The VM reaches the published port on its own 127.0.0.1, so inside the VM the name must map to
+127.0.0.1 and the daemon must trust the CA. By hand, once per host name:
+
+```sh
+colima ssh -- sudo sh -c 'echo "127.0.0.1 yardlock.blackwebwolf.pl" >> /etc/hosts'
+colima ssh -- sudo mkdir -p /etc/docker/certs.d/yardlock.blackwebwolf.pl:8443
+colima ssh -- sudo tee /etc/docker/certs.d/yardlock.blackwebwolf.pl:8443/ca.crt < deploy/local/.state/ca.crt
+docker pull yardlock.blackwebwolf.pl:8443/sandbox/library/alpine:3.20
+```
+
+(`certs.d` is read per pull; no daemon restart. The VM's `/etc/hosts` is regenerated when colima restarts, so repeat
+the first line then.) Without these steps use `crane` in the `clients` container (`make local-shell`). These steps
+were not run here; verify them on your machine.
+
+## Through a Cloudflare Tunnel
+
+To reach the stack from outside the laptop, run `cloudflared` on the Mac and publish the hostname through it.
+Documentation only: nothing here creates Cloudflare resources.
+
+1. Start the stack with the public name and the edge port: `YARDLOCK_LOCAL_HOST=yardlock.blackwebwolf.pl
+   YARDLOCK_LOCAL_PUBLIC_PORT=443 make local-up`. The URLs, the dev IdP issuer and the S3 endpoint then carry no port;
+   Caddy still listens on 8443 locally. Keep the `/etc/hosts` line so the Mac itself also resolves the name.
+2. `cloudflared` ingress (one rule per hostname; `s3.` only if needed, see below):
+
+   ```yaml
+   ingress:
+     - hostname: yardlock.blackwebwolf.pl
+       service: https://localhost:8443
+       originRequest:
+         originServerName: yardlock.blackwebwolf.pl
+         caPool: /absolute/path/to/deploy/local/.state/ca.crt
+     - hostname: s3.yardlock.blackwebwolf.pl
+       service: https://localhost:8443
+       originRequest:
+         originServerName: s3.yardlock.blackwebwolf.pl
+         caPool: /absolute/path/to/deploy/local/.state/ca.crt
+     - service: http_status:404
+   ```
+
+   Prefer `caPool` (the local Caddy root, which signs both names). `noTLSVerify: true` also works but accepts any
+   certificate on localhost:8443.
+3. Blob downloads are redirected, not proxied: with the S3 backend the npm, terraform, raw and OCI adapters answer
+   with a `302` to a presigned `https://s3.<host>/...` URL. Clients outside the laptop therefore need the `s3.<host>`
+   hostname through the tunnel too (and no login in front of it); clients on the laptop can keep resolving it
+   through `/etc/hosts`. Presigned URLs carry their own signature.
+4. Put a Cloudflare Access self-hosted application with an email-allow policy in front of
+   `yardlock.blackwebwolf.pl`. Without it the stack, including the dev IdP login page, is on the internet.
+5. Access blocks non-browser clients (docker, npm, terraform), which cannot do its login. Options:
+   - Bypass policy on the package API paths (`/v2/*`, `/<feed>/npm/*`, `/<feed>/terraform/*`, `/<feed>/raw/*`): they
+     carry their own bearer-token auth, but are then reachable by anyone holding a token or finding a bug.
+   - Access service tokens (`CF-Access-Client-Id` / `-Secret` headers): tightest, but docker, npm and terraform
+     cannot send custom headers on every request without a wrapper.
+   - Keep clients local through `/etc/hosts`: nothing package-related is exposed; only the browser UI goes through
+     the tunnel. Simplest for this test.
+6. Google's redirect URI is `https://yardlock.blackwebwolf.pl/auth/callback` (no port).
 
 ## Users
 
@@ -51,7 +147,7 @@ out of the UI. It is never part of the `yardlock` binary or the release images (
 
 `deploy/local/feeds.yaml` is the `YARDLOCK_FEEDS_FILE`: `sandbox` (no release-age gate, approved by
 sandbox-approvers), `staging` and `prod` (7-day minimum release age, protected refs required). Edit it and restart the
-gateway (`docker compose -f deploy/local/compose.yaml restart gateway`) to apply; changes are audited as `feed.update`.
+gateway (`bash -c '. deploy/local/lib.sh && dc restart gateway'`) to apply; changes are audited as `feed.update`.
 The policy is `examples/policy/standard.yaml`: sandbox versions are auto-approved only when every required scanner
 (`required_scanners`: oci needs integrity + trivy, npm integrity + osv + npm-heuristics, terraform and raw integrity)
 passed; end-of-life OS or runtime (`eol.*` findings) goes to review, and prod rejects it. Everything else goes to
@@ -66,7 +162,7 @@ the `scan_tmp` volume (`/tmp/vuln`, about 2.2 GB on disk) with `yardlock vuln-db
 ## Using the clients
 
 ```sh
-docker compose -f deploy/local/compose.yaml exec clients sh
+make local-shell
 ```
 
 The `clients` container sits on an internal network that reaches only Caddy and trusts only the local CA, so every

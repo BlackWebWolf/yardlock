@@ -5,6 +5,23 @@
 . "$(dirname "$0")/lib.sh"
 umask 077
 
+# The IdP issuer and redirect URI live in the generated secrets; a changed host or port rewrites only those
+# (database passwords, keys and tokens stay), and the secrets volume reloads because the archive changed.
+retarget_idp() {
+	local old tmp
+	old=$(tar -xOf "$STATE_DIR/secrets.tar" devidp/config.json | sed -n 's#.*"issuer": "\(https://[^"]*\)/idp".*#\1#p')
+	[ -n "$old" ] && [ "$old" != "$PUBLIC_URL" ] || return 0
+	log "public URL changed ($old -> $PUBLIC_URL): rewriting the dev IdP issuer; existing sessions end"
+	tmp=$(mktemp -d "$STATE_DIR/retarget.XXXXXX")
+	tar -xf "$STATE_DIR/secrets.tar" -C "$tmp"
+	sed "s#$old#$PUBLIC_URL#g" "$tmp/devidp/config.json" >"$tmp/devidp/config.json.new"
+	mv "$tmp/devidp/config.json.new" "$tmp/devidp/config.json"
+	(cd "$tmp" && tar -cf ../secrets.tar.tmp .)
+	mv "$STATE_DIR/secrets.tar.tmp" "$STATE_DIR/secrets.tar"
+	rm -rf "$tmp"
+	touch "$STATE_DIR/.secrets-reloaded"
+}
+
 secrets() {
 	mkdir -p "$STATE_DIR"
 	chmod 0700 "$STATE_DIR"
@@ -14,13 +31,15 @@ secrets() {
 			exit 1
 		fi
 		log "generating secrets into $STATE_DIR"
-		docker run --rm -i --network none yardlock-devidp:local gen-secrets <"$LOCAL_DIR/users.json" >"$STATE_DIR/secrets.tar.tmp"
+		sed "s#\"public_url\": \"[^\"]*\"#\"public_url\": \"$PUBLIC_URL\"#" "$LOCAL_DIR/users.json" |
+			docker run --rm -i --network none yardlock-devidp:local gen-secrets >"$STATE_DIR/secrets.tar.tmp"
 		mv "$STATE_DIR/secrets.tar.tmp" "$STATE_DIR/secrets.tar"
 		rm -rf "$STATE_DIR/host"
 		tar -xf "$STATE_DIR/secrets.tar" -C "$STATE_DIR" host
 		for f in passwords tokens.env public.env; do mv "$STATE_DIR/host/$f" "$STATE_DIR/$f"; done
 		rmdir "$STATE_DIR/host"
 	fi
+	retarget_idp
 	chmod 0600 "$STATE_DIR"/secrets.tar "$STATE_DIR"/passwords "$STATE_DIR"/tokens.env "$STATE_DIR"/public.env
 	ensure_secrets_volume
 	sum=$(shasum -a 256 "$STATE_DIR/secrets.tar" | cut -d' ' -f1)

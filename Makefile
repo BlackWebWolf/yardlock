@@ -90,13 +90,16 @@ ci-local: lint licenses test
 	go test -tags "integration e2e scanners" ./internal/formats/... ./internal/scan/...
 	$(MAKE) govulncheck
 
-.PHONY: local-up local-down local-reset local-smoke local-logs local-anchor
+.PHONY: local-up local-shell local-down local-reset local-smoke local-logs local-anchor
 
 # Local stack in Docker (colima): docs/runbooks/local.md.
 LOCAL_DC = deploy/local/lib.sh
 
 local-up:
 	deploy/local/up.sh
+
+local-shell:
+	bash -c '. $(LOCAL_DC) && dc exec clients sh'
 
 local-down:
 	bash -c '. $(LOCAL_DC) && dc --profile tools down --remove-orphans'

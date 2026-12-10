@@ -34,7 +34,7 @@ Do this in the Google Cloud project your organisation uses for internal tools; y
 2. **Clients → Create client**: type **Web application**, name "Yardlock".
    - Authorized JavaScript origins: none needed.
    - Authorized redirect URIs: `https://<yardlock host>/auth/callback` (exactly `YARDLOCK_PUBLIC_URL` +
-     `/auth/callback`). For the local stack add `https://yardlock.localhost:8443/auth/callback`; a separate client for
+     `/auth/callback`). For the local stack see section 4 (Google rejects `.localhost`); a separate client for
      local use is cleaner.
 3. Copy the client id (`….apps.googleusercontent.com`) and the client secret. Store the secret in your secret manager;
    it never goes into values files or Git.
@@ -94,6 +94,34 @@ approvers), `revokerGroups`, `ciJwt.groups` and `auditGroups`. `adminGroups` can
 
 ## 4. Try it on the local stack
 
+Google rejects redirect URIs whose host is not under a public top-level domain ("must end with a public top-level
+domain"), so `https://yardlock.localhost:8443/auth/callback` cannot be registered. Use a name under a domain you own,
+for example `yardlock.blackwebwolf.pl`, pointed at your own machine through `/etc/hosts` (no public DNS record is
+needed unless you also use a tunnel, see docs/runbooks/local.md):
+
+```sh
+echo '127.0.0.1 yardlock.blackwebwolf.pl s3.yardlock.blackwebwolf.pl' | sudo tee -a /etc/hosts   # by hand
+YARDLOCK_LOCAL_HOST=yardlock.blackwebwolf.pl make local-up   # saved; later runs keep it
+```
+
+In the OAuth client (section 1):
+
+- Authorized redirect URI: `https://yardlock.blackwebwolf.pl:8443/auth/callback` (with the default port; behind a
+  tunnel with `YARDLOCK_LOCAL_PUBLIC_PORT=443` it is `https://yardlock.blackwebwolf.pl/auth/callback`).
+- Authorized JavaScript origins: not needed; Yardlock does the code flow on the server. Add
+  `https://yardlock.blackwebwolf.pl:8443` only if the console insists.
+- If the console asks for authorized domains on the consent screen, add `blackwebwolf.pl`.
+
+Consent screen user type:
+
+- **Internal** (Workspace only): any account of your organisation can sign in at once, no test-user list and no
+  verification. The right choice when the Workspace that owns `hd` is yours.
+- **External, publishing status Testing**: only accounts you add as test users (up to 100) can sign in, with an
+  "unverified app" warning. Google expires refresh tokens of Testing external apps after 7 days, except for apps
+  requesting only `openid`, `email` and `profile`, which is all Yardlock asks for, so the 5-minute re-check keeps
+  working. Add any other scope and users are logged out after a week. Yardlock also requires an `hd` claim, so test
+  users must be Workspace accounts; gmail.com accounts are refused whatever the consent screen says.
+
 The dev IdP stays the default provider; the Google button appears only when a provider file is present.
 
 ```sh
@@ -110,12 +138,13 @@ providers:
 EOF
 chmod 0644 deploy/local/.state/auth/*   # the gateway runs as uid 65532
 echo YARDLOCK_AUTH_PROVIDERS_FILE=/etc/yardlock/auth/providers.yaml > deploy/local/.state/auth.env
-docker compose -f deploy/local/compose.yaml up -d gateway
+bash -c '. deploy/local/lib.sh && dc up -d gateway'
 ```
 
-The OAuth client needs the redirect URI `https://yardlock.localhost:8443/auth/callback`. Sign in as eve (dev IdP,
-admin) and open *Users & groups* to pre-assign a group to your Google email, then sign in with Google in another
-browser profile. Without an assignment you see "No access yet". `deploy/local/.state` is never committed.
+Sign in as eve (dev IdP, admin) at `https://yardlock.blackwebwolf.pl:8443` and open *Users & groups* to pre-assign a
+group to your Google email, then sign in with Google in another browser profile. Without an assignment you see "No
+access yet". The dev users' `@yardlock.localhost` emails are identities only and do not interfere: assigned groups
+are keyed on provider + email. `deploy/local/.state` is never committed.
 
 ## Troubleshooting
 
@@ -128,4 +157,4 @@ browser profile. Without an assignment you see "No access yet". `deploy/local/.s
 | Sign-in did not complete | anything else: state/PKCE/nonce mismatch, wrong client secret, no refresh token |
 | Your session ended | idle/absolute timeout, logout elsewhere, revoked, or a re-check refused the user |
 
-`redirect_uri_mismatch` on Google's page means the URI in the client does not equal `YARDLOCK_PUBLIC_URL/auth/callback`.
+`redirect_uri_mismatch` on Google's page means the URI in the client does not equal `YARDLOCK_PUBLIC_URL/auth/callback` (with the port, unless it is 443).
