@@ -23,7 +23,7 @@ const googleProvider = `providers:
   - id: google
     name: Google
     kind: google
-    client_id: g.apps.googleusercontent.com
+    client_id: 1234567890-abc.apps.googleusercontent.com
     client_secret_file: /s/google
     allowed_hosted_domains: [Example.com]
     groups:
@@ -62,9 +62,9 @@ func TestAuthProvidersOnlyFile(t *testing.T) {
 }
 
 func TestAuthProvidersRefused(t *testing.T) {
-	base := "providers:\n  - id: g\n    name: G\n    kind: google\n    client_id: c\n    client_secret_file: /s\n"
+	base := "providers:\n  - id: g\n    name: G\n    kind: google\n    client_id: 1-a.apps.googleusercontent.com\n    client_secret_file: /s\n"
 	for name, tc := range map[string]struct{ doc, want string }{
-		"google without domains": {base, "allowed_hosted_domains is required"},
+		"google without domains": {base, "set allowed_hosted_domains (Workspace accounts) or allow_any_account: true"},
 		"gmail domain":           {base + "    allowed_hosted_domains: [gmail.com]\n", "not a Workspace domain"},
 		"offline_access":         {base + "    allowed_hosted_domains: [a.example]\n    scopes: [openid, offline_access]\n", "offline_access"},
 		"groups claim on google": {base + "    allowed_hosted_domains: [a.example]\n    groups: {claim: groups}\n", "no groups claim"},
@@ -75,17 +75,48 @@ func TestAuthProvidersRefused(t *testing.T) {
 		"unknown kind":           {strings.Replace(base, "kind: google", "kind: saml", 1), "kind must be"},
 		"oidc without issuer":    {strings.Replace(base, "kind: google", "kind: oidc", 1), "issuer is required"},
 		"duplicate default":      {strings.Replace(base, "id: g", "id: default", 1) + "    allowed_hosted_domains: [a.example]\n", "used twice"},
+		"both account modes":     {base + "    allowed_hosted_domains: [a.example]\n    allow_any_account: true\n", "exclusive"},
+		"any account, no group":  {base + "    allow_any_account: true\n    require_group: false\n", "allow_any_account needs require_group"},
+		"bad allowed email":      {base + "    allow_any_account: true\n    allowed_emails: [not-an-email]\n", "allowed_emails"},
+		"placeholder client id":  {strings.Replace(base, "1-a.apps.googleusercontent.com", "<client id>", 1) + "    allow_any_account: true\n", `client_id "<client id>" is a placeholder`},
+		"not a google client id": {strings.Replace(base, "1-a.apps.googleusercontent.com", "my-client", 1) + "    allow_any_account: true\n", "is not a Google OAuth client id"},
+		"placeholder secret":     {strings.Replace(base, "/s\n", "/ph\n", 1) + "    allow_any_account: true\n", "client secret in client_secret_file is a placeholder"},
+		"empty secret":           {strings.Replace(base, "/s\n", "/empty\n", 1) + "    allow_any_account: true\n", "client_secret_file /empty is empty"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := oidcEnv(map[string]string{"YARDLOCK_AUTH_PROVIDERS_FILE": "/p.yaml"})
-			_, err := loadWithFiles(t, e, map[string]string{"/p.yaml": tc.doc, "/s": "x"})
+			_, err := loadWithFiles(t, e, map[string]string{"/p.yaml": tc.doc, "/s": "x", "/ph": "<client secret>", "/empty": " \n"})
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("got %v, want %q", err, tc.want)
+			}
+			if strings.Contains(err.Error(), "client secret>") {
+				t.Fatalf("secret printed: %v", err)
 			}
 		})
 	}
 	e := oidcEnv(map[string]string{"YARDLOCK_AUTH_PROVIDERS_FILE": "/p.yaml"})
 	if _, err := loadWithFiles(t, e, nil); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("missing file: %v", err)
+	}
+}
+
+func TestAuthProvidersAnyAccount(t *testing.T) {
+	doc := "providers:\n  - id: google\n    name: Google\n    kind: google\n    client_id: 1234567890-abc.apps.googleusercontent.com\n" +
+		"    client_secret_file: /s\n    allow_any_account: true\n    allowed_emails: [Owner@Gmail.com]\n"
+	e := oidcEnv(map[string]string{"YARDLOCK_AUTH_PROVIDERS_FILE": "/p.yaml", "YARDLOCK_TRUSTED_PROXIES": "10.0.0.0/8,192.0.2.1"})
+	c, err := loadWithFiles(t, e, map[string]string{"/p.yaml": doc, "/s": "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := c.AuthProviders[1]
+	if !g.AllowAnyAccount || !g.RequireGroup || len(g.AllowedHostedDomains) != 0 || !slices.Equal(g.AllowedEmails, []string{"owner@gmail.com"}) {
+		t.Fatalf("google %+v", g)
+	}
+	if len(c.TrustedProxies) != 2 || c.TrustedProxies[1].String() != "192.0.2.1/32" {
+		t.Fatalf("trusted proxies %v", c.TrustedProxies)
+	}
+	e["YARDLOCK_TRUSTED_PROXIES"] = "nope"
+	if _, err := loadWithFiles(t, e, map[string]string{"/p.yaml": doc, "/s": "x"}); err == nil || !strings.Contains(err.Error(), "TRUSTED_PROXIES") {
+		t.Fatalf("bad proxy: %v", err)
 	}
 }

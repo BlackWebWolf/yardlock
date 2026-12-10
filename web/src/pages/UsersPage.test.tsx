@@ -90,6 +90,47 @@ describe('UsersPage', () => {
     expect(await screen.findByRole('button', { name: 'Show new@example.com (google)' })).toBeInTheDocument()
   })
 
+  it('lists who is waiting for access and grants a group with a reason', async () => {
+    renderPage()
+    const waiting = await screen.findByRole('table', { name: /Waiting for access/ })
+    const rows = within(waiting).getAllByRole('row')
+    expect(rows).toHaveLength(3)
+    expect(rows[1]).toHaveTextContent(/Nina Newcomer\s*newcomer@gmail\.com/)
+    expect(rows[1]).toHaveTextContent('2026-12-08 09:40 UTC')
+    expect(rows[1]).toHaveTextContent('3')
+    await userEvent.click(within(waiting).getByRole('button', { name: 'Grant access to newcomer@gmail.com' }))
+    const dialog = screen.getByRole('dialog', { name: 'Grant access to newcomer@gmail.com' })
+    expect(dialog).toHaveTextContent('idp:google:108234')
+    const submit = within(dialog).getByRole('button', { name: 'Grant access' })
+    await userEvent.selectOptions(within(dialog).getByLabelText('Group'), 'dev-approvers')
+    expect(submit).toBeDisabled()
+    await userEvent.type(within(dialog).getByLabelText('Reason (required)'), 'New maintainer')
+    await userEvent.click(submit)
+    expect(await screen.findByText(/Granted dev-approvers to newcomer@gmail.com/)).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Show newcomer@gmail.com (google)' })).toBeInTheDocument()
+    expect(within(screen.getByRole('table', { name: /Waiting for access/ })).getAllByRole('row')).toHaveLength(2)
+    await userEvent.click(screen.getByRole('button', { name: 'Show newcomer@gmail.com (google)' }))
+    expect(await screen.findByText(/New maintainer/)).toBeInTheDocument()
+  })
+
+  it('dismisses a request; the list disappears when empty', async () => {
+    server.use(
+      http.get('*/api/v1/admin/users/access-requests', () =>
+        HttpResponse.json({
+          requests: [{ provider: 'google', subject: 'idp:google:9', email: 'x@gmail.com', first_attempt_at: '2026-12-08T09:00:00Z', last_attempt_at: '2026-12-08T09:00:00Z', attempts: 1 }],
+        }),
+      { once: true }),
+      http.post('*/api/v1/admin/users/access-requests/dismiss', () => new HttpResponse(null, { status: 204 })),
+      http.get('*/api/v1/admin/users/access-requests', () => HttpResponse.json({ requests: [] })),
+    )
+    renderPage()
+    await userEvent.click(await screen.findByRole('button', { name: 'Dismiss x@gmail.com' }))
+    const dialog = screen.getByRole('dialog', { name: 'Dismiss x@gmail.com' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Dismiss request' }))
+    expect(await screen.findByText('Dismissed the request from x@gmail.com.')).toBeInTheDocument()
+    expect(screen.queryByRole('table', { name: /Waiting for access/ })).toBeNull()
+  })
+
   it('shows the API error when listing fails', async () => {
     server.use(http.get('*/api/v1/admin/users', () => HttpResponse.json({ code: 'forbidden', message: 'admins only', request_id: 'r1' }, { status: 403 })))
     renderPage()

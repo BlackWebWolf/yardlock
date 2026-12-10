@@ -29,9 +29,10 @@ type fakeGoogle struct {
 	srv *httptest.Server
 	key *rsa.PrivateKey
 
-	mu     sync.Mutex
-	nonces map[string]string // code -> nonce
-	hd     string
+	mu         sync.Mutex
+	nonces     map[string]string // code -> nonce
+	hd         string
+	sub, email string
 }
 
 func newFakeGoogle(t *testing.T) *fakeGoogle {
@@ -40,7 +41,7 @@ func newFakeGoogle(t *testing.T) *fakeGoogle {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fakeGoogle{key: k, nonces: map[string]string{}, hd: "example.com"}
+	f := &fakeGoogle{key: k, nonces: map[string]string{}, hd: "example.com", sub: "1001", email: "bob@example.com"}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
@@ -87,11 +88,11 @@ func (f *fakeGoogle) idToken(t *testing.T, nonce string) string {
 		t.Error(err)
 	}
 	f.mu.Lock()
-	hd := f.hd
+	hd, sub, email := f.hd, f.sub, f.email
 	f.mu.Unlock()
 	now := time.Now()
-	c := map[string]any{"iss": f.srv.URL, "sub": "1001", "aud": "google-client", "iat": now.Unix(), "exp": now.Add(time.Hour).Unix(),
-		"email": "bob@example.com", "email_verified": true, "name": "Bob"}
+	c := map[string]any{"iss": f.srv.URL, "sub": sub, "aud": "google-client", "iat": now.Unix(), "exp": now.Add(time.Hour).Unix(),
+		"email": email, "email_verified": true, "name": "Bob"}
 	if nonce != "" {
 		c["nonce"] = nonce
 	}
@@ -173,13 +174,13 @@ func TestGoogleSignInEndToEnd(t *testing.T) {
 		t.Fatalf("re-check: %+v %v", p, err)
 	}
 
-	if err := dir.Unassign(ctx, auth.GroupAssignment{Provider: "google", Email: "bob@example.com", Group: "prod-approvers", By: "oidc:eve", Reason: "rotation over", At: e.clock.now()}); err != nil {
+	if err := dir.Unassign(ctx, auth.GroupAssignment{Provider: "google", Subject: "idp:google:1001", Group: "prod-approvers", By: "oidc:eve", Reason: "rotation over", At: e.clock.now()}); err != nil {
 		t.Fatal(err)
 	}
 	if p, err := e.sm.Resolve(ctx, cookie); err != nil || !slices.Equal(p.Groups, []string{"dev"}) {
 		t.Fatalf("after removal: %+v %v", p, err)
 	}
-	if err := dir.Unassign(ctx, auth.GroupAssignment{Provider: "google", Email: "bob@example.com", Group: "prod-approvers", By: "oidc:eve", Reason: "x", At: at}); err != auth.ErrAssignmentNotFound {
+	if err := dir.Unassign(ctx, auth.GroupAssignment{Provider: "google", Subject: "idp:google:1001", Group: "prod-approvers", By: "oidc:eve", Reason: "x", At: at}); err != auth.ErrAssignmentNotFound {
 		t.Fatalf("second removal: %v", err)
 	}
 
@@ -196,7 +197,7 @@ func TestGoogleSignInEndToEnd(t *testing.T) {
 	if users, _ := dir.Users(ctx, "new@", 10); len(users) != 1 || users[0].Subject != "" || len(users[0].Assignments) != 1 {
 		t.Fatalf("pending user %+v", users)
 	}
-	evs, err := dir.Events(ctx, "google", "bob@example.com", 10)
+	evs, err := dir.Events(ctx, "google", "bob@example.com", "idp:google:1001", 10)
 	if err != nil || len(evs) != 3 || evs[0].Action != auth.AuditGroupRemove || evs[0].Data["reason"] != "rotation over" {
 		t.Fatalf("events %+v %v", evs, err)
 	}

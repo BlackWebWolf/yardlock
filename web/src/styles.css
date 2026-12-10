@@ -1782,6 +1782,35 @@ legend {
   gap: var(--space-5);
   align-items: start;
 }
+.waiting-access .card-header {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.waiting-access .card-header p {
+  margin: 0;
+}
+.count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.4rem;
+  height: 1.25rem;
+  margin-left: var(--space-1);
+  padding: 0 0.4rem;
+  border-radius: var(--radius-full);
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-border);
+  color: var(--warn);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  vertical-align: middle;
+}
+.row-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
 .users-list tbody tr[aria-selected='true'] {
   background: var(--accent-soft);
 }

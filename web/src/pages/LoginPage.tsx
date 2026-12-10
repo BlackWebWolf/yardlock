@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { fetchProviders, startLogin } from '../api/session'
+import { fetchPendingEmail, fetchProviders, startLogin } from '../api/session'
 import type { AuthProvider } from '../api/users'
 import googleG from '../assets/google-g.svg'
 import { Icon } from '../components/ui/Icon'
@@ -8,7 +8,7 @@ import { Icon } from '../components/ui/Icon'
 export const LOGIN_ERRORS: Record<string, { title: string; body: string }> = {
   domain_not_allowed: {
     title: 'This account is not allowed',
-    body: 'Only work accounts of your organisation can sign in. Choose your work account and try again.',
+    body: 'This server does not accept this account. Choose another account and try again.',
   },
   email_not_verified: {
     title: 'Email address not verified',
@@ -16,8 +16,9 @@ export const LOGIN_ERRORS: Record<string, { title: string; body: string }> = {
   },
   no_groups: {
     title: 'No access yet',
-    body: 'You signed in, but you are not in any Yardlock group. Ask an administrator to add you, then sign in again.',
+    body: 'You signed in, but you are not in any Yardlock group. An administrator must grant access; then sign in again.',
   },
+  rate_limited: { title: 'Too many sign-in attempts', body: 'Wait a minute, then try again.' },
   session_expired: { title: 'Your session ended', body: 'Sign in again to continue where you left off.' },
   idp_unavailable: { title: 'Sign-in provider unavailable', body: 'The provider did not respond. Try again in a minute.' },
   login_failed: { title: 'Sign-in did not complete', body: 'Try again. If it keeps failing, contact an administrator.' },
@@ -46,10 +47,15 @@ export function LoginPage({ expired = false }: { expired?: boolean }) {
   const [error] = useState(() => takeLoginError() ?? (expired ? 'session_expired' : null))
   const [providers, setProviders] = useState<AuthProvider[] | null>(null)
   const [loadFailed, setLoadFailed] = useState(false)
+  const [pendingEmail, setPendingEmail] = useState<string | null>(null)
 
   useEffect(() => {
     fetchProviders().then(setProviders, () => setLoadFailed(true))
   }, [])
+
+  useEffect(() => {
+    if (error === 'no_groups') void fetchPendingEmail().then(setPendingEmail)
+  }, [error])
 
   const msg = error ? LOGIN_ERRORS[error] : null
   return (
@@ -77,7 +83,13 @@ export function LoginPage({ expired = false }: { expired?: boolean }) {
               <Icon name={error === 'session_expired' ? 'clock' : 'alert'} size={18} />
               <div>
                 <strong>{msg.title}</strong>
-                <p>{msg.body}</p>
+                {error === 'no_groups' && pendingEmail ? (
+                  <p data-testid="pending-email">
+                    Signed in as <strong>{pendingEmail}</strong>. An administrator must grant access before you can use Yardlock; sign in again once they have.
+                  </p>
+                ) : (
+                  <p>{msg.body}</p>
+                )}
               </div>
             </div>
           )}
@@ -106,7 +118,7 @@ export function LoginPage({ expired = false }: { expired?: boolean }) {
               )}
             </div>
           )}
-          <p className="hint">Use your work account. Your groups decide what you may approve.</p>
+          <p className="hint">Your groups decide what you may do here; an administrator grants them.</p>
         </section>
       </div>
     </main>

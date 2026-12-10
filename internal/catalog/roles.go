@@ -97,7 +97,7 @@ func RoleStatements(r Roles, schema string) ([]string, error) {
 		"GRANT SELECT (revoked_at, expires_at, last_seen_at) ON sessions TO "+q(r.Jobs),
 		"GRANT DELETE ON sessions TO "+q(r.Jobs),
 		// Users and group assignments are the gateway's (sign-in, admin API); the jobs role has no use for them.
-		"REVOKE ALL ON user_identities, group_assignments FROM "+q(r.Jobs),
+		"REVOKE ALL ON user_identities, group_assignments, access_requests FROM "+q(r.Jobs),
 
 		// Scan: read what a scan needs, insert verdicts, work its own River queue (RLS below).
 		"GRANT SELECT ON "+strings.Join(scanReadTables, ", ")+" TO "+scan,

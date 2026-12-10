@@ -1,6 +1,6 @@
 import { http, HttpResponse } from 'msw'
 import type { Me, Schemas } from '../api/client'
-import type { AdminUser, AuthProvider, UserEvent } from '../api/users'
+import type { AccessRequest, AdminUser, AuthProvider, UserEvent } from '../api/users'
 import { SESSION_KEY } from './key'
 
 export const eveMe: Me = {
@@ -21,10 +21,23 @@ export const mockProviders: AuthProvider[] = [
 const ASSIGNABLE = ['ai-tooling', 'dev-approvers', 'infra-approvers', 'platform-approvers', 'revokers']
 const STATE_KEY = 'yardlock_mock_users'
 
-type State = { users: AdminUser[]; events: (UserEvent & { provider: string; email: string })[]; seq: number }
+type State = { users: AdminUser[]; events: (UserEvent & { provider: string; email: string; subject?: string })[]; seq: number; requests: AccessRequest[] }
+
+/** The email the mock callback "just signed in" without access (login_error=no_groups). */
+export const MOCK_PENDING_EMAIL = 'newcomer@gmail.com'
 
 const seed = (): State => ({
   seq: 3,
+  requests: [
+    {
+      provider: 'google', subject: 'idp:google:108234', email: 'newcomer@gmail.com', display: 'Nina Newcomer',
+      first_attempt_at: '2026-12-08T09:40:00Z', last_attempt_at: '2026-12-08T11:20:00Z', attempts: 3,
+    },
+    {
+      provider: 'google', subject: 'idp:google:771002', email: 'contractor.kim@gmail.com',
+      first_attempt_at: '2026-12-07T16:05:00Z', last_attempt_at: '2026-12-07T16:05:00Z', attempts: 1,
+    },
+  ],
   users: [
     {
       provider: 'default', email: 'alice@example.com', subject: 'oidc:alice@example.com', display: 'Alice Example', email_verified: true,
@@ -76,6 +89,35 @@ const admin = () => globalThis.sessionStorage?.getItem(SESSION_KEY) === 'eve'
 
 export const userHandlers = [
   http.get('*/auth/providers', () => HttpResponse.json({ providers: mockProviders })),
+  http.get('*/auth/pending', () => HttpResponse.json({ email: MOCK_PENDING_EMAIL })),
+  http.get('*/api/v1/admin/users/access-requests', () => {
+    if (!admin()) return err(403, 'forbidden', 'admins only')
+    return HttpResponse.json({ requests: state.requests })
+  }),
+  http.post('*/api/v1/admin/users/access-requests/:action', async ({ request, params }) => {
+    if (!admin()) return err(403, 'forbidden', 'admins only')
+    const b = (await request.json()) as Schemas['AccessGrant']
+    const r = state.requests.find((x) => x.provider === b.provider && x.subject === b.subject)
+    if (!r) return err(404, 'not_found', 'no open access request for this user')
+    state.requests = state.requests.filter((x) => x !== r)
+    const at = new Date().toISOString()
+    const email = r.email ?? ''
+    if (params.action === 'dismiss') {
+      state.events.push({ seq: ++state.seq, at, actor: eveMe.subject, action: 'user.access_dismiss', provider: r.provider, email, subject: r.subject, data: { reason: b.reason ?? '' } })
+      save()
+      return new HttpResponse(null, { status: 204 })
+    }
+    if (!b.reason?.trim()) return err(400, 'invalid', 'a reason is required')
+    if (!ASSIGNABLE.includes(b.group)) return err(400, 'invalid', 'unknown group')
+    const u: AdminUser = {
+      provider: r.provider, subject: r.subject, email, display: r.display, email_verified: !!r.email, pending: true,
+      groups: [{ name: b.group, sources: ['assigned'], assigned_by: eveMe.subject, assigned_at: at, reason: b.reason }],
+    }
+    state.users.push(u)
+    state.events.push({ seq: ++state.seq, at, actor: eveMe.subject, action: 'user.group_assign', provider: r.provider, email, subject: r.subject, data: { group: b.group, reason: b.reason, access_request: true } })
+    save()
+    return HttpResponse.json({ user: u })
+  }),
   http.get('*/api/v1/admin/users', ({ request }) => {
     if (!admin()) return err(403, 'forbidden', 'admins only')
     const q = (new URL(request.url).searchParams.get('q') ?? '').toLowerCase()
@@ -85,7 +127,9 @@ export const userHandlers = [
   http.get('*/api/v1/admin/users/events', ({ request }) => {
     if (!admin()) return err(403, 'forbidden', 'admins only')
     const p = new URL(request.url).searchParams
-    const events = state.events.filter((e) => e.provider === p.get('provider') && e.email === p.get('email')).reverse()
+    const events = state.events
+      .filter((e) => e.provider === p.get('provider') && ((!!e.email && e.email === p.get('email')) || (!!e.subject && e.subject === p.get('subject'))))
+      .reverse()
     return HttpResponse.json({ events: events.map((e) => ({ seq: e.seq, at: e.at, actor: e.actor, action: e.action, data: e.data })) })
   }),
   http.post('*/api/v1/admin/users/groups/:action', async ({ request, params }) => {

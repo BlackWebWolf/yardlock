@@ -6,6 +6,7 @@ export const ME_URL = '/api/v1/me'
 export const LOGIN_URL = '/auth/login'
 export const LOGOUT_URL = '/auth/logout'
 export const PROVIDERS_URL = '/auth/providers'
+export const PENDING_URL = '/auth/pending'
 
 export type Session = { user: Me } | { user: null; expired: boolean }
 
@@ -28,6 +29,14 @@ export async function fetchProviders(): Promise<AuthProvider[]> {
   const res = await fetch(PROVIDERS_URL, { credentials: 'same-origin' })
   if (!res.ok) throw new ApiError(res.status, 'unavailable', res.statusText)
   return ((await res.json()) as { providers: AuthProvider[] }).providers
+}
+
+/** The email this browser just signed in with but has no access for, if the server still remembers it. */
+export async function fetchPendingEmail(): Promise<string | null> {
+  const res = await fetch(PENDING_URL, { credentials: 'same-origin' }).catch(() => null)
+  if (!res?.ok) return null
+  const body = (await res.json().catch(() => ({}))) as { email?: unknown }
+  return typeof body.email === 'string' ? body.email : null
 }
 
 const mock = import.meta.env.MODE === 'mock'

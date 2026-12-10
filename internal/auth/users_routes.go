@@ -14,8 +14,9 @@ import (
 )
 
 const (
-	maxUsersLimit  = 200
-	maxReasonBytes = 512
+	maxUsersLimit   = 200
+	maxReasonBytes  = 512
+	maxSubjectBytes = 512
 )
 
 func (rt *Routes) mountUsers(r core.Router) {
@@ -26,6 +27,9 @@ func (rt *Routes) mountUsers(r core.Router) {
 	r.Handle("/api/v1/admin/users/events", rt.Protect(method(http.MethodGet, rt.userEvents)))
 	r.Handle("/api/v1/admin/users/groups/assign", rt.Protect(method(http.MethodPost, rt.changeGroup(true))))
 	r.Handle("/api/v1/admin/users/groups/remove", rt.Protect(method(http.MethodPost, rt.changeGroup(false))))
+	r.Handle("/api/v1/admin/users/access-requests", rt.Protect(method(http.MethodGet, rt.listAccessRequests)))
+	r.Handle("/api/v1/admin/users/access-requests/grant", rt.Protect(method(http.MethodPost, rt.grantAccess)))
+	r.Handle("/api/v1/admin/users/access-requests/dismiss", rt.Protect(method(http.MethodPost, rt.dismissAccess)))
 }
 
 type groupView struct {
@@ -50,7 +54,7 @@ type userView struct {
 func viewUser(u DirectoryUser) userView {
 	v := userView{
 		Provider: u.Provider, Email: u.Email, Subject: u.Subject, Display: u.Display, EmailVerified: u.EmailVerified,
-		Pending: u.Subject == "", LastSeenAt: u.LastSeen, Groups: []groupView{},
+		Pending: u.LastSeen == nil, LastSeenAt: u.LastSeen, Groups: []groupView{},
 	}
 	idx := map[string]int{}
 	add := func(name, src string) *groupView {
@@ -175,12 +179,12 @@ func (rt *Routes) userEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	provider, email := q.Get("provider"), NormalizeEmail(q.Get("email"))
-	if !rt.validProvider(provider) || !validEmail(email) {
-		writeError(w, http.StatusBadRequest, "invalid", "provider and email are required")
+	provider, email, subject := q.Get("provider"), NormalizeEmail(q.Get("email")), q.Get("subject")
+	if !rt.validProvider(provider) || (email == "" && subject == "") || (email != "" && !validEmail(email)) || len(subject) > maxSubjectBytes {
+		writeError(w, http.StatusBadRequest, "invalid", "provider and email or subject are required")
 		return
 	}
-	evs, err := rt.Directory.Events(r.Context(), provider, email, 100)
+	evs, err := rt.Directory.Events(r.Context(), provider, email, subject, 100)
 	if err != nil {
 		rt.storeError(w, err)
 		return
@@ -199,8 +203,35 @@ func (rt *Routes) userEvents(w http.ResponseWriter, r *http.Request) {
 type groupChange struct {
 	Provider string `json:"provider"`
 	Email    string `json:"email"`
+	Subject  string `json:"subject"`
 	Group    string `json:"group"`
 	Reason   string `json:"reason"`
+}
+
+func decodeBody(w http.ResponseWriter, r *http.Request, v any) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRevokeBody))
+	dec.DisallowUnknownFields()
+	return dec.Decode(v) == nil
+}
+
+func (rt *Routes) checkGroup(w http.ResponseWriter, r *http.Request, group string, assign bool) bool {
+	if slices.Contains(rt.AdminGroups, group) {
+		writeError(w, http.StatusForbidden, "group_not_assignable", "admin groups come from configuration or the IdP only")
+		return false
+	}
+	if !assign {
+		return true
+	}
+	groups, err := rt.assignable(r)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "internal error")
+		return false
+	}
+	if !slices.Contains(groups, group) {
+		writeError(w, http.StatusBadRequest, "invalid", "unknown group: assign one of the groups the configuration uses")
+		return false
+	}
+	return true
 }
 
 func (rt *Routes) changeGroup(assign bool) http.HandlerFunc {
@@ -210,9 +241,7 @@ func (rt *Routes) changeGroup(assign bool) http.HandlerFunc {
 			return
 		}
 		var body groupChange
-		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRevokeBody))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&body); err != nil {
+		if !decodeBody(w, r, &body) {
 			writeError(w, http.StatusBadRequest, "invalid", "body needs provider, email, group and reason")
 			return
 		}
@@ -221,38 +250,62 @@ func (rt *Routes) changeGroup(assign bool) http.HandlerFunc {
 		case !rt.validProvider(body.Provider):
 			writeError(w, http.StatusBadRequest, "invalid", "unknown provider")
 			return
-		case !validEmail(body.Email):
+		case (body.Subject == "" || body.Email != "") && !validEmail(body.Email), len(body.Subject) > maxSubjectBytes:
 			writeError(w, http.StatusBadRequest, "invalid", "email is not a valid address")
 			return
 		case body.Reason == "" || len(body.Reason) > maxReasonBytes:
 			writeError(w, http.StatusBadRequest, "invalid", "a reason (at most 512 bytes) is required")
 			return
-		case slices.Contains(rt.AdminGroups, body.Group):
-			writeError(w, http.StatusForbidden, "group_not_assignable", "admin groups come from configuration or the IdP only")
+		}
+		if !rt.checkGroup(w, r, body.Group, assign) {
 			return
 		}
-		if self, err := rt.isSelf(r, p, body.Email); err != nil {
+		if self, err := rt.isSelf(r, p, body.Email, body.Subject); err != nil {
 			rt.storeError(w, err)
 			return
 		} else if self {
 			writeError(w, http.StatusConflict, "self_assignment", "admins cannot change their own groups")
 			return
 		}
-		a := GroupAssignment{Provider: body.Provider, Email: body.Email, Group: body.Group, By: p.Subject, Reason: body.Reason, At: rt.Sessions.Now().UTC()}
+		a := GroupAssignment{Provider: body.Provider, Subject: body.Subject, Email: body.Email, Group: body.Group, By: p.Subject, Reason: body.Reason, At: rt.Sessions.Now().UTC()}
+		if a.Subject != "" {
+			prov, email, ok, err := rt.Directory.Identity(r.Context(), a.Subject)
+			if err != nil {
+				rt.storeError(w, err)
+				return
+			}
+			if !ok || prov != a.Provider {
+				writeError(w, http.StatusNotFound, "not_found", "unknown user")
+				return
+			}
+			if a.Email == "" {
+				a.Email = email
+			}
+		}
 		var err error
-		if assign {
-			groups, gerr := rt.assignable(r)
-			if gerr != nil {
-				writeError(w, http.StatusInternalServerError, "internal", "internal error")
-				return
-			}
-			if !slices.Contains(groups, body.Group) {
-				writeError(w, http.StatusBadRequest, "invalid", "unknown group: assign one of the groups the configuration uses")
-				return
-			}
-			_, err = rt.Directory.Assign(r.Context(), a)
-		} else {
+		if !assign {
 			err = rt.Directory.Unassign(r.Context(), a)
+		}
+		// Without a subject an email names its single signed-in identity, else the unbound pre-assignment.
+		if a.Subject == "" && (assign || errors.Is(err, ErrAssignmentNotFound)) {
+			subs, serr := rt.Directory.Subjects(r.Context(), a.Provider, a.Email)
+			if serr != nil {
+				rt.storeError(w, serr)
+				return
+			}
+			if len(subs) > 1 {
+				writeError(w, http.StatusConflict, "ambiguous_email", "several accounts have signed in with this email: choose the user")
+				return
+			}
+			if len(subs) == 1 {
+				a.Subject = subs[0]
+				if !assign {
+					err = rt.Directory.Unassign(r.Context(), a)
+				}
+			}
+		}
+		if assign {
+			_, err = rt.Directory.Assign(r.Context(), a)
 		}
 		if errors.Is(err, ErrAssignmentNotFound) {
 			writeError(w, http.StatusNotFound, "not_found", "the group is not assigned to this user here")
@@ -262,7 +315,7 @@ func (rt *Routes) changeGroup(assign bool) http.HandlerFunc {
 			rt.storeError(w, err)
 			return
 		}
-		u, err := rt.userOf(r, body.Provider, body.Email)
+		u, err := rt.userOf(r, a.Provider, a.Email, a.Subject)
 		if err != nil {
 			rt.storeError(w, err)
 			return
@@ -272,7 +325,13 @@ func (rt *Routes) changeGroup(assign bool) http.HandlerFunc {
 }
 
 // isSelf: the caller's own identity, or any identity with the caller's email, counts as self.
-func (rt *Routes) isSelf(r *http.Request, p core.Principal, email string) (bool, error) {
+func (rt *Routes) isSelf(r *http.Request, p core.Principal, email, subject string) (bool, error) {
+	if subject != "" && subject == p.Subject {
+		return true, nil
+	}
+	if email == "" {
+		return false, nil
+	}
 	if NormalizeEmail(p.Display) == email {
 		return true, nil
 	}
@@ -283,15 +342,122 @@ func (rt *Routes) isSelf(r *http.Request, p core.Principal, email string) (bool,
 	return ok && own == email, nil
 }
 
-func (rt *Routes) userOf(r *http.Request, provider, email string) (userView, error) {
+func (rt *Routes) userOf(r *http.Request, provider, email, subject string) (userView, error) {
 	users, err := rt.Directory.Users(r.Context(), email, maxUsersLimit)
 	if err != nil {
 		return userView{}, err
 	}
 	for _, u := range users {
-		if u.Provider == provider && u.Email == email {
+		if u.Provider == provider && u.Subject == subject && (subject != "" || u.Email == email) {
 			return viewUser(u), nil
 		}
 	}
-	return userView{Provider: provider, Email: email, Pending: true, Groups: []groupView{}}, nil
+	return userView{Provider: provider, Email: email, Subject: subject, Pending: true, Groups: []groupView{}}, nil
+}
+
+type accessRequestView struct {
+	Provider       string    `json:"provider"`
+	Subject        string    `json:"subject"`
+	Email          string    `json:"email,omitempty"`
+	Display        string    `json:"display,omitempty"`
+	FirstAttemptAt time.Time `json:"first_attempt_at"`
+	LastAttemptAt  time.Time `json:"last_attempt_at"`
+	Attempts       int       `json:"attempts"`
+}
+
+func (rt *Routes) listAccessRequests(w http.ResponseWriter, r *http.Request) {
+	if _, ok := rt.admin(w, r); !ok {
+		return
+	}
+	reqs, err := rt.Directory.AccessRequests(r.Context(), maxUsersLimit)
+	if err != nil {
+		rt.storeError(w, err)
+		return
+	}
+	out := make([]accessRequestView, 0, len(reqs))
+	for _, q := range reqs {
+		out = append(out, accessRequestView{
+			Provider: q.Provider, Subject: q.Subject, Email: q.Email, Display: q.Display,
+			FirstAttemptAt: q.FirstAt.UTC(), LastAttemptAt: q.LastAt.UTC(), Attempts: q.Attempts,
+		})
+	}
+	writeJSON(w, map[string]any{"requests": out})
+}
+
+type accessDecision struct {
+	Provider string `json:"provider"`
+	Subject  string `json:"subject"`
+	Group    string `json:"group"`
+	Reason   string `json:"reason"`
+}
+
+func (rt *Routes) decodeAccess(w http.ResponseWriter, r *http.Request, grant bool) (core.Principal, accessDecision, bool) {
+	p, ok := rt.admin(w, r)
+	if !ok {
+		return p, accessDecision{}, false
+	}
+	var body accessDecision
+	if !decodeBody(w, r, &body) || (!grant && body.Group != "") {
+		writeError(w, http.StatusBadRequest, "invalid", "body needs provider, subject and a reason")
+		return p, body, false
+	}
+	body.Reason = strings.TrimSpace(body.Reason)
+	switch {
+	case !rt.validProvider(body.Provider):
+		writeError(w, http.StatusBadRequest, "invalid", "unknown provider")
+		return p, body, false
+	case body.Subject == "" || len(body.Subject) > maxSubjectBytes:
+		writeError(w, http.StatusBadRequest, "invalid", "subject is required")
+		return p, body, false
+	case (grant && body.Reason == "") || len(body.Reason) > maxReasonBytes:
+		writeError(w, http.StatusBadRequest, "invalid", "a reason (at most 512 bytes) is required")
+		return p, body, false
+	case body.Subject == p.Subject:
+		writeError(w, http.StatusConflict, "self_assignment", "admins cannot change their own groups")
+		return p, body, false
+	}
+	return p, body, true
+}
+
+func (rt *Routes) accessError(w http.ResponseWriter, err error) {
+	if errors.Is(err, ErrAccessRequestNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "no open access request for this user")
+		return
+	}
+	rt.storeError(w, err)
+}
+
+func (rt *Routes) grantAccess(w http.ResponseWriter, r *http.Request) {
+	p, body, ok := rt.decodeAccess(w, r, true)
+	if !ok || !rt.checkGroup(w, r, body.Group, true) {
+		return
+	}
+	a := GroupAssignment{Provider: body.Provider, Subject: body.Subject, Group: body.Group, By: p.Subject, Reason: body.Reason, At: rt.Sessions.Now().UTC()}
+	if err := rt.Directory.GrantAccess(r.Context(), a); err != nil {
+		rt.accessError(w, err)
+		return
+	}
+	_, email, _, err := rt.Directory.Identity(r.Context(), body.Subject)
+	if err != nil {
+		rt.storeError(w, err)
+		return
+	}
+	u, err := rt.userOf(r, body.Provider, email, body.Subject)
+	if err != nil {
+		rt.storeError(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"user": u})
+}
+
+func (rt *Routes) dismissAccess(w http.ResponseWriter, r *http.Request) {
+	p, body, ok := rt.decodeAccess(w, r, false)
+	if !ok {
+		return
+	}
+	if err := rt.Directory.DismissAccess(r.Context(), body.Provider, body.Subject, p.Subject, body.Reason, rt.Sessions.Now().UTC()); err != nil {
+		rt.accessError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
