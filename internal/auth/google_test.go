@@ -54,7 +54,7 @@ func (h *googleHarness) signIn(t *testing.T) *httptest.ResponseRecorder {
 
 func (h *googleHarness) assign(t *testing.T, email, group string) {
 	t.Helper()
-	if _, err := h.dir.Assign(t.Context(), GroupAssignment{Provider: "google", Email: email, Group: group, By: "oidc:eve", Reason: "r", At: h.clock.now()}); err != nil {
+	if _, err := h.dir.ChangeGroups(t.Context(), GroupChange{Provider: "google", Email: email, Add: []string{group}, By: "oidc:eve", Reason: "r", At: h.clock.now()}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -186,7 +186,7 @@ func TestAssignmentRemovalTakesEffectAtOnce(t *testing.T) {
 	if p, _ := h.sm.Resolve(t.Context(), sc.Value); !slices.Equal(p.Groups, []string{"dev", "prod-approvers"}) {
 		t.Fatalf("groups %v", p.Groups)
 	}
-	if err := h.dir.Unassign(t.Context(), GroupAssignment{Provider: "google", Subject: "idp:google:alice-123", Group: "prod-approvers", By: "oidc:eve", Reason: "left team", At: h.clock.now()}); err != nil {
+	if _, err := h.dir.ChangeGroups(t.Context(), GroupChange{Provider: "google", Subject: "idp:google:alice-123", Remove: []string{"prod-approvers"}, By: "oidc:eve", Reason: "left team", At: h.clock.now()}); err != nil {
 		t.Fatal(err)
 	}
 	p, err := h.sm.Resolve(t.Context(), sc.Value)

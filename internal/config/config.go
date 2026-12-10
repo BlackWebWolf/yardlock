@@ -77,8 +77,11 @@ type Config struct {
 	// AuthProviders are the UI sign-in options: `default` from the OIDC_* variables plus AuthProvidersFile.
 	AuthProviders     []AuthProvider
 	AuthProvidersFile string
-	// AdminGroups may end any user's sessions and assign groups.
+	// AdminGroups may end any user's sessions and assign groups, admin groups included.
 	AdminGroups []string
+	// MemberGroups grant nothing beyond signing in, reading and requesting: the basic access a provider with
+	// require_group needs. Listed so admins can assign them.
+	MemberGroups []string
 	// TrustedProxies are the proxies (CIDRs) whose X-Forwarded-For names the client for per-IP sign-in limits.
 	TrustedProxies  []netip.Prefix
 	ShutdownTimeout time.Duration
@@ -317,6 +320,7 @@ func load(l *loader) (Config, error) {
 		SessionGroupRecheck:    l.dur("SESSION_GROUP_RECHECK", 5*time.Minute),
 		OIDCScopes:             list(l.str("OIDC_SCOPES", "")),
 		AdminGroups:            list(l.str("ADMIN_GROUPS", "")),
+		MemberGroups:           list(l.str("MEMBER_GROUPS", "")),
 		ShutdownTimeout:        l.dur("SHUTDOWN_TIMEOUT", 30*time.Second),
 		RequestTimeout:         l.dur("REQUEST_TIMEOUT", 60*time.Second),
 		APITokensFile:          l.str("API_TOKENS_FILE", ""),

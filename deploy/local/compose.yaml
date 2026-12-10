@@ -141,6 +141,7 @@ services:
       YARDLOCK_OCI_TOKEN_KEY_FILE: /run/secrets/yardlock/oci-token-key
       YARDLOCK_API_TOKENS_FILE: /run/secrets/yardlock/tokens.json
       YARDLOCK_ADMIN_GROUPS: admins
+      YARDLOCK_MEMBER_GROUPS: developers
       YARDLOCK_AUDIT_GROUPS: admins,auditors
     volumes:
       - {type: bind, source: ../../examples/policy/standard.yaml, target: /etc/yardlock/policy.yaml, read_only: true}

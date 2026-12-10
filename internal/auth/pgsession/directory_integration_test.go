@@ -142,12 +142,10 @@ func TestGoogleSignInEndToEnd(t *testing.T) {
 		t.Fatalf("sign-in without a group: %d %q", w.Code, w.Header().Get("Location"))
 	}
 	at := e.clock.now()
-	for _, grp := range []string{"prod-approvers", "dev"} {
-		if ok, err := dir.Assign(ctx, auth.GroupAssignment{Provider: "google", Email: "bob@example.com", Group: grp, By: "oidc:eve", Reason: "on-call", At: at}); err != nil || !ok {
-			t.Fatalf("assign: %v %v", ok, err)
-		}
+	if res, err := dir.ChangeGroups(ctx, auth.GroupChange{Provider: "google", Email: "bob@example.com", Add: []string{"prod-approvers", "dev"}, By: "oidc:eve", Reason: "on-call", At: at}); err != nil || len(res.Added) != 2 {
+		t.Fatalf("assign: %+v %v", res, err)
 	}
-	if ok, _ := dir.Assign(ctx, auth.GroupAssignment{Provider: "google", Email: "bob@example.com", Group: "dev", By: "oidc:eve", Reason: "again", At: at}); ok {
+	if res, _ := dir.ChangeGroups(ctx, auth.GroupChange{Provider: "google", Email: "bob@example.com", Add: []string{"dev"}, By: "oidc:eve", Reason: "again", At: at}); len(res.Added) != 0 {
 		t.Fatal("duplicate assignment added")
 	}
 	w := signIn()
@@ -174,14 +172,14 @@ func TestGoogleSignInEndToEnd(t *testing.T) {
 		t.Fatalf("re-check: %+v %v", p, err)
 	}
 
-	if err := dir.Unassign(ctx, auth.GroupAssignment{Provider: "google", Subject: "idp:google:1001", Group: "prod-approvers", By: "oidc:eve", Reason: "rotation over", At: e.clock.now()}); err != nil {
-		t.Fatal(err)
+	if res, err := dir.ChangeGroups(ctx, auth.GroupChange{Provider: "google", Subject: "idp:google:1001", Remove: []string{"prod-approvers"}, By: "oidc:eve", Reason: "rotation over", At: e.clock.now()}); err != nil || res.Sessions != 1 {
+		t.Fatalf("remove: %+v %v", res, err)
 	}
 	if p, err := e.sm.Resolve(ctx, cookie); err != nil || !slices.Equal(p.Groups, []string{"dev"}) {
 		t.Fatalf("after removal: %+v %v", p, err)
 	}
-	if err := dir.Unassign(ctx, auth.GroupAssignment{Provider: "google", Subject: "idp:google:1001", Group: "prod-approvers", By: "oidc:eve", Reason: "x", At: at}); err != auth.ErrAssignmentNotFound {
-		t.Fatalf("second removal: %v", err)
+	if res, err := dir.ChangeGroups(ctx, auth.GroupChange{Provider: "google", Subject: "idp:google:1001", Remove: []string{"prod-approvers"}, By: "oidc:eve", Reason: "x", At: at}); err != nil || len(res.Removed) != 0 {
+		t.Fatalf("second removal: %+v %v", res, err)
 	}
 
 	users, err := dir.Users(ctx, "BOB", 10)
@@ -191,7 +189,7 @@ func TestGoogleSignInEndToEnd(t *testing.T) {
 	if prov, email, ok, err := dir.Identity(ctx, "idp:google:1001"); !ok || err != nil || prov != "google" || email != "bob@example.com" {
 		t.Fatalf("identity %q %q %v %v", prov, email, ok, err)
 	}
-	if _, err := dir.Assign(ctx, auth.GroupAssignment{Provider: "google", Email: "new@example.com", Group: "dev", By: "oidc:eve", Reason: "joiner", At: at}); err != nil {
+	if _, err := dir.ChangeGroups(ctx, auth.GroupChange{Provider: "google", Email: "new@example.com", Add: []string{"dev"}, By: "oidc:eve", Reason: "joiner", At: at}); err != nil {
 		t.Fatal(err)
 	}
 	if users, _ := dir.Users(ctx, "new@", 10); len(users) != 1 || users[0].Subject != "" || len(users[0].Assignments) != 1 {

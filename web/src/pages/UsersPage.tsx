@@ -1,16 +1,18 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { ApiError } from '../api/client'
 import { useMe } from '../api/me'
 import {
-  changeGroup,
   dismissAccess,
   grantAccess,
   listAccessRequests,
   listUserEvents,
   listUsers,
+  setGroups,
   type AccessRequest,
   type AdminUser,
   type AdminUserList,
+  type GroupInfo,
+  type GroupSetResult,
   type UserEvent,
 } from '../api/users'
 import { Modal } from '../components/Modal'
@@ -29,15 +31,19 @@ const SOURCE_LABEL: Record<string, string> = { idp: 'IdP', static: 'static', ass
 const EVENT_LABEL: Record<UserEvent['action'], string> = {
   'user.group_assign': 'Assigned',
   'user.group_remove': 'Removed',
+  'admin.granted': 'Granted admin',
+  'admin.revoked': 'Revoked admin',
   'user.access_dismiss': 'Dismissed the access request',
 }
 
 const ERRORS: Record<string, string> = {
-  ambiguous_email: 'Several accounts have signed in with this email. Open the user in the list and assign there.',
+  ambiguous_email: 'Several accounts have signed in with this email. Open the user in the list and change their groups there.',
   self_assignment: 'You cannot change your own groups. Ask another administrator.',
-  group_not_assignable: 'Admin groups come from configuration or the identity provider and cannot be assigned here.',
+  group_not_assignable: 'One of the groups is no longer used by the configuration. Reload the page and try again.',
+  last_admin: 'This is the last administrator who can sign in. Grant admin to someone else first.',
 }
 const errorText = (e: unknown) => (e instanceof ApiError ? (ERRORS[e.code] ?? e.message) : 'The change failed.')
+const list = (gs: string[]) => gs.join(', ')
 
 function Sources({ sources }: { sources: string[] }) {
   return (
@@ -51,7 +57,11 @@ function Sources({ sources }: { sources: string[] }) {
   )
 }
 
-type Pending = { action: 'assign' | 'remove'; provider: string; email: string; subject?: string; group: string }
+/** What the groups dialog changes: an existing user, an email pre-assignment, or an access request. */
+type Target =
+  | { kind: 'user'; user: AdminUser }
+  | { kind: 'preassign'; provider: string }
+  | { kind: 'grant'; request: AccessRequest }
 type Decision = { action: 'grant' | 'dismiss'; request: AccessRequest }
 const requestName = (r: AccessRequest) => r.email || r.display || r.subject
 
@@ -61,10 +71,10 @@ export function UsersPage() {
   const [data, setData] = useState<AdminUserList | null>(null)
   const [error, setError] = useState<unknown>(null)
   const [selected, setSelected] = useState<string | null>(null)
-  const [pending, setPending] = useState<Pending | null>(null)
+  const [target, setTarget] = useState<Target | null>(null)
   const [toast, setToast] = useState<string | null>(null)
   const [requests, setRequests] = useState<AccessRequest[] | null>(null)
-  const [decision, setDecision] = useState<Decision | null>(null)
+  const [dismiss, setDismiss] = useState<AccessRequest | null>(null)
 
   const loadRequests = useCallback((signal?: AbortSignal) => {
     listAccessRequests(signal).then(setRequests, () => !signal?.aborted && setRequests([]))
@@ -97,11 +107,22 @@ export function UsersPage() {
 
   const user = data?.users.find((u) => key(u) === selected) ?? null
   const self = (u: AdminUser) => !!me && (u.subject === me.subject || u.email === me.display?.toLowerCase())
+  const open = (t: Target) => {
+    setToast(null)
+    setTarget(t)
+  }
 
-  function done(u: AdminUser, p: Pending) {
-    setPending(null)
-    setToast(p.action === 'assign' ? `Assigned ${p.group} to ${u.email}.` : `Removed ${p.group} from ${u.email}; their sessions lost it at once.`)
-    setSelected(key(u))
+  function changed(t: Target, res: GroupSetResult) {
+    setTarget(null)
+    const who = t.kind === 'grant' ? requestName(t.request) : res.user.email
+    if (t.kind === 'grant') {
+      setToast(`Granted ${list(res.added)} to ${who}. They get in at their next sign-in.`)
+      loadRequests()
+    } else {
+      const parts = [res.added.length ? `added ${list(res.added)}` : '', res.removed.length ? `removed ${list(res.removed)} (their sessions lost it at once)` : '']
+      setToast(`Groups of ${who}: ${parts.filter(Boolean).join('; ') || 'no change'}.`)
+    }
+    setSelected(key(res.user))
     load(q)
   }
 
@@ -109,10 +130,10 @@ export function UsersPage() {
     <section className="stack-lg">
       <PageHeader
         title="Users & groups"
-        lede="Everyone who signed in, the groups they hold and where each group comes from. Assign or remove groups with a reason; every change is audited."
+        lede="Everyone who signed in, the groups they hold and where each group comes from. Change groups with a reason; every change is audited."
         actions={
           data && (
-            <button type="button" className="btn" onClick={() => setPending({ action: 'assign', provider: data.providers[0]?.id ?? '', email: '', group: '' })}>
+            <button type="button" className="btn" onClick={() => open({ kind: 'preassign', provider: data.providers[0]?.id ?? '' })}>
               <Icon name="plus" />
               Pre-assign by email
             </button>
@@ -128,7 +149,11 @@ export function UsersPage() {
       </div>
       {error ? <ErrorState message="Could not load users." error={error} /> : null}
       {requests && requests.length > 0 && data && (
-        <WaitingForAccess requests={requests} providers={data.providers} onDecide={(action, request) => setDecision({ action, request })} />
+        <WaitingForAccess
+          requests={requests}
+          providers={data.providers}
+          onDecide={(action, request) => (action === 'grant' ? open({ kind: 'grant', request }) : setDismiss(request))}
+        />
       )}
       <div className="users-layout">
         <section className="card users-list" aria-labelledby="users-h">
@@ -175,12 +200,7 @@ export function UsersPage() {
           )}
         </section>
         {user ? (
-          <UserDetail
-            user={user}
-            isSelf={self(user)}
-            assignable={data?.assignable_groups ?? []}
-            onChange={(action, group) => setPending({ action, provider: user.provider, email: user.email, subject: user.subject, group })}
-          />
+          <UserDetail user={user} isSelf={self(user)} onEdit={() => open({ kind: 'user', user })} />
         ) : (
           data && (
             <Card>
@@ -191,25 +211,17 @@ export function UsersPage() {
           )
         )}
       </div>
-      {pending && data && (
-        <ChangeDialog
-          pending={pending}
-          providers={data.providers}
-          assignable={data.assignable_groups}
-          onClose={() => setPending(null)}
-          onDone={(u) => done(u, pending)}
-        />
+      {target && data && (
+        <GroupsDialog target={target} providers={data.providers} catalog={data.groups} onClose={() => setTarget(null)} onDone={(res) => changed(target, res)} />
       )}
-      {decision && data && (
-        <DecisionDialog
-          decision={decision}
-          assignable={data.assignable_groups}
-          onClose={() => setDecision(null)}
-          onDone={(msg) => {
-            setDecision(null)
-            setToast(msg)
+      {dismiss && (
+        <DismissDialog
+          request={dismiss}
+          onClose={() => setDismiss(null)}
+          onDone={() => {
+            setDismiss(null)
+            setToast(`Dismissed the request from ${requestName(dismiss)}.`)
             loadRequests()
-            load(q)
           }}
         />
       )}
@@ -218,21 +230,8 @@ export function UsersPage() {
   )
 }
 
-function UserDetail({
-  user,
-  isSelf,
-  assignable,
-  onChange,
-}: {
-  user: AdminUser
-  isSelf: boolean
-  assignable: string[]
-  onChange: (action: 'assign' | 'remove', group: string) => void
-}) {
+function UserDetail({ user, isSelf, onEdit }: { user: AdminUser; isSelf: boolean; onEdit: () => void }) {
   const [events, setEvents] = useState<UserEvent[] | null>(null)
-  const [group, setGroup] = useState('')
-  const held = new Set(user.groups.filter((g) => g.sources.includes('assigned')).map((g) => g.name))
-  const options = assignable.filter((g) => !held.has(g))
 
   useEffect(() => {
     const ctl = new AbortController()
@@ -275,39 +274,17 @@ function UserDetail({
                       by {g.assigned_by}, {fmtTime(g.assigned_at)}
                     </span>
                   )}
-                  <span className="spacer" />
-                  {g.sources.includes('assigned') && !isSelf && (
-                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => onChange('remove', g.name)} aria-label={`Remove ${g.name}`}>
-                      <Icon name="x" />
-                      Remove
-                    </button>
-                  )}
                 </li>
               ))}
             </ul>
           </section>
           {!isSelf && (
-            <form
-              className="row assign-row"
-              onSubmit={(e) => {
-                e.preventDefault()
-                if (group) onChange('assign', group)
-              }}
-            >
-              <label className="field spacer">
-                <span>Add group</span>
-                <select value={group} onChange={(e) => setGroup(e.target.value)}>
-                  <option value="">Choose a group…</option>
-                  {options.map((g) => (
-                    <option key={g}>{g}</option>
-                  ))}
-                </select>
-              </label>
-              <button type="submit" className="btn" disabled={!group}>
-                <Icon name="plus" />
-                Assign
+            <div className="row">
+              <button type="button" className="btn" onClick={onEdit}>
+                <Icon name="users" />
+                Change groups
               </button>
-            </form>
+            </div>
           )}
         </div>
       </Card>
@@ -336,45 +313,105 @@ function UserDetail({
   )
 }
 
-function ChangeDialog({
-  pending,
+type Row = { name: string; grants: string[]; admin: boolean; lockedBy: string[] }
+
+/** Every assignable group plus any group the user holds (a stale assignment can still be removed). */
+function rows(catalog: GroupInfo[], user: AdminUser | null): Row[] {
+  const out = new Map<string, Row>(catalog.map((g) => [g.name, { name: g.name, grants: g.grants, admin: g.admin, lockedBy: [] }]))
+  for (const g of user?.groups ?? []) {
+    const r = out.get(g.name) ?? { name: g.name, grants: [], admin: false, lockedBy: [] }
+    r.lockedBy = g.sources.filter((s) => s !== 'assigned')
+    out.set(g.name, r)
+  }
+  return [...out.values()].sort((a, b) => a.name.localeCompare(b.name))
+}
+
+function GroupsDialog({
+  target,
   providers,
-  assignable,
+  catalog,
   onClose,
   onDone,
 }: {
-  pending: Pending
+  target: Target
   providers: AdminUserList['providers']
-  assignable: string[]
+  catalog: GroupInfo[]
   onClose: () => void
-  onDone: (u: AdminUser) => void
+  onDone: (res: GroupSetResult) => void
 }) {
-  const [provider, setProvider] = useState(pending.provider)
-  const [email, setEmail] = useState(pending.email)
-  const [group, setGroup] = useState(pending.group)
+  const user = target.kind === 'user' ? target.user : null
+  const assigned = new Set(user?.groups.filter((g) => g.sources.includes('assigned')).map((g) => g.name) ?? [])
+  const [provider, setProvider] = useState(target.kind === 'preassign' ? target.provider : '')
+  const [email, setEmail] = useState('')
+  const [checked, setChecked] = useState<Set<string>>(() => new Set(assigned))
   const [reason, setReason] = useState('')
+  const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const preassign = pending.email === ''
-  const title = pending.action === 'remove' ? `Remove ${pending.group}` : preassign ? 'Pre-assign a group' : `Assign ${pending.group}`
+  const confirmRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (confirm) confirmRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [confirm])
+
+  const all = rows(catalog, user)
+  const added = all.filter((r) => checked.has(r.name) && !assigned.has(r.name) && r.lockedBy.length === 0).map((r) => r.name)
+  const removed = [...assigned].filter((g) => !checked.has(g))
+  const grantsAdmin = all.some((r) => r.admin && added.includes(r.name))
+  const name = target.kind === 'grant' ? requestName(target.request) : target.kind === 'user' ? target.user.email : email.trim() || 'this user'
+  const title = target.kind === 'grant' ? `Grant access to ${name}` : target.kind === 'user' ? `Change groups of ${name}` : 'Pre-assign groups'
+  const nothing = added.length === 0 && removed.length === 0
+  const ready = !busy && !!reason.trim() && !nothing && (target.kind !== 'preassign' || !!email.trim())
+
+  function toggle(g: string) {
+    setChecked((cur) => {
+      const next = new Set(cur)
+      if (next.has(g)) next.delete(g)
+      else next.add(g)
+      return next
+    })
+    setConfirm(false)
+  }
 
   async function submit(e: FormEvent) {
     e.preventDefault()
+    if (!ready) return
+    if (grantsAdmin && !confirm) {
+      setConfirm(true)
+      return
+    }
     setBusy(true)
     setError(null)
     try {
-      const target = pending.subject ? { subject: pending.subject } : {}
-      onDone(await changeGroup(pending.action, { provider, email: email.trim(), ...target, group, reason: reason.trim() }))
+      const desired = [...checked].filter((g) => assigned.has(g) || added.includes(g)).sort()
+      if (target.kind === 'grant') {
+        onDone(await grantAccess({ provider: target.request.provider, subject: target.request.subject, groups: desired, reason: reason.trim() }))
+      } else if (target.kind === 'user') {
+        const u = target.user
+        onDone(await setGroups({ provider: u.provider, email: u.email, ...(u.subject ? { subject: u.subject } : {}), groups: desired, reason: reason.trim() }))
+      } else {
+        onDone(await setGroups({ provider, email: email.trim(), groups: desired, reason: reason.trim() }))
+      }
     } catch (err) {
       setError(errorText(err))
       setBusy(false)
+      setConfirm(false)
     }
   }
 
   return (
     <Modal title={title} onClose={onClose}>
-      <form className="stack" onSubmit={(e) => void submit(e)}>
-        {preassign ? (
+      <form className="stack groups-form" onSubmit={(e) => void submit(e)}>
+        {target.kind === 'grant' && (
+          <p className="hint">
+            Groups are bound to this account (<span className="mono">{target.request.subject}</span>), not to its email: a later email change keeps them. Pick at least
+            one.
+          </p>
+        )}
+        {target.kind === 'user' && (
+          <p className="hint">Added groups apply at their next request after the group re-check (within 5 minutes); removed groups leave their open sessions at once.</p>
+        )}
+        {target.kind === 'preassign' && (
           <>
             <label className="field">
               <span>Sign-in provider</span>
@@ -390,27 +427,65 @@ function ChangeDialog({
               <span>Email</span>
               <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="off" />
             </label>
-            <label className="field">
-              <span>Group</span>
-              <select required value={group} onChange={(e) => setGroup(e.target.value)}>
-                <option value="">Choose a group…</option>
-                {assignable.map((g) => (
-                  <option key={g}>{g}</option>
-                ))}
-              </select>
-            </label>
             <p className="hint">Applies when this email signs in through that provider, with a verified address.</p>
           </>
-        ) : (
-          <p>
-            {pending.action === 'remove' ? 'Remove' : 'Assign'} <strong>{pending.group}</strong> {pending.action === 'remove' ? 'from' : 'to'} {pending.email}.{' '}
-            {pending.action === 'remove' ? 'Their open sessions lose it immediately.' : 'Applies at their next request after the group re-check (within 5 minutes).'}
+        )}
+        <fieldset>
+          <legend>Groups</legend>
+          <ul className="plain group-checklist">
+            {all.map((r) => {
+              const locked = r.lockedBy.length > 0
+              const id = `grp-${r.name}`
+              return (
+                <li key={r.name} className={`group-option${r.admin ? ' admin' : ''}${locked ? ' locked' : ''}`}>
+                  <input
+                    id={id}
+                    type="checkbox"
+                    checked={locked || checked.has(r.name)}
+                    disabled={locked}
+                    onChange={() => toggle(r.name)}
+                    aria-describedby={`${id}-d`}
+                  />
+                  <span className="group-option-text">
+                    <span className="group-option-name">
+                      <label htmlFor={id}>{r.name}</label>
+                      {r.admin && (
+                        <Chip tone="warn" icon="shieldAlert">
+                          admin
+                        </Chip>
+                      )}
+                      {locked && <span className="muted small">from {r.lockedBy.map((s) => SOURCE_LABEL[s] ?? s).join(' and ')}</span>}
+                    </span>
+                    <span id={`${id}-d`} className="hint">
+                      {r.grants.length ? r.grants.join('; ') : 'no longer used by the configuration'}
+                    </span>
+                  </span>
+                </li>
+              )
+            })}
+          </ul>
+        </fieldset>
+        {!nothing && (
+          <p className="hint" aria-live="polite">
+            {added.length > 0 && `Adds ${list(added)}. `}
+            {removed.length > 0 && `Removes ${list(removed)}.`}
           </p>
         )}
         <label className="field">
           <span>Reason (required)</span>
           <textarea required maxLength={512} value={reason} onChange={(e) => setReason(e.target.value)} rows={3} />
         </label>
+        {confirm && (
+          <div ref={confirmRef} className="callout tone-warn" role="alert">
+            <Icon name="shieldAlert" />
+            <div className="callout-body">
+              <strong>
+                {name} will be able to grant any group, including admin.
+              </strong>
+              <span>They can also remove other administrators. Submit again to confirm.</span>
+            </div>
+          </div>
+        )}
         {error && (
           <p role="alert" className="field-error">
             {error}
@@ -418,11 +493,11 @@ function ChangeDialog({
         )}
         <div className="form-footer">
           <span className="spacer" />
-          <button type="button" className="btn" onClick={onClose}>
-            Cancel
+          <button type="button" className="btn" onClick={confirm ? () => setConfirm(false) : onClose}>
+            {confirm ? 'Back' : 'Cancel'}
           </button>
-          <button type="submit" className={pending.action === 'remove' ? 'btn btn-danger' : 'btn btn-primary'} disabled={busy || !reason.trim()}>
-            {pending.action === 'remove' ? 'Remove group' : 'Assign group'}
+          <button type="submit" className={confirm ? 'btn btn-danger' : 'btn btn-primary'} disabled={!ready}>
+            {confirm ? 'Grant admin' : target.kind === 'grant' ? 'Grant access' : 'Save groups'}
           </button>
         </div>
       </form>
@@ -445,7 +520,7 @@ function WaitingForAccess({
         <h2 id="waiting-h">
           Waiting for access <span className="count-badge">{requests.length}</span>
         </h2>
-        <p className="muted small">Signed in without any group, so they got no session. Nobody is notified; grant a group or dismiss.</p>
+        <p className="muted small">Signed in without any group, so they got no session. Nobody is notified; grant groups or dismiss.</p>
       </div>
       <div className="table-wrap">
         <table aria-labelledby="waiting-h">
@@ -494,37 +569,19 @@ function WaitingForAccess({
   )
 }
 
-function DecisionDialog({
-  decision,
-  assignable,
-  onClose,
-  onDone,
-}: {
-  decision: Decision
-  assignable: string[]
-  onClose: () => void
-  onDone: (toast: string) => void
-}) {
-  const { action, request } = decision
-  const [group, setGroup] = useState('')
+function DismissDialog({ request, onClose, onDone }: { request: AccessRequest; onClose: () => void; onDone: () => void }) {
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const name = requestName(request)
-  const grant = action === 'grant'
 
   async function submit(e: FormEvent) {
     e.preventDefault()
     setBusy(true)
     setError(null)
     try {
-      if (grant) {
-        await grantAccess({ provider: request.provider, subject: request.subject, group, reason: reason.trim() })
-        onDone(`Granted ${group} to ${name}. They get in at their next sign-in.`)
-      } else {
-        await dismissAccess(request.provider, request.subject, reason.trim())
-        onDone(`Dismissed the request from ${name}.`)
-      }
+      await dismissAccess(request.provider, request.subject, reason.trim())
+      onDone()
     } catch (err) {
       setError(errorText(err))
       setBusy(false)
@@ -532,29 +589,12 @@ function DecisionDialog({
   }
 
   return (
-    <Modal title={grant ? `Grant access to ${name}` : `Dismiss ${name}`} onClose={onClose}>
+    <Modal title={`Dismiss ${name}`} onClose={onClose}>
       <form className="stack" onSubmit={(e) => void submit(e)}>
-        {grant ? (
-          <>
-            <p>
-              The group is bound to this account (<span className="mono small">{request.subject}</span>), not to its email: a later email change keeps it.
-            </p>
-            <label className="field">
-              <span>Group</span>
-              <select required value={group} onChange={(e) => setGroup(e.target.value)}>
-                <option value="">Choose a group…</option>
-                {assignable.map((g) => (
-                  <option key={g}>{g}</option>
-                ))}
-              </select>
-            </label>
-          </>
-        ) : (
-          <p>The request leaves this list. Later attempts from this account are counted but stay hidden; you can still assign it a group by email.</p>
-        )}
+        <p>The request leaves this list. Later attempts from this account are counted but stay hidden; you can still pre-assign it groups by email.</p>
         <label className="field">
-          <span>{grant ? 'Reason (required)' : 'Reason (optional)'}</span>
-          <textarea required={grant} maxLength={512} value={reason} onChange={(e) => setReason(e.target.value)} rows={3} />
+          <span>Reason (optional)</span>
+          <textarea maxLength={512} value={reason} onChange={(e) => setReason(e.target.value)} rows={3} />
         </label>
         {error && (
           <p role="alert" className="field-error">
@@ -566,8 +606,8 @@ function DecisionDialog({
           <button type="button" className="btn" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" className={grant ? 'btn btn-primary' : 'btn btn-danger'} disabled={busy || (grant && (!group || !reason.trim()))}>
-            {grant ? 'Grant access' : 'Dismiss request'}
+          <button type="submit" className="btn btn-danger" disabled={busy}>
+            Dismiss request
           </button>
         </div>
       </form>

@@ -47,6 +47,9 @@ spec:
             {{- with .Values.config.adminGroups }}
             - {name: YARDLOCK_ADMIN_GROUPS, value: {{ join "," . | quote }}}
             {{- end }}
+            {{- with .Values.config.memberGroups }}
+            - {name: YARDLOCK_MEMBER_GROUPS, value: {{ join "," . | quote }}}
+            {{- end }}
             - {name: YARDLOCK_REQUIRE_PROTECTED_REF_FEEDS, value: {{ join "," (.Values.config.requireProtectedRefFeeds | default (list "none")) | quote }}}
             {{- with .Values.config.revokerGroups }}
             - {name: YARDLOCK_REVOKER_GROUPS, value: {{ join "," . | quote }}}

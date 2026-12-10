@@ -92,7 +92,8 @@ Helm:
 ```yaml
 config:
   oidc: {displayName: "Acme SSO"}   # label of the existing default provider, if any
-  adminGroups: [platform-admins]    # who may assign groups (never assignable themselves)
+  adminGroups: [platform-admins]    # who may assign groups, admin included (never their own)
+  memberGroups: [developers]        # basic access (sign in, read, request) for people who approve nothing
   authProviders: [ ...as above... ]
   staticGroups: {}                  # optional seed: {users: {alice@example.com: [prod-approvers]}, domains: {example.com: [developers]}}
 secrets:
@@ -107,8 +108,11 @@ The gateway needs egress to `accounts.google.com`, `oauth2.googleapis.com`, `www
 Workspace groups, `cloudidentity.googleapis.com`. Restart the gateway after changing the providers file; the static
 groups file is re-read on change.
 
-Assignable groups are the names the configuration uses: feed `approver_groups` (including `ai-tooling` style plugin
-approvers), `revokerGroups`, `ciJwt.groups` and `auditGroups`. `adminGroups` can only come from the IdP or config.
+Assignable groups are the names the configuration uses: `memberGroups`, feed `approver_groups` (including `ai-tooling`
+style plugin approvers, listed only once a feed names them), `revokerGroups`, `ciJwt.groups`, `auditGroups` and
+`adminGroups`. With `require_group` a person who only requests packages still needs a group: set `memberGroups`.
+Admins tick any number of groups per person with one reason; granting admin asks for confirmation, and the last admin
+who can sign in cannot be removed.
 
 ## 3. Optional: Google Workspace groups
 

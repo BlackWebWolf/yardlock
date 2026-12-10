@@ -67,8 +67,11 @@ do not see it.
   tab order follows the buttons.
 - Users & groups (admins only, `/admin/users`): search, users table (provider, effective groups, last seen,
   "not signed in yet" for pre-assignments), detail panel with each group's source chip (idp / static / assigned),
-  assign and remove through a dialog with a required reason, pre-assign by email, and the user's audit trail. Own
-  memberships are read-only with a note; server refusals (`self_assignment`, `group_not_assignable`) are explained.
+  "Change groups" opens a checklist of every assignable group with what it grants (IdP/static memberships checked
+  and locked "from IdP"/"from static", the admin group in warning style with a confirmation step) and one required
+  reason; the same dialog pre-assigns by email and grants access from *Waiting for access* (at least one group). The
+  dialog body scrolls on short windows with the buttons pinned. Own memberships are read-only with a note; server
+  refusals (`self_assignment`, `group_not_assignable`, `last_admin`) are explained.
 - Status labels are humanised ("needs review"); request activity (opened, scans, decisions, comments) is one
   timeline; the package page lost the always-empty "Last pulled" column.
 

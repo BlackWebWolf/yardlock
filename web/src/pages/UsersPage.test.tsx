@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { MeContext } from '../api/me'
+import type { GroupSet } from '../api/users'
 import { SESSION_KEY } from '../mocks/key'
 import { eveMe, resetMockUsers } from '../mocks/users'
 import { server } from '../test-setup'
@@ -14,6 +15,12 @@ const renderPage = () =>
       <UsersPage />
     </MeContext.Provider>,
   )
+
+async function openGroupsOf(name: string) {
+  await userEvent.click(await screen.findByRole('button', { name }))
+  await userEvent.click(screen.getByRole('button', { name: 'Change groups' }))
+  return screen.getByRole('dialog', { name: /^Change groups of / })
+}
 
 describe('UsersPage', () => {
   beforeEach(() => {
@@ -32,65 +39,109 @@ describe('UsersPage', () => {
     const items = within(groups).getAllByRole('listitem')
     expect(items[0]).toHaveTextContent(/dev-approvers\s*assigned/)
     expect(items[1]).toHaveTextContent(/infra-approvers\s*static/)
-    expect(within(items[1]).queryByRole('button')).toBeNull()
     expect(await screen.findByText(/Joined the platform team/)).toBeInTheDocument()
   })
 
-  it('assigns with a required reason and records it in the trail', async () => {
+  it('shows every assignable group with what it grants, current memberships checked and config groups locked', async () => {
     renderPage()
-    await userEvent.click(await screen.findByRole('button', { name: 'Show bob@example.com (google)' }))
-    await userEvent.selectOptions(screen.getByLabelText('Add group'), 'revokers')
-    await userEvent.click(screen.getByRole('button', { name: 'Assign' }))
-    const dialog = screen.getByRole('dialog', { name: 'Assign revokers' })
-    const submit = within(dialog).getByRole('button', { name: 'Assign group' })
-    expect(submit).toBeDisabled()
-    await userEvent.type(within(dialog).getByLabelText('Reason (required)'), 'Incident rota')
-    await userEvent.click(submit)
-    expect(await screen.findByText(/Assigned revokers to bob@example.com/)).toBeInTheDocument()
-    expect(await screen.findByText(/Incident rota/)).toBeInTheDocument()
+    const dialog = await openGroupsOf('Show bob@example.com (google)')
+    const boxes = within(dialog).getAllByRole('checkbox')
+    expect(boxes.map((b) => b.getAttribute('id'))).toEqual([
+      'grp-admins', 'grp-ai-tooling', 'grp-auditors', 'grp-dev-approvers', 'grp-developers', 'grp-infra-approvers', 'grp-platform-approvers', 'grp-revokers',
+    ])
+    const dev = within(dialog).getByRole('checkbox', { name: 'dev-approvers' })
+    expect(dev).toBeChecked()
+    expect(dev).toBeEnabled()
+    expect(dev).toHaveAccessibleDescription('approve requests into sandbox')
+    const infra = within(dialog).getByRole('checkbox', { name: 'infra-approvers' })
+    expect(infra).toBeChecked()
+    expect(infra).toBeDisabled()
+    expect(infra.closest('li')).toHaveTextContent('from static')
+    expect(within(dialog).getByRole('checkbox', { name: 'revokers' })).not.toBeChecked()
+    expect(within(dialog).getByRole('button', { name: 'Save groups' })).toBeDisabled()
   })
 
-  it('removes an assigned group', async () => {
+  it('adds and removes several groups in one change with one reason', async () => {
+    const bodies: GroupSet[] = []
+    server.events.on('request:start', async ({ request }) => {
+      if (request.url.endsWith('/admin/users/groups/set')) bodies.push((await request.clone().json()) as GroupSet)
+    })
     renderPage()
-    await userEvent.click(await screen.findByRole('button', { name: 'Show bob@example.com (google)' }))
-    await userEvent.click(screen.getByRole('button', { name: 'Remove dev-approvers' }))
-    const dialog = screen.getByRole('dialog', { name: 'Remove dev-approvers' })
-    expect(dialog).toHaveTextContent('lose it immediately')
-    await userEvent.type(within(dialog).getByLabelText('Reason (required)'), 'Left the team')
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Remove group' }))
-    expect(await screen.findByText(/Removed dev-approvers from bob@example.com/)).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Remove dev-approvers' })).toBeNull()
+    const dialog = await openGroupsOf('Show bob@example.com (google)')
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: 'revokers' }))
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: 'ai-tooling' }))
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: 'dev-approvers' }))
+    expect(dialog).toHaveTextContent('Adds ai-tooling, revokers. Removes dev-approvers.')
+    const save = within(dialog).getByRole('button', { name: 'Save groups' })
+    expect(save).toBeDisabled()
+    await userEvent.type(within(dialog).getByLabelText('Reason (required)'), 'Incident rota')
+    await userEvent.click(save)
+    expect(await screen.findByText(/Groups of bob@example.com: added ai-tooling, revokers; removed dev-approvers/)).toBeInTheDocument()
+    server.events.removeAllListeners()
+    expect(bodies).toEqual([{ provider: 'google', email: 'bob@example.com', subject: 'idp:google:1001', groups: ['ai-tooling', 'revokers'], reason: 'Incident rota' }])
+    const trail = await screen.findByRole('list', { name: 'Audit trail' })
+    expect(await within(trail).findAllByText(/Incident rota/)).toHaveLength(3)
+  })
+
+  it('marks the admin group and asks for confirmation before granting it', async () => {
+    renderPage()
+    const dialog = await openGroupsOf('Show bob@example.com (google)')
+    const admins = within(dialog).getByRole('checkbox', { name: 'admins' })
+    expect(admins.closest('li')).toHaveClass('admin')
+    expect(admins.closest('li')).toHaveTextContent('admin')
+    await userEvent.click(admins)
+    await userEvent.type(within(dialog).getByLabelText('Reason (required)'), 'Second admin')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save groups' }))
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('bob@example.com will be able to grant any group, including admin.')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Back' }))
+    expect(within(dialog).queryByRole('alert')).toBeNull()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save groups' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Grant admin' }))
+    expect(await screen.findByText(/Groups of bob@example.com: added admins/)).toBeInTheDocument()
+    expect(await screen.findByText('Granted admin')).toBeInTheDocument()
+  })
+
+  it('explains the last-admin refusal', async () => {
+    server.use(http.post('*/api/v1/admin/users/groups/set', () => HttpResponse.json({ code: 'last_admin', message: 'x', request_id: 'r' }, { status: 409 })))
+    renderPage()
+    const dialog = await openGroupsOf('Show bob@example.com (google)')
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: 'dev-approvers' }))
+    await userEvent.type(within(dialog).getByLabelText('Reason (required)'), 'x')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save groups' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('last administrator who can sign in')
   })
 
   it('does not offer changes to your own groups and explains the server refusal', async () => {
     renderPage()
     await userEvent.click(await screen.findByRole('button', { name: 'Show eve@example.com (default)' }))
     expect(screen.getByRole('note')).toHaveTextContent('Another administrator')
-    expect(screen.queryByLabelText('Add group')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Change groups' })).toBeNull()
 
     await userEvent.click(screen.getByRole('button', { name: 'Pre-assign by email' }))
-    const dialog = screen.getByRole('dialog', { name: 'Pre-assign a group' })
+    const dialog = screen.getByRole('dialog', { name: 'Pre-assign groups' })
     await userEvent.selectOptions(within(dialog).getByLabelText('Sign-in provider'), 'default')
     await userEvent.type(within(dialog).getByLabelText('Email'), 'eve@example.com')
-    await userEvent.selectOptions(within(dialog).getByLabelText('Group'), 'revokers')
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: 'revokers' }))
     await userEvent.type(within(dialog).getByLabelText('Reason (required)'), 'x')
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Assign group' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save groups' }))
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('You cannot change your own groups')
   })
 
-  it('pre-assigns an email that has not signed in yet', async () => {
+  it('pre-assigns several groups to an email that has not signed in yet', async () => {
     renderPage()
     await userEvent.click(await screen.findByRole('button', { name: 'Pre-assign by email' }))
-    const dialog = screen.getByRole('dialog', { name: 'Pre-assign a group' })
+    const dialog = screen.getByRole('dialog', { name: 'Pre-assign groups' })
     await userEvent.selectOptions(within(dialog).getByLabelText('Sign-in provider'), 'google')
     await userEvent.type(within(dialog).getByLabelText('Email'), 'new@example.com')
-    await userEvent.selectOptions(within(dialog).getByLabelText('Group'), 'dev-approvers')
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: 'developers' }))
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: 'dev-approvers' }))
     await userEvent.type(within(dialog).getByLabelText('Reason (required)'), 'Starts Monday')
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Assign group' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save groups' }))
     expect(await screen.findByRole('button', { name: 'Show new@example.com (google)' })).toBeInTheDocument()
+    expect(screen.getByText(/Groups of new@example.com: added dev-approvers, developers/)).toBeInTheDocument()
   })
 
-  it('lists who is waiting for access and grants a group with a reason', async () => {
+  it('lists who is waiting for access and grants at least one group with a reason', async () => {
     renderPage()
     const waiting = await screen.findByRole('table', { name: /Waiting for access/ })
     const rows = within(waiting).getAllByRole('row')
@@ -101,16 +152,17 @@ describe('UsersPage', () => {
     await userEvent.click(within(waiting).getByRole('button', { name: 'Grant access to newcomer@gmail.com' }))
     const dialog = screen.getByRole('dialog', { name: 'Grant access to newcomer@gmail.com' })
     expect(dialog).toHaveTextContent('idp:google:108234')
+    expect(within(dialog).getAllByRole('checkbox').filter((b) => (b as HTMLInputElement).checked)).toHaveLength(0)
     const submit = within(dialog).getByRole('button', { name: 'Grant access' })
-    await userEvent.selectOptions(within(dialog).getByLabelText('Group'), 'dev-approvers')
-    expect(submit).toBeDisabled()
     await userEvent.type(within(dialog).getByLabelText('Reason (required)'), 'New maintainer')
+    expect(submit).toBeDisabled()
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: 'developers' }))
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: 'dev-approvers' }))
     await userEvent.click(submit)
-    expect(await screen.findByText(/Granted dev-approvers to newcomer@gmail.com/)).toBeInTheDocument()
+    expect(await screen.findByText('Granted dev-approvers, developers to newcomer@gmail.com. They get in at their next sign-in.')).toBeInTheDocument()
     expect(await screen.findByRole('button', { name: 'Show newcomer@gmail.com (google)' })).toBeInTheDocument()
     expect(within(screen.getByRole('table', { name: /Waiting for access/ })).getAllByRole('row')).toHaveLength(2)
-    await userEvent.click(screen.getByRole('button', { name: 'Show newcomer@gmail.com (google)' }))
-    expect(await screen.findByText(/New maintainer/)).toBeInTheDocument()
+    expect(await screen.findAllByText(/New maintainer/)).toHaveLength(2)
   })
 
   it('dismisses a request; the list disappears when empty', async () => {

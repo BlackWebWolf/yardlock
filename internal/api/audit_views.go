@@ -13,7 +13,7 @@ import (
 	"github.com/BlackWebWolf/yardlock/internal/core"
 )
 
-var defaultAuditGroups = []string{"auditor", "admin"}
+var DefaultAuditGroups = []string{"auditor", "admin"}
 
 func (a *API) requireAuditGroup(r *http.Request) error {
 	p, err := principal(r)

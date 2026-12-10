@@ -162,60 +162,37 @@ paths:
         '403': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
 
-  /admin/users/groups/assign:
+  /admin/users/groups/set:
     post:
       tags: [session]
-      operationId: assignGroup
+      operationId: setGroups
       description: >-
-        Assigns a group to an identity: the given subject, else the one identity of this provider that signed in
-        with this verified email (409 ambiguous_email when several did), else an email pre-assignment that binds
-        to the first identity signing in with that verified email. Assignments follow the identity afterwards,
-        not its email. Applies at the user's next sign-in or group re-check (at most
-        YARDLOCK_SESSION_GROUP_RECHECK). Only group
-        names the configuration uses (feed approver groups, revoker, CI, audit groups) may be assigned; admin
-        groups never (403 group_not_assignable); admins cannot change their own groups (409 self_assignment).
-        Idempotent. Audited as user.group_assign (hash-chained). Admins only.
+        Sets the groups assigned here to one identity: groups is the complete desired set of assigned groups, and
+        every group not in it is removed, all in one transaction with one hash-chained audit event per added or
+        removed group (user.group_assign / user.group_remove; admin.granted / admin.revoked for admin groups),
+        all carrying the one reason. Groups from the IdP or the static file are not touched (and cannot be removed
+        here). Targets the given subject, else the one identity of this provider that signed in with this verified
+        email (409 ambiguous_email when several did), else the email pre-assignment that binds to the first
+        identity signing in with that verified email. Additions apply at the user's next sign-in or group
+        re-check (at most YARDLOCK_SESSION_GROUP_RECHECK); removals at once: the groups are dropped from the
+        user's live sessions and their re-check is forced. Only groups the configuration uses (member, feed
+        approver, revoker, CI, audit and admin groups; see AdminUserList.groups) may be added (400
+        group_not_assignable). Admins cannot change their own groups (409 self_assignment). Removing an admin
+        group fails with 409 last_admin when afterwards no identity of a configured provider would hold an admin
+        group from any source. Idempotent. Admins only.
       parameters:
         - $ref: '#/components/parameters/CSRF'
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/GroupChange' }
+            schema: { $ref: '#/components/schemas/GroupSet' }
       responses:
         '200':
-          description: The user after the change
+          description: The user after the change and what changed
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/AdminUserResult' }
-        '400': { $ref: '#/components/responses/Error' }
-        '401': { $ref: '#/components/responses/Error' }
-        '403': { $ref: '#/components/responses/Error' }
-        '409': { $ref: '#/components/responses/Error' }
-        default: { $ref: '#/components/responses/Error' }
-
-  /admin/users/groups/remove:
-    post:
-      tags: [session]
-      operationId: removeGroup
-      description: >-
-        Removes an assigned group. Takes effect at once: the group is dropped from the user's live sessions and
-        their group re-check is forced on the next request. Groups from the IdP or the static file cannot be
-        removed here (404). Without a subject the email names the unbound pre-assignment, else its one
-        signed-in identity. Same guardrails as assign. Audited as user.group_remove. Admins only.
-      parameters:
-        - $ref: '#/components/parameters/CSRF'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/GroupChange' }
-      responses:
-        '200':
-          description: The user after the change
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/AdminUserResult' }
+              schema: { $ref: '#/components/schemas/GroupSetResult' }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
@@ -250,9 +227,10 @@ paths:
       tags: [session]
       operationId: grantAccess
       description: >-
-        Assigns a group to the identity (provider + subject) of an open access request and closes the request;
-        the user gets a session at their next sign-in. Same guardrails as assign. Audited as user.group_assign
-        with data.access_request = true. 404 when no open request exists. Admins only.
+        Assigns one or more groups to the identity (provider + subject) of an open access request and closes the
+        request, in one transaction; the user gets a session at their next sign-in. At least one group is
+        required. Same guardrails as set. One audit event per group (user.group_assign, or admin.granted for an
+        admin group) with data.access_request = true. 404 when no open request exists. Admins only.
       parameters:
         - $ref: '#/components/parameters/CSRF'
       requestBody:
@@ -262,10 +240,10 @@ paths:
             schema: { $ref: '#/components/schemas/AccessGrant' }
       responses:
         '200':
-          description: The user after the change
+          description: The user after the change and what changed
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/AdminUserResult' }
+              schema: { $ref: '#/components/schemas/GroupSetResult' }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
@@ -1179,7 +1157,7 @@ components:
           enum: [not_found, already_exists, invalid, invalid_transition, not_approved,
                  digest_mismatch, self_approval, unauthenticated, forbidden, protected_ref_required,
                  conflict, upstream, internal, unavailable, version_revoked, session_expired, self_assignment,
-                 group_not_assignable, ambiguous_email]
+                 group_not_assignable, ambiguous_email, last_admin]
         message: { type: string }
         request_id:
           type: string
@@ -1244,16 +1222,40 @@ components:
         name: { type: string, description: Display name for the sign-in button. }
         kind: { type: string, enum: [oidc, google] }
 
-    GroupChange:
+    GroupSet:
       type: object
-      required: [provider, email, group, reason]
+      required: [provider, email, groups, reason]
       additionalProperties: false
       properties:
         provider: { type: string, description: Provider id (see /auth/providers). }
         email: { type: string, maxLength: 320, description: "The user's email at that provider (case-insensitive); may be empty when subject is given." }
         subject: { type: string, maxLength: 512, description: The identity to change; see the operation for how an email alone resolves. }
-        group: { type: string, minLength: 1, maxLength: 256 }
-        reason: { type: string, minLength: 1, maxLength: 512 }
+        groups:
+          type: array
+          maxItems: 64
+          uniqueItems: true
+          description: The complete desired set of assigned groups; empty removes every assigned group.
+          items: { type: string, minLength: 1, maxLength: 256 }
+        reason: { type: string, minLength: 1, maxLength: 512, description: One reason for the whole change. }
+
+    GroupSetResult:
+      type: object
+      required: [user, added, removed]
+      properties:
+        user: { $ref: '#/components/schemas/AdminUser' }
+        added: { type: array, items: { type: string }, description: Groups this change assigned. }
+        removed: { type: array, items: { type: string }, description: Groups this change removed. }
+
+    GroupInfo:
+      type: object
+      required: [name, grants, admin]
+      properties:
+        name: { type: string }
+        grants:
+          type: array
+          items: { type: string }
+          description: What membership grants, one short phrase per role the configuration gives the group.
+        admin: { type: boolean, description: "One of YARDLOCK_ADMIN_GROUPS: members may grant any group, admin included." }
 
     AdminUserGroup:
       type: object
@@ -1280,18 +1282,14 @@ components:
 
     AdminUserList:
       type: object
-      required: [users, assignable_groups, admin_groups, providers]
+      required: [users, groups, providers]
       properties:
         users: { type: array, items: { $ref: '#/components/schemas/AdminUser' } }
-        assignable_groups: { type: array, items: { type: string } }
-        admin_groups: { type: array, items: { type: string }, description: Never assignable here. }
+        groups:
+          type: array
+          description: The assignable groups, sorted by name.
+          items: { $ref: '#/components/schemas/GroupInfo' }
         providers: { type: array, items: { $ref: '#/components/schemas/AuthProvider' } }
-
-    AdminUserResult:
-      type: object
-      required: [user]
-      properties:
-        user: { $ref: '#/components/schemas/AdminUser' }
 
     AccessRequest:
       type: object
@@ -1307,12 +1305,17 @@ components:
 
     AccessGrant:
       type: object
-      required: [provider, subject, group, reason]
+      required: [provider, subject, groups, reason]
       additionalProperties: false
       properties:
         provider: { type: string }
         subject: { type: string, minLength: 1, maxLength: 512 }
-        group: { type: string, minLength: 1, maxLength: 256 }
+        groups:
+          type: array
+          minItems: 1
+          maxItems: 64
+          uniqueItems: true
+          items: { type: string, minLength: 1, maxLength: 256 }
         reason: { type: string, minLength: 1, maxLength: 512 }
 
     AccessDismiss:
@@ -1331,7 +1334,7 @@ components:
         seq: { type: integer, format: int64 }
         at: { type: string, format: date-time }
         actor: { type: string }
-        action: { type: string, enum: [user.group_assign, user.group_remove, user.access_dismiss] }
+        action: { type: string, enum: [user.group_assign, user.group_remove, admin.granted, admin.revoked, user.access_dismiss] }
         subject: { type: string }
         data: { type: object, additionalProperties: true }
 

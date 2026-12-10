@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/BlackWebWolf/yardlock/internal/api"
 	"github.com/BlackWebWolf/yardlock/internal/auth"
 	"github.com/BlackWebWolf/yardlock/internal/config"
 	"github.com/BlackWebWolf/yardlock/internal/core"
@@ -19,8 +21,8 @@ type authDeps struct {
 	sessions      auth.SessionStore
 	directory     auth.Directory
 	approverFeeds func(context.Context, core.Principal) ([]string, error)
-	// approverGroups lists the approver groups of every feed (for assignable group names).
-	approverGroups func(context.Context) ([]string, error)
+	// approverGroups maps each feed approver group to its feeds (for assignable groups).
+	approverGroups func(context.Context) (map[string][]string, error)
 }
 
 // buildAuth wires the authenticator, the sign-in providers and the session and users routes from cfg.
@@ -28,7 +30,7 @@ func buildAuth(ctx context.Context, cfg config.Config, log *slog.Logger, d authD
 	a := &auth.Authenticator{Tokens: d.tokens}
 	rt := &auth.Routes{
 		Auth: a, PublicOrigin: cfg.PublicURL, AdminGroups: cfg.AdminGroups, ApproverFeeds: d.approverFeeds,
-		RevokerGroups: cfg.RevokerGroups, Directory: d.directory, KnownGroups: knownGroups(cfg, d.approverGroups),
+		RevokerGroups: cfg.RevokerGroups, Directory: d.directory, Groups: groupCatalog(cfg, d.approverGroups),
 		TrustedProxies: cfg.TrustedProxies,
 	}
 
@@ -93,20 +95,34 @@ func newLogin(ctx context.Context, cfg config.Config, p config.AuthProvider, sm 
 	return auth.NewOIDCLogin(ctx, oc)
 }
 
-// knownGroups: feed approver groups (ai-tooling included), revoker, CI, audit and admin groups.
-func knownGroups(cfg config.Config, approverGroups func(context.Context) ([]string, error)) func(context.Context) ([]string, error) {
-	return func(ctx context.Context) ([]string, error) {
-		var out []string
+// groupCatalog: member, feed approver (ai-tooling included), revoker, CI, audit and admin groups with what each grants.
+func groupCatalog(cfg config.Config, approverGroups func(context.Context) (map[string][]string, error)) func(context.Context) ([]auth.GroupInfo, error) {
+	return func(ctx context.Context) ([]auth.GroupInfo, error) {
+		var out []auth.GroupInfo
+		add := func(groups []string, grant string) {
+			for _, g := range groups {
+				out = append(out, auth.GroupInfo{Name: g, Grants: []string{grant}})
+			}
+		}
+		add(cfg.MemberGroups, "sign in and request packages")
 		if approverGroups != nil {
-			g, err := approverGroups(ctx)
+			m, err := approverGroups(ctx)
 			if err != nil {
 				return nil, err
 			}
-			out = append(out, g...)
+			for g, feeds := range m {
+				slices.Sort(feeds)
+				add([]string{g}, "approve requests into "+strings.Join(slices.Compact(feeds), ", "))
+			}
 		}
-		for _, l := range [][]string{cfg.RevokerGroups, cfg.CIJWTGroups, cfg.AuditGroups, cfg.AdminGroups} {
-			out = append(out, l...)
+		add(cfg.RevokerGroups, "revoke versions in any feed")
+		add(cfg.CIJWTGroups, "granted to every CI pipeline")
+		audit := cfg.AuditGroups
+		if len(audit) == 0 {
+			audit = api.DefaultAuditGroups
 		}
+		add(audit, "read the audit log")
+		add(cfg.AdminGroups, "manage users and groups, including admin")
 		return out, nil
 	}
 }
