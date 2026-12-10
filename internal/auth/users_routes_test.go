@@ -100,8 +100,12 @@ func newUsersHarness(t *testing.T) *usersHarness {
 	rt := &Routes{
 		Logins: Logins{g.login}, Sessions: g.sm, Auth: &Authenticator{Sessions: g.sm}, PublicOrigin: publicOrigin,
 		AdminGroups: []string{"admins"}, Directory: g.dir,
-		KnownGroups: func(context.Context) ([]string, error) {
-			return []string{"prod-approvers", "revokers", "admins", "ai-tooling", "prod-approvers"}, nil
+		Groups: func(context.Context) ([]GroupInfo, error) {
+			return []GroupInfo{
+				{Name: "prod-approvers", Grants: []string{"approve requests into prod"}}, {Name: "revokers", Grants: []string{"revoke versions in any feed"}},
+				{Name: "admins", Grants: []string{"manage users and groups, including admin"}}, {Name: "ai-tooling", Grants: []string{"approve requests into ai-tools"}},
+				{Name: "prod-approvers", Grants: []string{"read the audit log"}}, {Name: "developers", Grants: []string{"sign in and request packages"}},
+			}, nil
 		},
 	}
 	mux := http.NewServeMux()
@@ -158,8 +162,32 @@ func errCode(t *testing.T, w *httptest.ResponseRecorder) string {
 	return e.Code
 }
 
-func change(email, group, reason string) map[string]string {
-	return map[string]string{"provider": "google", "email": email, "group": group, "reason": reason}
+func set(email, reason string, groups ...string) map[string]any {
+	return map[string]any{"provider": "google", "email": email, "groups": append([]string{}, groups...), "reason": reason}
+}
+
+type setResult struct {
+	User           userView
+	Added, Removed []string
+}
+
+func decodeSet(t *testing.T, w *httptest.ResponseRecorder) setResult {
+	t.Helper()
+	var res setResult
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	return res
+}
+
+func assignedGroups(u userView) []string {
+	var out []string
+	for _, g := range u.Groups {
+		if slices.Contains(g.Sources, SourceAssigned) {
+			out = append(out, g.Name)
+		}
+	}
+	return out
 }
 
 func TestProvidersEndpoint(t *testing.T) {
@@ -184,39 +212,83 @@ func TestUsersAPIAdminOnly(t *testing.T) {
 			t.Errorf("%s: %d", c.path, w.Code)
 		}
 	}
-	if w := h.do(t, alice, http.MethodPost, "/api/v1/admin/users/groups/assign", change("bob@example.com", "prod-approvers", "r")); w.Code != http.StatusForbidden {
-		t.Errorf("assign by non-admin: %d", w.Code)
+	if w := h.do(t, alice, http.MethodPost, "/api/v1/admin/users/groups/set", set("bob@example.com", "r", "prod-approvers")); w.Code != http.StatusForbidden {
+		t.Errorf("set by non-admin: %d", w.Code)
 	}
 	if w := h.anon(http.MethodGet, "/api/v1/admin/users"); w.Code != http.StatusUnauthorized {
 		t.Errorf("anonymous: %d", w.Code)
 	}
 }
 
-func TestUsersAPIAssignListAndEvents(t *testing.T) {
+func TestUsersAPISetListAndEvents(t *testing.T) {
 	h := newUsersHarness(t)
 	eve := h.session(t, "eve", "eve@example.com", "admins")
 
-	w := h.do(t, eve, http.MethodPost, "/api/v1/admin/users/groups/assign", change("Bob@Example.com", "prod-approvers", "new on-call"))
-	var res struct{ User userView }
-	_ = json.Unmarshal(w.Body.Bytes(), &res)
-	if w.Code != http.StatusOK || !res.User.Pending || res.User.Email != "bob@example.com" ||
-		len(res.User.Groups) != 1 || !slices.Equal(res.User.Groups[0].Sources, []string{SourceAssigned}) || res.User.Groups[0].AssignedBy != "idp:google:eve" {
-		t.Fatalf("assign: %d %s", w.Code, w.Body)
+	w := h.do(t, eve, http.MethodPost, "/api/v1/admin/users/groups/set", set("Bob@Example.com", "new on-call", "prod-approvers", "revokers"))
+	res := decodeSet(t, w)
+	if w.Code != http.StatusOK || !res.User.Pending || res.User.Email != "bob@example.com" || !slices.Equal(res.Added, []string{"prod-approvers", "revokers"}) ||
+		len(res.User.Groups) != 2 || !slices.Equal(res.User.Groups[0].Sources, []string{SourceAssigned}) || res.User.Groups[0].AssignedBy != "idp:google:eve" {
+		t.Fatalf("set: %d %s", w.Code, w.Body)
 	}
 
 	w = h.do(t, eve, http.MethodGet, "/api/v1/admin/users?q=bob", nil)
 	var list struct {
-		Users            []userView
-		AssignableGroups []string `json:"assignable_groups"`
+		Users  []userView
+		Groups []groupInfoView
 	}
 	_ = json.Unmarshal(w.Body.Bytes(), &list)
-	if w.Code != http.StatusOK || len(list.Users) != 1 || !slices.Equal(list.AssignableGroups, []string{"ai-tooling", "prod-approvers", "revokers"}) {
+	if w.Code != http.StatusOK || len(list.Users) != 1 || len(list.Groups) != 5 {
 		t.Fatalf("list: %d %s", w.Code, w.Body)
+	}
+	want := []groupInfoView{
+		{Name: "admins", Grants: []string{"manage users and groups, including admin"}, Admin: true},
+		{Name: "ai-tooling", Grants: []string{"approve requests into ai-tools"}},
+		{Name: "developers", Grants: []string{"sign in and request packages"}},
+		{Name: "prod-approvers", Grants: []string{"approve requests into prod", "read the audit log"}},
+		{Name: "revokers", Grants: []string{"revoke versions in any feed"}},
+	}
+	for i, g := range want {
+		if list.Groups[i].Name != g.Name || list.Groups[i].Admin != g.Admin || !slices.Equal(list.Groups[i].Grants, g.Grants) {
+			t.Fatalf("groups[%d] = %+v, want %+v", i, list.Groups[i], g)
+		}
 	}
 
 	w = h.do(t, eve, http.MethodGet, "/api/v1/admin/users/events?provider=google&email=bob@example.com", nil)
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"action":"user.group_assign"`) || !strings.Contains(w.Body.String(), `"reason":"new on-call"`) {
+	if w.Code != http.StatusOK || strings.Count(w.Body.String(), `"action":"user.group_assign"`) != 2 || !strings.Contains(w.Body.String(), `"reason":"new on-call"`) {
 		t.Fatalf("events: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestUsersAPISetIsAtomicDiff(t *testing.T) {
+	h := newUsersHarness(t)
+	eve := h.session(t, "eve", "eve@example.com", "admins")
+	h.session(t, "bob", "bob@example.com", "dev")
+	if w := h.do(t, eve, http.MethodPost, "/api/v1/admin/users/groups/set", set("bob@example.com", "joined", "prod-approvers", "revokers")); w.Code != http.StatusOK {
+		t.Fatalf("first set: %d %s", w.Code, w.Body)
+	}
+	w := h.do(t, eve, http.MethodPost, "/api/v1/admin/users/groups/set", set("bob@example.com", "moved team", "revokers", "ai-tooling"))
+	res := decodeSet(t, w)
+	if w.Code != http.StatusOK || !slices.Equal(res.Added, []string{"ai-tooling"}) || !slices.Equal(res.Removed, []string{"prod-approvers"}) ||
+		!slices.Equal(assignedGroups(res.User), []string{"ai-tooling", "revokers"}) || res.User.Subject != "idp:google:bob" {
+		t.Fatalf("diff: %d %s", w.Code, w.Body)
+	}
+	evs, _ := h.g.dir.Events(t.Context(), "google", "bob@example.com", "idp:google:bob", 10)
+	if len(evs) != 4 || evs[0].Action != AuditGroupRemove || evs[1].Action != AuditGroupAssign || evs[1].Data["group"] != "ai-tooling" || evs[0].Data["reason"] != "moved team" {
+		t.Fatalf("events %+v", evs)
+	}
+
+	before := len(h.g.dir.events)
+	w = h.do(t, eve, http.MethodPost, "/api/v1/admin/users/groups/set", set("bob@example.com", "typo", "revokers", "ai-tooling", "root"))
+	if w.Code != http.StatusBadRequest || errCode(t, w) != "group_not_assignable" {
+		t.Fatalf("unknown group: %d %s", w.Code, w.Body)
+	}
+	if g, _ := h.g.dir.Assigned(t.Context(), "google", "idp:google:bob", "", false); !slices.Equal(g, []string{"ai-tooling", "revokers"}) || len(h.g.dir.events) != before {
+		t.Fatalf("refused set changed something: %v", g)
+	}
+
+	w = h.do(t, eve, http.MethodPost, "/api/v1/admin/users/groups/set", set("bob@example.com", "left"))
+	if res := decodeSet(t, w); w.Code != http.StatusOK || len(res.Removed) != 2 || len(assignedGroups(res.User)) != 0 {
+		t.Fatalf("clear: %d %s", w.Code, w.Body)
 	}
 }
 
@@ -224,35 +296,78 @@ func TestUsersAPIGuardrails(t *testing.T) {
 	h := newUsersHarness(t)
 	eve := h.session(t, "eve", "eve@example.com", "admins")
 	cases := map[string]struct {
-		body    map[string]string
+		body    map[string]any
 		status  int
 		code    string
 		invalid bool
 	}{
-		"own groups":        {change("eve@example.com", "prod-approvers", "r"), http.StatusConflict, "self_assignment", false},
-		"own groups, case":  {change("EVE@example.com", "prod-approvers", "r"), http.StatusConflict, "self_assignment", false},
-		"admin group":       {change("bob@example.com", "admins", "r"), http.StatusForbidden, "group_not_assignable", false},
-		"unknown group":     {change("bob@example.com", "root", "r"), http.StatusBadRequest, "invalid", false},
-		"blank reason":      {change("bob@example.com", "prod-approvers", "  "), http.StatusBadRequest, "invalid", false},
-		"missing reason":    {map[string]string{"provider": "google", "email": "bob@example.com", "group": "prod-approvers"}, http.StatusBadRequest, "invalid", true},
-		"unknown provider":  {map[string]string{"provider": "github", "email": "bob@example.com", "group": "prod-approvers", "reason": "r"}, http.StatusBadRequest, "invalid", false},
-		"not an email":      {change("bob", "prod-approvers", "r"), http.StatusBadRequest, "invalid", false},
-		"remove unassigned": {change("bob@example.com", "prod-approvers", "r"), http.StatusNotFound, "not_found", false},
+		"own groups":       {set("eve@example.com", "r", "prod-approvers"), http.StatusConflict, "self_assignment", false},
+		"own groups, case": {set("EVE@example.com", "r", "prod-approvers"), http.StatusConflict, "self_assignment", false},
+		"own admin":        {set("eve@example.com", "r"), http.StatusConflict, "self_assignment", false},
+		"unknown group":    {set("bob@example.com", "r", "root"), http.StatusBadRequest, "group_not_assignable", false},
+		"duplicate group":  {set("bob@example.com", "r", "revokers", "revokers"), http.StatusBadRequest, "invalid", true},
+		"blank reason":     {set("bob@example.com", "  ", "prod-approvers"), http.StatusBadRequest, "invalid", false},
+		"missing reason":   {map[string]any{"provider": "google", "email": "bob@example.com", "groups": []string{"prod-approvers"}}, http.StatusBadRequest, "invalid", true},
+		"missing groups":   {map[string]any{"provider": "google", "email": "bob@example.com", "reason": "r"}, http.StatusBadRequest, "invalid", true},
+		"unknown provider": {map[string]any{"provider": "github", "email": "bob@example.com", "groups": []string{}, "reason": "r"}, http.StatusBadRequest, "invalid", false},
+		"not an email":     {set("bob", "r", "prod-approvers"), http.StatusBadRequest, "invalid", false},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			path := "/api/v1/admin/users/groups/assign"
-			if strings.HasPrefix(name, "remove") {
-				path = "/api/v1/admin/users/groups/remove"
-			}
-			w := h.do(t, eve, http.MethodPost, path, tc.body, tc.invalid)
+			w := h.do(t, eve, http.MethodPost, "/api/v1/admin/users/groups/set", tc.body, tc.invalid)
 			if w.Code != tc.status || errCode(t, w) != tc.code {
 				t.Fatalf("%d %s", w.Code, w.Body)
 			}
 		})
 	}
-	if evs, _ := h.g.dir.Events(t.Context(), "google", "eve@example.com", "idp:google:eve", 10); len(evs) != 0 {
-		t.Fatalf("refused change audited: %v", evs)
+	if len(h.g.dir.events) != 0 {
+		t.Fatalf("refused change audited: %v", h.g.dir.events)
+	}
+}
+
+func TestUsersAPIAdminGrantRevokeAndLastAdmin(t *testing.T) {
+	h := newUsersHarness(t)
+	h.g.sm.Refreshers["google"] = &fakeRefresher{groups: []string{"dev"}}
+	eve := h.session(t, "eve", "eve@example.com", "admins")
+	w := h.do(t, eve, http.MethodPost, "/api/v1/admin/users/groups/set", set("bob@example.com", "second admin", "admins", "revokers"))
+	if w.Code != http.StatusOK {
+		t.Fatalf("grant admin: %d %s", w.Code, w.Body)
+	}
+	evs, _ := h.g.dir.Events(t.Context(), "google", "bob@example.com", "", 10)
+	if len(evs) != 2 || evs[1].Action != AuditAdminGranted || evs[0].Action != AuditGroupAssign {
+		t.Fatalf("grant events %+v", evs)
+	}
+	bob := h.session(t, "bob", "bob@example.com", "dev", "admins", "revokers")
+	if w := h.do(t, bob, http.MethodGet, "/api/v1/admin/users", nil); w.Code != http.StatusOK {
+		t.Fatalf("bob as admin: %d", w.Code)
+	}
+	if w := h.do(t, bob, http.MethodPost, "/api/v1/admin/users/groups/set", set("bob@example.com", "r", "revokers")); w.Code != http.StatusConflict || errCode(t, w) != "self_assignment" {
+		t.Fatalf("bob drops own admin: %d %s", w.Code, w.Body)
+	}
+
+	// eve's admin comes from her session only (her recorded identity holds none), so bob is the last admin.
+	before := len(h.g.dir.events)
+	w = h.do(t, eve, http.MethodPost, "/api/v1/admin/users/groups/set", set("bob@example.com", "demote", "ai-tooling"))
+	if w.Code != http.StatusConflict || errCode(t, w) != "last_admin" {
+		t.Fatalf("last admin: %d %s", w.Code, w.Body)
+	}
+	if g, _ := h.g.dir.Assigned(t.Context(), "google", "idp:google:bob", "", false); !slices.Equal(g, []string{"admins", "revokers"}) || len(h.g.dir.events) != before {
+		t.Fatalf("refused removal changed something: %v", g)
+	}
+
+	if err := h.g.dir.Seen(t.Context(), UserSeen{Provider: "google", Subject: "idp:google:eve", Email: "eve@example.com", EmailVerified: true, IdPGroups: []string{"admins"}, At: h.g.clock.now()}); err != nil {
+		t.Fatal(err)
+	}
+	w = h.do(t, eve, http.MethodPost, "/api/v1/admin/users/groups/set", set("bob@example.com", "demote", "revokers"))
+	if res := decodeSet(t, w); w.Code != http.StatusOK || !slices.Equal(res.Removed, []string{"admins"}) {
+		t.Fatalf("revoke admin: %d %s", w.Code, w.Body)
+	}
+	if w := h.do(t, bob, http.MethodGet, "/api/v1/admin/users", nil); w.Code != http.StatusForbidden {
+		t.Fatalf("bob still admin after revoke: %d", w.Code)
+	}
+	evs, _ = h.g.dir.Events(t.Context(), "google", "bob@example.com", "idp:google:bob", 10)
+	if evs[0].Action != AuditAdminRevoked || evs[0].Data["sessions"] != int64(1) || evs[0].Data["reason"] != "demote" {
+		t.Fatalf("revoke event %+v", evs[0])
 	}
 }
 
@@ -260,23 +375,23 @@ func TestUsersAPIRemovalEndsAccessAtOnce(t *testing.T) {
 	h := newUsersHarness(t)
 	h.g.sm.Refreshers["google"] = &fakeRefresher{groups: []string{"dev"}}
 	eve := h.session(t, "eve", "eve@example.com", "admins")
-	if w := h.do(t, eve, http.MethodPost, "/api/v1/admin/users/groups/assign", change("bob@example.com", "prod-approvers", "on-call")); w.Code != http.StatusOK {
+	if w := h.do(t, eve, http.MethodPost, "/api/v1/admin/users/groups/set", set("bob@example.com", "on-call", "prod-approvers", "revokers")); w.Code != http.StatusOK {
 		t.Fatalf("assign %d", w.Code)
 	}
-	bob := h.session(t, "bob", "bob@example.com", "dev", "prod-approvers")
+	bob := h.session(t, "bob", "bob@example.com", "dev", "prod-approvers", "revokers")
 	if p, err := h.g.sm.Resolve(t.Context(), bob); err != nil || !slices.Contains(p.Groups, "prod-approvers") {
 		t.Fatalf("bob before: %v %v", err, p.Groups)
 	}
-	w := h.do(t, eve, http.MethodPost, "/api/v1/admin/users/groups/remove", change("bob@example.com", "prod-approvers", "rotation over"))
+	w := h.do(t, eve, http.MethodPost, "/api/v1/admin/users/groups/set", set("bob@example.com", "rotation over"))
 	if w.Code != http.StatusOK {
 		t.Fatalf("remove %d %s", w.Code, w.Body)
 	}
 	p, err := h.g.sm.Resolve(t.Context(), bob)
-	if err != nil || slices.Contains(p.Groups, "prod-approvers") {
+	if err != nil || slices.Contains(p.Groups, "prod-approvers") || slices.Contains(p.Groups, "revokers") {
 		t.Fatalf("bob after removal: %v %v", err, p.Groups)
 	}
 	evs, _ := h.g.dir.Events(t.Context(), "google", "bob@example.com", "idp:google:bob", 10)
-	if len(evs) != 2 || evs[0].Action != AuditGroupRemove || evs[0].Data["sessions"] != int64(1) {
+	if len(evs) != 4 || evs[0].Action != AuditGroupRemove || evs[0].Data["sessions"] != int64(1) {
 		t.Fatalf("events %+v", evs)
 	}
 }

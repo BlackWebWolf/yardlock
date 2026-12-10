@@ -1,6 +1,6 @@
 import { http, HttpResponse } from 'msw'
 import type { Me, Schemas } from '../api/client'
-import type { AccessRequest, AdminUser, AuthProvider, UserEvent } from '../api/users'
+import type { AccessRequest, AdminUser, AuthProvider, GroupInfo, UserEvent } from '../api/users'
 import { SESSION_KEY } from './key'
 
 export const eveMe: Me = {
@@ -18,7 +18,19 @@ export const mockProviders: AuthProvider[] = [
   { id: 'google', name: 'Google', kind: 'google' },
 ]
 
-const ASSIGNABLE = ['ai-tooling', 'dev-approvers', 'infra-approvers', 'platform-approvers', 'revokers']
+export const GROUPS: GroupInfo[] = [
+  { name: 'admins', grants: ['manage users and groups, including admin'], admin: true },
+  { name: 'ai-tooling', grants: ['approve requests into ai-tools'], admin: false },
+  { name: 'auditors', grants: ['read the audit log'], admin: false },
+  { name: 'dev-approvers', grants: ['approve requests into sandbox'], admin: false },
+  { name: 'developers', grants: ['sign in and request packages'], admin: false },
+  { name: 'infra-approvers', grants: ['approve requests into staging'], admin: false },
+  { name: 'platform-approvers', grants: ['approve requests into prod'], admin: false },
+  { name: 'revokers', grants: ['revoke versions in any feed'], admin: false },
+]
+const known = (g: string) => GROUPS.some((x) => x.name === g)
+const auditAction = (g: string, added: boolean): UserEvent['action'] =>
+  g === 'admins' ? (added ? 'admin.granted' : 'admin.revoked') : added ? 'user.group_assign' : 'user.group_remove'
 const STATE_KEY = 'yardlock_mock_users'
 
 type State = { users: AdminUser[]; events: (UserEvent & { provider: string; email: string; subject?: string })[]; seq: number; requests: AccessRequest[] }
@@ -99,30 +111,33 @@ export const userHandlers = [
     const b = (await request.json()) as Schemas['AccessGrant']
     const r = state.requests.find((x) => x.provider === b.provider && x.subject === b.subject)
     if (!r) return err(404, 'not_found', 'no open access request for this user')
-    state.requests = state.requests.filter((x) => x !== r)
     const at = new Date().toISOString()
     const email = r.email ?? ''
     if (params.action === 'dismiss') {
+      state.requests = state.requests.filter((x) => x !== r)
       state.events.push({ seq: ++state.seq, at, actor: eveMe.subject, action: 'user.access_dismiss', provider: r.provider, email, subject: r.subject, data: { reason: b.reason ?? '' } })
       save()
       return new HttpResponse(null, { status: 204 })
     }
     if (!b.reason?.trim()) return err(400, 'invalid', 'a reason is required')
-    if (!ASSIGNABLE.includes(b.group)) return err(400, 'invalid', 'unknown group')
-    const u: AdminUser = {
-      provider: r.provider, subject: r.subject, email, display: r.display, email_verified: !!r.email, pending: true,
-      groups: [{ name: b.group, sources: ['assigned'], assigned_by: eveMe.subject, assigned_at: at, reason: b.reason }],
-    }
+    if (!b.groups?.length) return err(400, 'invalid', 'at least one group is required')
+    if (b.groups.some((g) => !known(g))) return err(400, 'group_not_assignable', 'unknown group')
+    state.requests = state.requests.filter((x) => x !== r)
+    const u: AdminUser = { provider: r.provider, subject: r.subject, email, display: r.display, email_verified: !!r.email, pending: true, groups: [] }
     state.users.push(u)
-    state.events.push({ seq: ++state.seq, at, actor: eveMe.subject, action: 'user.group_assign', provider: r.provider, email, subject: r.subject, data: { group: b.group, reason: b.reason, access_request: true } })
+    const added = [...b.groups].sort()
+    for (const g of added) {
+      u.groups.push({ name: g, sources: ['assigned'], assigned_by: eveMe.subject, assigned_at: at, reason: b.reason })
+      state.events.push({ seq: ++state.seq, at, actor: eveMe.subject, action: auditAction(g, true), provider: r.provider, email, subject: r.subject, data: { group: g, reason: b.reason, access_request: true } })
+    }
     save()
-    return HttpResponse.json({ user: u })
+    return HttpResponse.json({ user: u, added, removed: [] })
   }),
   http.get('*/api/v1/admin/users', ({ request }) => {
     if (!admin()) return err(403, 'forbidden', 'admins only')
     const q = (new URL(request.url).searchParams.get('q') ?? '').toLowerCase()
     const users = state.users.filter((u) => !q || `${u.email} ${u.display ?? ''}`.toLowerCase().includes(q))
-    return HttpResponse.json({ users, assignable_groups: ASSIGNABLE, admin_groups: ['admins'], providers: mockProviders })
+    return HttpResponse.json({ users, groups: GROUPS, providers: mockProviders })
   }),
   http.get('*/api/v1/admin/users/events', ({ request }) => {
     if (!admin()) return err(403, 'forbidden', 'admins only')
@@ -132,26 +147,33 @@ export const userHandlers = [
       .reverse()
     return HttpResponse.json({ events: events.map((e) => ({ seq: e.seq, at: e.at, actor: e.actor, action: e.action, data: e.data })) })
   }),
-  http.post('*/api/v1/admin/users/groups/:action', async ({ request, params }) => {
+  http.post('*/api/v1/admin/users/groups/set', async ({ request }) => {
     if (!admin()) return err(403, 'forbidden', 'admins only')
-    const b = (await request.json()) as Schemas['GroupChange']
+    const b = (await request.json()) as Schemas['GroupSet']
     const email = b.email.toLowerCase()
     if (!b.reason?.trim()) return err(400, 'invalid', 'a reason is required')
     if (email === 'eve@example.com') return err(409, 'self_assignment', 'admins cannot change their own groups')
-    if (b.group === 'admins') return err(403, 'group_not_assignable', 'admin groups come from configuration or the IdP only')
     let u = state.users.find((x) => x.provider === b.provider && x.email === email)
+    const held = new Set(u?.groups.filter((g) => g.sources.includes('assigned')).map((g) => g.name) ?? [])
+    const added = b.groups.filter((g) => !held.has(g)).sort()
+    const removed = [...held].filter((g) => !b.groups.includes(g)).sort()
+    if (added.some((g) => !known(g))) return err(400, 'group_not_assignable', 'unknown group')
+    if (u && removed.includes('admins') && !state.users.some((x) => x !== u && x.groups.some((g) => g.name === 'admins'))) {
+      return err(409, 'last_admin', 'this is the last admin who can sign in')
+    }
     if (!u) {
       u = { provider: b.provider, email, email_verified: false, pending: true, groups: [] }
       state.users.push(u)
     }
-    const g = u.groups.find((x) => x.name === b.group)
-    if (params.action === 'assign') {
-      if (!ASSIGNABLE.includes(b.group)) return err(400, 'invalid', 'unknown group')
-      const at = new Date().toISOString()
+    const at = new Date().toISOString()
+    for (const name of added) {
+      const g = u.groups.find((x) => x.name === name)
       if (g) Object.assign(g, { sources: [...new Set([...g.sources, 'assigned' as const])], assigned_by: eveMe.subject, assigned_at: at, reason: b.reason })
-      else u.groups.push({ name: b.group, sources: ['assigned'], assigned_by: eveMe.subject, assigned_at: at, reason: b.reason })
-    } else {
-      if (!g?.sources.includes('assigned')) return err(404, 'not_found', 'not assigned here')
+      else u.groups.push({ name, sources: ['assigned'], assigned_by: eveMe.subject, assigned_at: at, reason: b.reason })
+    }
+    for (const name of removed) {
+      const g = u.groups.find((x) => x.name === name)
+      if (!g) continue
       g.sources = g.sources.filter((s) => s !== 'assigned')
       delete g.assigned_by
       delete g.assigned_at
@@ -159,11 +181,12 @@ export const userHandlers = [
       if (g.sources.length === 0) u.groups = u.groups.filter((x) => x !== g)
     }
     u.groups.sort((a, c) => a.name.localeCompare(c.name))
-    state.events.push({
-      seq: ++state.seq, at: new Date().toISOString(), actor: eveMe.subject, action: params.action === 'assign' ? 'user.group_assign' : 'user.group_remove',
-      provider: b.provider, email, data: { group: b.group, reason: b.reason },
-    })
+    for (const [names, add] of [[added, true], [removed, false]] as const) {
+      for (const g of names) {
+        state.events.push({ seq: ++state.seq, at, actor: eveMe.subject, action: auditAction(g, add), provider: b.provider, email, data: { group: g, reason: b.reason } })
+      }
+    }
     save()
-    return HttpResponse.json({ user: u })
+    return HttpResponse.json({ user: u, added, removed })
   }),
 ]

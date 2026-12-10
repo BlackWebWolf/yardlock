@@ -84,10 +84,10 @@ func TestAnyAccountAccessRequests(t *testing.T) {
 		t.Fatalf("group-less identity recorded: %+v", users)
 	}
 
-	if err := dir.GrantAccess(ctx, auth.GroupAssignment{Provider: "google", Subject: "idp:google:a-1", Group: "dev", By: "oidc:eve", Reason: "maintainer", At: e.clock.now()}); err != nil {
+	if _, err := dir.ChangeGroups(ctx, auth.GroupChange{Provider: "google", Subject: "idp:google:a-1", Add: []string{"dev"}, AccessRequest: true, By: "oidc:eve", Reason: "maintainer", At: e.clock.now()}); err != nil {
 		t.Fatal(err)
 	}
-	if err := dir.GrantAccess(ctx, auth.GroupAssignment{Provider: "google", Subject: "idp:google:a-1", Group: "dev", By: "oidc:eve", Reason: "x", At: e.clock.now()}); err != auth.ErrAccessRequestNotFound {
+	if _, err := dir.ChangeGroups(ctx, auth.GroupChange{Provider: "google", Subject: "idp:google:a-1", Add: []string{"dev"}, AccessRequest: true, By: "oidc:eve", Reason: "x", At: e.clock.now()}); err != auth.ErrAccessRequestNotFound {
 		t.Fatalf("second grant: %v", err)
 	}
 	if users, _ := dir.Users(ctx, "alice", 10); len(users) != 1 || users[0].LastSeen != nil || users[0].Subject != "idp:google:a-1" || len(users[0].Assignments) != 1 {
@@ -108,7 +108,7 @@ func TestAnyAccountAccessRequests(t *testing.T) {
 		t.Fatal("new account with a reused email inherited groups")
 	}
 
-	if _, err := dir.Assign(ctx, auth.GroupAssignment{Provider: "google", Email: "carol@gmail.com", Group: "dev", By: "oidc:eve", Reason: "joiner", At: e.clock.now()}); err != nil {
+	if _, err := dir.ChangeGroups(ctx, auth.GroupChange{Provider: "google", Email: "carol@gmail.com", Add: []string{"dev"}, By: "oidc:eve", Reason: "joiner", At: e.clock.now()}); err != nil {
 		t.Fatal(err)
 	}
 	g.as("c-3", "carol@gmail.com")

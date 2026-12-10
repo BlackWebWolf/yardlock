@@ -31,4 +31,6 @@ Regenerate with `npm run build:mock`, `npx vite preview --mode mock --outDir dis
 | Account | ![](account-light.png) | ![](account-dark.png) |
 | Not found | ![](not-found-light.png) | ![](not-found-dark.png) |
 | Users & groups (admin; sources idp / static / assigned, audit trail) | ![](users-groups-light.png) | ![](users-groups-dark.png) |
-| Remove an assigned group (reason required) | ![](users-groups-remove-dialog-light.png) | ![](users-groups-remove-dialog-dark.png) |
+| Change groups: checklist of every assignable group with what it grants, static group locked, one reason | ![](users-groups-edit-dialog-light.png) | ![](users-groups-edit-dialog-dark.png) |
+| Granting admin asks for confirmation | ![](users-groups-admin-confirm-light.png) | ![](users-groups-admin-confirm-dark.png) |
+| Grant access from *Waiting for access* (at least one group) | ![](users-groups-grant-dialog-light.png) | ![](users-groups-grant-dialog-dark.png) |

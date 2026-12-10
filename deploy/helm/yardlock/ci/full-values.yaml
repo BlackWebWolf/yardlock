@@ -22,6 +22,7 @@ config:
   ciJwt: {issuer: "https://ci.example.com", audience: yardlock, namespaces: [platform], groups: [ci-promoters]}
   requireProtectedRefFeeds: [staging, prod]
   revokerGroups: [security-incident]
+  memberGroups: [developers]
   auditGroups: [auditor]
   feedModes: {sandbox: shadow, staging: enforce}
   feeds:

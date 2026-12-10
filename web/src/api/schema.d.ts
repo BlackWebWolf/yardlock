@@ -106,7 +106,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/users/groups/assign": {
+    "/admin/users/groups/set": {
         parameters: {
             query?: never;
             header?: never;
@@ -115,25 +115,8 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Assigns a group to an identity: the given subject, else the one identity of this provider that signed in with this verified email (409 ambiguous_email when several did), else an email pre-assignment that binds to the first identity signing in with that verified email. Assignments follow the identity afterwards, not its email. Applies at the user's next sign-in or group re-check (at most YARDLOCK_SESSION_GROUP_RECHECK). Only group names the configuration uses (feed approver groups, revoker, CI, audit groups) may be assigned; admin groups never (403 group_not_assignable); admins cannot change their own groups (409 self_assignment). Idempotent. Audited as user.group_assign (hash-chained). Admins only. */
-        post: operations["assignGroup"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/users/groups/remove": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** @description Removes an assigned group. Takes effect at once: the group is dropped from the user's live sessions and their group re-check is forced on the next request. Groups from the IdP or the static file cannot be removed here (404). Without a subject the email names the unbound pre-assignment, else its one signed-in identity. Same guardrails as assign. Audited as user.group_remove. Admins only. */
-        post: operations["removeGroup"];
+        /** @description Sets the groups assigned here to one identity: groups is the complete desired set of assigned groups, and every group not in it is removed, all in one transaction with one hash-chained audit event per added or removed group (user.group_assign / user.group_remove; admin.granted / admin.revoked for admin groups), all carrying the one reason. Groups from the IdP or the static file are not touched (and cannot be removed here). Targets the given subject, else the one identity of this provider that signed in with this verified email (409 ambiguous_email when several did), else the email pre-assignment that binds to the first identity signing in with that verified email. Additions apply at the user's next sign-in or group re-check (at most YARDLOCK_SESSION_GROUP_RECHECK); removals at once: the groups are dropped from the user's live sessions and their re-check is forced. Only groups the configuration uses (member, feed approver, revoker, CI, audit and admin groups; see AdminUserList.groups) may be added (400 group_not_assignable). Admins cannot change their own groups (409 self_assignment). Removing an admin group fails with 409 last_admin when afterwards no identity of a configured provider would hold an admin group from any source. Idempotent. Admins only. */
+        post: operations["setGroups"];
         delete?: never;
         options?: never;
         head?: never;
@@ -166,7 +149,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Assigns a group to the identity (provider + subject) of an open access request and closes the request; the user gets a session at their next sign-in. Same guardrails as assign. Audited as user.group_assign with data.access_request = true. 404 when no open request exists. Admins only. */
+        /** @description Assigns one or more groups to the identity (provider + subject) of an open access request and closes the request, in one transaction; the user gets a session at their next sign-in. At least one group is required. Same guardrails as set. One audit event per group (user.group_assign, or admin.granted for an admin group) with data.access_request = true. 404 when no open request exists. Admins only. */
         post: operations["grantAccess"];
         delete?: never;
         options?: never;
@@ -677,7 +660,7 @@ export interface components {
              * @description Stable machine code mapped from core sentinel errors.
              * @enum {string}
              */
-            code: "not_found" | "already_exists" | "invalid" | "invalid_transition" | "not_approved" | "digest_mismatch" | "self_approval" | "unauthenticated" | "forbidden" | "protected_ref_required" | "conflict" | "upstream" | "internal" | "unavailable" | "version_revoked" | "session_expired" | "self_assignment" | "group_not_assignable" | "ambiguous_email";
+            code: "not_found" | "already_exists" | "invalid" | "invalid_transition" | "not_approved" | "digest_mismatch" | "self_approval" | "unauthenticated" | "forbidden" | "protected_ref_required" | "conflict" | "upstream" | "internal" | "unavailable" | "version_revoked" | "session_expired" | "self_assignment" | "group_not_assignable" | "ambiguous_email" | "last_admin";
             message: string;
             /** @description Correlates with the server log entry for this error. */
             request_id?: string;
@@ -729,15 +712,31 @@ export interface components {
             /** @enum {string} */
             kind: "oidc" | "google";
         };
-        GroupChange: {
+        GroupSet: {
             /** @description Provider id (see /auth/providers). */
             provider: string;
             /** @description The user's email at that provider (case-insensitive); may be empty when subject is given. */
             email: string;
             /** @description The identity to change; see the operation for how an email alone resolves. */
             subject?: string;
-            group: string;
+            /** @description The complete desired set of assigned groups; empty removes every assigned group. */
+            groups: string[];
+            /** @description One reason for the whole change. */
             reason: string;
+        };
+        GroupSetResult: {
+            user: components["schemas"]["AdminUser"];
+            /** @description Groups this change assigned. */
+            added: string[];
+            /** @description Groups this change removed. */
+            removed: string[];
+        };
+        GroupInfo: {
+            name: string;
+            /** @description What membership grants, one short phrase per role the configuration gives the group. */
+            grants: string[];
+            /** @description One of YARDLOCK_ADMIN_GROUPS: members may grant any group, admin included. */
+            admin: boolean;
         };
         AdminUserGroup: {
             name: string;
@@ -767,13 +766,9 @@ export interface components {
         };
         AdminUserList: {
             users: components["schemas"]["AdminUser"][];
-            assignable_groups: string[];
-            /** @description Never assignable here. */
-            admin_groups: string[];
+            /** @description The assignable groups, sorted by name. */
+            groups: components["schemas"]["GroupInfo"][];
             providers: components["schemas"]["AuthProvider"][];
-        };
-        AdminUserResult: {
-            user: components["schemas"]["AdminUser"];
         };
         AccessRequest: {
             provider: string;
@@ -790,7 +785,7 @@ export interface components {
         AccessGrant: {
             provider: string;
             subject: string;
-            group: string;
+            groups: string[];
             reason: string;
         };
         AccessDismiss: {
@@ -805,7 +800,7 @@ export interface components {
             at: string;
             actor: string;
             /** @enum {string} */
-            action: "user.group_assign" | "user.group_remove" | "user.access_dismiss";
+            action: "user.group_assign" | "user.group_remove" | "admin.granted" | "admin.revoked" | "user.access_dismiss";
             subject?: string;
             data: {
                 [key: string]: unknown;
@@ -1460,7 +1455,7 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
-    assignGroup: {
+    setGroups: {
         parameters: {
             query?: never;
             header?: {
@@ -1472,49 +1467,17 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["GroupChange"];
+                "application/json": components["schemas"]["GroupSet"];
             };
         };
         responses: {
-            /** @description The user after the change */
+            /** @description The user after the change and what changed */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminUserResult"];
-                };
-            };
-            400: components["responses"]["Error"];
-            401: components["responses"]["Error"];
-            403: components["responses"]["Error"];
-            409: components["responses"]["Error"];
-            default: components["responses"]["Error"];
-        };
-    };
-    removeGroup: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Required on cookie-authenticated state-changing requests (ADR 0008); any non-empty value, the UI sends "1". */
-                "X-Yardlock-CSRF"?: components["parameters"]["CSRF"];
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["GroupChange"];
-            };
-        };
-        responses: {
-            /** @description The user after the change */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AdminUserResult"];
+                    "application/json": components["schemas"]["GroupSetResult"];
                 };
             };
             400: components["responses"]["Error"];
@@ -1566,13 +1529,13 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The user after the change */
+            /** @description The user after the change and what changed */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminUserResult"];
+                    "application/json": components["schemas"]["GroupSetResult"];
                 };
             };
             400: components["responses"]["Error"];

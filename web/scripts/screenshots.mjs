@@ -75,17 +75,37 @@ const SHOTS = [
     path: '/admin/users',
     act: async (p) => {
       await p.getByRole('button', { name: 'Grant access to newcomer@gmail.com' }).click()
-      await p.getByRole('dialog').getByLabel('Group').selectOption('dev-approvers')
+      const d = p.getByRole('dialog')
+      await d.getByRole('checkbox', { name: 'developers' }).check()
+      await d.getByRole('checkbox', { name: 'dev-approvers' }).check()
+      await d.getByLabel('Reason (required)').fill('New maintainer of the payments service')
     },
   },
   {
-    name: 'users-groups-remove-dialog',
+    name: 'users-groups-edit-dialog',
     user: 'eve',
     path: '/admin/users',
     act: async (p) => {
       await p.getByRole('button', { name: 'Show bob@example.com (google)' }).click()
-      await p.getByRole('button', { name: 'Remove dev-approvers' }).click()
-      await p.getByRole('dialog').getByLabel('Reason (required)').waitFor()
+      await p.getByRole('button', { name: 'Change groups' }).click()
+      const d = p.getByRole('dialog')
+      await d.getByRole('checkbox', { name: 'revokers' }).check()
+      await d.getByRole('checkbox', { name: 'dev-approvers' }).uncheck()
+      await d.getByLabel('Reason (required)').fill('Moved to the incident rota')
+    },
+  },
+  {
+    name: 'users-groups-admin-confirm',
+    user: 'eve',
+    path: '/admin/users',
+    act: async (p) => {
+      await p.getByRole('button', { name: 'Show bob@example.com (google)' }).click()
+      await p.getByRole('button', { name: 'Change groups' }).click()
+      const d = p.getByRole('dialog')
+      await d.getByRole('checkbox', { name: 'admins' }).check()
+      await d.getByLabel('Reason (required)').fill('Second administrator for holidays')
+      await d.getByRole('button', { name: 'Save groups' }).click()
+      await d.getByRole('button', { name: 'Grant admin' }).waitFor()
     },
   },
 ]

@@ -280,7 +280,7 @@ func TestOIDCProviderAccessRequests(t *testing.T) {
 	if w := h.signIn(t); !isLoginError(w, LoginNoGroups) {
 		t.Fatalf("no-group oidc sign-in: %q", w.Header().Get("Location"))
 	}
-	if err := h.dir.GrantAccess(t.Context(), GroupAssignment{Provider: "gitlab", Subject: "idp:gitlab:alice-123", Group: "dev", By: "oidc:eve", Reason: "r", At: h.clock.now()}); err != nil {
+	if _, err := h.dir.ChangeGroups(t.Context(), GroupChange{Provider: "gitlab", Subject: "idp:gitlab:alice-123", Add: []string{"dev"}, AccessRequest: true, By: "oidc:eve", Reason: "r", At: h.clock.now()}); err != nil {
 		t.Fatal(err)
 	}
 	if h.session(t, h.signIn(t)) == nil {
@@ -316,28 +316,40 @@ func TestAccessRequestsAPI(t *testing.T) {
 		t.Fatalf("list: %d %s", w.Code, w.Body)
 	}
 
-	grant := map[string]string{"provider": "google", "subject": "idp:google:carol-1", "group": "prod-approvers", "reason": "new maintainer"}
+	req := func(subject, reason string, groups ...string) map[string]any {
+		b := map[string]any{"provider": "google", "subject": subject, "groups": append([]string{}, groups...)}
+		if reason != "" {
+			b["reason"] = reason
+		}
+		return b
+	}
+	grant := req("idp:google:carol-1", "new maintainer", "developers", "prod-approvers")
+	wrongProvider := req("idp:google:carol-1", "r", "prod-approvers")
+	wrongProvider["provider"] = "gitlab"
 	for name, tc := range map[string]struct {
-		body    map[string]string
+		body    map[string]any
 		status  int
 		invalid bool
 	}{
-		"admin group":    {map[string]string{"provider": "google", "subject": "idp:google:carol-1", "group": "admins", "reason": "r"}, http.StatusForbidden, false},
-		"no reason":      {map[string]string{"provider": "google", "subject": "idp:google:carol-1", "group": "prod-approvers"}, http.StatusBadRequest, true},
-		"unknown":        {map[string]string{"provider": "google", "subject": "idp:google:nobody", "group": "prod-approvers", "reason": "r"}, http.StatusNotFound, false},
-		"self":           {map[string]string{"provider": "google", "subject": "idp:google:eve", "group": "prod-approvers", "reason": "r"}, http.StatusConflict, false},
-		"unknown group":  {map[string]string{"provider": "google", "subject": "idp:google:carol-1", "group": "root", "reason": "r"}, http.StatusBadRequest, false},
-		"wrong provider": {map[string]string{"provider": "gitlab", "subject": "idp:google:carol-1", "group": "prod-approvers", "reason": "r"}, http.StatusBadRequest, false},
+		"no group":       {req("idp:google:carol-1", "r"), http.StatusBadRequest, true},
+		"no reason":      {req("idp:google:carol-1", "", "prod-approvers"), http.StatusBadRequest, true},
+		"unknown":        {req("idp:google:nobody", "r", "prod-approvers"), http.StatusNotFound, false},
+		"self":           {req("idp:google:eve", "r", "prod-approvers"), http.StatusConflict, false},
+		"unknown group":  {req("idp:google:carol-1", "r", "prod-approvers", "root"), http.StatusBadRequest, false},
+		"wrong provider": {wrongProvider, http.StatusBadRequest, false},
 	} {
 		if w := h.do(t, eve, http.MethodPost, "/api/v1/admin/users/access-requests/grant", tc.body, tc.invalid); w.Code != tc.status {
 			t.Errorf("%s: %d %s", name, w.Code, w.Body)
 		}
 	}
 	w = h.do(t, eve, http.MethodPost, "/api/v1/admin/users/access-requests/grant", grant)
-	var res struct{ User userView }
+	var res struct {
+		User  userView
+		Added []string
+	}
 	_ = json.Unmarshal(w.Body.Bytes(), &res)
 	if w.Code != http.StatusOK || res.User.Subject != "idp:google:carol-1" || res.User.Email != "carol@gmail.com" || !res.User.Pending ||
-		len(res.User.Groups) != 1 || res.User.Groups[0].Reason != "new maintainer" {
+		len(res.User.Groups) != 2 || res.User.Groups[0].Reason != "new maintainer" || !slices.Equal(res.Added, []string{"developers", "prod-approvers"}) {
 		t.Fatalf("grant: %d %s", w.Code, w.Body)
 	}
 	if w := h.do(t, eve, http.MethodPost, "/api/v1/admin/users/access-requests/grant", grant); w.Code != http.StatusNotFound {
@@ -349,7 +361,7 @@ func TestAccessRequestsAPI(t *testing.T) {
 	if sc == nil {
 		t.Fatal("granted user got no session")
 	}
-	if p, err := g.sm.Resolve(t.Context(), sc.Value); err != nil || !slices.Equal(p.Groups, []string{"prod-approvers"}) {
+	if p, err := g.sm.Resolve(t.Context(), sc.Value); err != nil || !slices.Equal(p.Groups, []string{"developers", "prod-approvers"}) {
 		t.Fatalf("granted principal %+v %v", p, err)
 	}
 
@@ -382,11 +394,11 @@ func TestAssignBySubjectAndAmbiguousEmail(t *testing.T) {
 	eve := h.session(t, "eve", "eve@example.com", "admins")
 	h.session(t, "old", "pat@example.com")
 	h.session(t, "new", "pat@example.com")
-	if w := h.do(t, eve, http.MethodPost, "/api/v1/admin/users/groups/assign", change("pat@example.com", "revokers", "r")); w.Code != http.StatusConflict || errCode(t, w) != "ambiguous_email" {
+	if w := h.do(t, eve, http.MethodPost, "/api/v1/admin/users/groups/set", set("pat@example.com", "r", "revokers")); w.Code != http.StatusConflict || errCode(t, w) != "ambiguous_email" {
 		t.Fatalf("ambiguous: %d %s", w.Code, w.Body)
 	}
-	body := map[string]string{"provider": "google", "email": "pat@example.com", "subject": "idp:google:new", "group": "revokers", "reason": "r"}
-	w := h.do(t, eve, http.MethodPost, "/api/v1/admin/users/groups/assign", body)
+	body := map[string]any{"provider": "google", "email": "pat@example.com", "subject": "idp:google:new", "groups": []string{"revokers"}, "reason": "r"}
+	w := h.do(t, eve, http.MethodPost, "/api/v1/admin/users/groups/set", body)
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"subject":"idp:google:new"`) {
 		t.Fatalf("by subject: %d %s", w.Code, w.Body)
 	}
@@ -394,12 +406,12 @@ func TestAssignBySubjectAndAmbiguousEmail(t *testing.T) {
 		t.Fatalf("old identity got %v", g)
 	}
 	body["subject"] = "idp:google:ghost"
-	if w := h.do(t, eve, http.MethodPost, "/api/v1/admin/users/groups/assign", body); w.Code != http.StatusNotFound {
+	if w := h.do(t, eve, http.MethodPost, "/api/v1/admin/users/groups/set", body); w.Code != http.StatusNotFound {
 		t.Fatalf("unknown subject: %d", w.Code)
 	}
 	body["subject"] = "idp:google:eve"
 	body["email"] = ""
-	if w := h.do(t, eve, http.MethodPost, "/api/v1/admin/users/groups/assign", body); w.Code != http.StatusConflict {
+	if w := h.do(t, eve, http.MethodPost, "/api/v1/admin/users/groups/set", body); w.Code != http.StatusConflict {
 		t.Fatalf("self by subject: %d", w.Code)
 	}
 }

@@ -87,13 +87,14 @@ type Routes struct {
 	Sessions     *SessionManager
 	Auth         *Authenticator
 	PublicOrigin string
-	// AdminGroups may end any subject's sessions and assign groups (/api/v1/admin/...); empty disables it.
+	// AdminGroups may end any subject's sessions and assign groups, admin groups included (/api/v1/admin/...);
+	// empty disables it.
 	AdminGroups []string
 	// Directory backs the admin users API; nil disables it.
 	Directory Directory
-	// KnownGroups lists the group names the configuration uses (approver, revoker, CI, audit, admin);
-	// only these, minus AdminGroups, may be assigned.
-	KnownGroups func(ctx context.Context) ([]string, error)
+	// Groups lists the groups the configuration uses (member, approver, revoker, CI, audit, admin) and what
+	// each grants; only these may be assigned.
+	Groups func(ctx context.Context) ([]GroupInfo, error)
 	// ApproverFeeds lists feeds the principal may approve into; nil means none.
 	ApproverFeeds func(ctx context.Context, p core.Principal) ([]string, error)
 	// RevokerGroups may revoke in any feed (F23); /me reports membership as "revoker".

@@ -197,14 +197,16 @@ func (g *Gateway) approverFeeds(ctx context.Context, p core.Principal) ([]string
 	return out, nil
 }
 
-func (g *Gateway) approverGroups(ctx context.Context) ([]string, error) {
+func (g *Gateway) approverGroups(ctx context.Context) (map[string][]string, error) {
 	feeds, err := g.Catalog.ListFeeds(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var out []string
+	out := map[string][]string{}
 	for _, f := range feeds {
-		out = append(out, f.ApproverGroups...)
+		for _, gr := range f.ApproverGroups {
+			out[gr] = append(out[gr], f.Name)
+		}
 	}
 	return out, nil
 }

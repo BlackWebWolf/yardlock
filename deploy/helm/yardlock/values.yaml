@@ -59,7 +59,8 @@ config:
     idleTimeout: 1h       # at most ttl
     groupRecheck: 5m      # IdP group re-check interval, at most idleTimeout
   trustedProxies: []      # CIDRs of the ingress/load balancer whose X-Forwarded-For names the client (per-IP sign-in limit)
-  adminGroups: []         # may end sessions and assign groups (/api/v1/admin/...); never assignable themselves; empty = nobody
+  adminGroups: []         # may end sessions and assign any group, admin included (/api/v1/admin/...); empty = nobody
+  memberGroups: []        # basic access only (sign in, read, request); assignable, so require_group providers can admit people
   ciJwt:
     issuer: ""
     audience: ""

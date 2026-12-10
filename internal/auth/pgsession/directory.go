@@ -3,6 +3,7 @@ package pgsession
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -16,7 +17,7 @@ import (
 const accessRequestsLock = 0x7961726c6f636b01
 
 // Directory is the PostgreSQL auth.Directory (user_identities, group_assignments, access_requests). Changes and
-// their hash-chained audit event commit together; a removal also strips the group from the user's live sessions
+// their hash-chained audit events commit together; a removal also strips the groups from the user's live sessions
 // and forces their re-check in the same transaction.
 type Directory struct {
 	Pool  *pgxpool.Pool
@@ -35,7 +36,7 @@ func nonNil(s []string) []string {
 func (d *Directory) Assigned(ctx context.Context, provider, subject, email string, verified bool) ([]string, error) {
 	email = auth.NormalizeEmail(email)
 	rows, err := d.Pool.Query(ctx, `SELECT DISTINCT group_name FROM group_assignments
-		WHERE provider = $1 AND (subject = $2 OR (subject = '' AND $4 AND $3 <> '' AND email = $3)) ORDER BY group_name`,
+		WHERE provider = $1 AND ((subject = $2 AND $2 <> '') OR (subject = '' AND $4 AND $3 <> '' AND email = $3)) ORDER BY group_name`,
 		provider, subject, email, verified)
 	if err != nil {
 		return nil, err
@@ -203,47 +204,102 @@ func (d *Directory) insert(ctx context.Context, tx pgx.Tx, a auth.GroupAssignmen
 	return err == nil && tag.RowsAffected() > 0, err
 }
 
-func (d *Directory) Assign(ctx context.Context, a auth.GroupAssignment) (bool, error) {
-	added := false
-	err := pgx.BeginFunc(ctx, d.Pool, func(tx pgx.Tx) error {
-		var err error
-		if added, err = d.insert(ctx, tx, a); err != nil || !added {
-			return err
-		}
-		return d.emit(ctx, tx, auth.AuditGroupAssign, auth.UserAuditSubject(a.Provider, a.Subject, a.Email), a.By, a.At, auth.AssignmentData(a, 0))
-	})
-	return added, err
-}
+// groupsLock serialises group changes, so concurrent admin removals cannot both see another admin left.
+const groupsLock = 0x7961726c6f636b02
 
-func (d *Directory) Unassign(ctx context.Context, a auth.GroupAssignment) error {
-	return pgx.BeginFunc(ctx, d.Pool, func(tx pgx.Tx) error {
-		var email string
-		var err error
-		if a.Subject != "" {
-			err = tx.QueryRow(ctx, `DELETE FROM group_assignments WHERE provider = $1 AND subject = $2 AND group_name = $3 RETURNING email`,
-				a.Provider, a.Subject, a.Group).Scan(&email)
-		} else {
-			err = tx.QueryRow(ctx, `DELETE FROM group_assignments WHERE provider = $1 AND subject = '' AND email = $2 AND group_name = $3 RETURNING email`,
-				a.Provider, a.Email, a.Group).Scan(&email)
-		}
-		if errors.Is(err, pgx.ErrNoRows) {
-			return auth.ErrAssignmentNotFound
-		}
-		if err != nil {
+func (d *Directory) ChangeGroups(ctx context.Context, c auth.GroupChange) (auth.GroupChangeResult, error) {
+	var res auth.GroupChangeResult
+	err := pgx.BeginFunc(ctx, d.Pool, func(tx pgx.Tx) error {
+		res = auth.GroupChangeResult{}
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(groupsLock)); err != nil {
 			return err
 		}
-		a.Email = email
-		var n int64
-		if a.Subject != "" {
-			tag, err := tx.Exec(ctx, `UPDATE sessions SET groups = array_remove(groups, $3), groups_checked_at = 'epoch'
-				WHERE revoked_at IS NULL AND provider = $1 AND subject = $2`, a.Provider, a.Subject, a.Group)
+		if c.AccessRequest {
+			if c.Subject == "" {
+				return auth.ErrAccessRequestNotFound
+			}
+			err := tx.QueryRow(ctx, `DELETE FROM access_requests WHERE provider = $1 AND subject = $2 AND dismissed_at IS NULL RETURNING email`,
+				c.Provider, c.Subject).Scan(&c.Email)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return auth.ErrAccessRequestNotFound
+			}
 			if err != nil {
 				return err
 			}
-			n = tag.RowsAffected()
 		}
-		return d.emit(ctx, tx, auth.AuditGroupRemove, auth.UserAuditSubject(a.Provider, a.Subject, a.Email), a.By, a.At, auth.AssignmentData(a, n))
+		for _, g := range c.Add {
+			if slices.Contains(res.Added, g) {
+				continue
+			}
+			ok, err := d.insert(ctx, tx, auth.GroupAssignment{Provider: c.Provider, Subject: c.Subject, Email: c.Email, Group: g, By: c.By, Reason: c.Reason, At: c.At})
+			if err != nil {
+				return err
+			}
+			if ok {
+				res.Added = append(res.Added, g)
+			}
+		}
+		for _, g := range c.Remove {
+			if slices.Contains(c.Add, g) || slices.Contains(res.Removed, g) {
+				continue
+			}
+			var email string
+			err := tx.QueryRow(ctx, `DELETE FROM group_assignments WHERE provider = $1 AND subject = $2 AND group_name = $3
+				AND (subject <> '' OR email = $4) RETURNING email`, c.Provider, c.Subject, g, c.Email).Scan(&email)
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if c.Email == "" {
+				c.Email = email
+			}
+			res.Removed = append(res.Removed, g)
+		}
+		if slices.ContainsFunc(res.Removed, func(g string) bool { return slices.Contains(c.AdminGroups, g) }) {
+			var n int
+			err := tx.QueryRow(ctx, `SELECT count(*) FROM (
+					SELECT provider, subject FROM user_identities
+					WHERE provider = ANY($2) AND (idp_groups && $1 OR static_groups && $1)
+					UNION
+					SELECT provider, subject FROM group_assignments
+					WHERE provider = ANY($2) AND subject <> '' AND group_name = ANY($1)) x`,
+				c.AdminGroups, c.AdminProviders).Scan(&n)
+			if err != nil {
+				return err
+			}
+			if n == 0 {
+				return auth.ErrLastAdmin
+			}
+		}
+		if len(res.Removed) > 0 && c.Subject != "" {
+			tag, err := tx.Exec(ctx, `UPDATE sessions SET groups = ARRAY(SELECT g FROM unnest(groups) g WHERE g <> ALL($3)),
+				groups_checked_at = 'epoch' WHERE revoked_at IS NULL AND provider = $1 AND subject = $2`, c.Provider, c.Subject, res.Removed)
+			if err != nil {
+				return err
+			}
+			res.Sessions = tag.RowsAffected()
+		}
+		subject := auth.UserAuditSubject(c.Provider, c.Subject, c.Email)
+		for _, g := range res.Added {
+			action, data := auth.ChangeAudit(c, g, true, 0)
+			if err := d.emit(ctx, tx, action, subject, c.By, c.At, data); err != nil {
+				return err
+			}
+		}
+		for _, g := range res.Removed {
+			action, data := auth.ChangeAudit(c, g, false, res.Sessions)
+			if err := d.emit(ctx, tx, action, subject, c.By, c.At, data); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
+	if err != nil {
+		return auth.GroupChangeResult{}, err
+	}
+	return res, nil
 }
 
 func (d *Directory) Events(ctx context.Context, provider, email, subject string, limit int) ([]core.AuditEvent, error) {
@@ -307,28 +363,6 @@ func (d *Directory) AccessRequests(ctx context.Context, limit int) ([]auth.Acces
 		out = append(out, r)
 	}
 	return out, rows.Err()
-}
-
-func (d *Directory) GrantAccess(ctx context.Context, a auth.GroupAssignment) error {
-	if a.Subject == "" {
-		return auth.ErrAccessRequestNotFound
-	}
-	return pgx.BeginFunc(ctx, d.Pool, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, `DELETE FROM access_requests WHERE provider = $1 AND subject = $2 AND dismissed_at IS NULL RETURNING email`,
-			a.Provider, a.Subject).Scan(&a.Email)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return auth.ErrAccessRequestNotFound
-		}
-		if err != nil {
-			return err
-		}
-		if _, err := d.insert(ctx, tx, a); err != nil {
-			return err
-		}
-		data := auth.AssignmentData(a, 0)
-		data["access_request"] = true
-		return d.emit(ctx, tx, auth.AuditGroupAssign, auth.UserAuditSubject(a.Provider, a.Subject, a.Email), a.By, a.At, data)
-	})
 }
 
 func (d *Directory) DismissAccess(ctx context.Context, provider, subject, by, reason string, at time.Time) error {

@@ -62,6 +62,12 @@ func TestLoad(t *testing.T) {
 					t.Fatalf("unexpected: %v %v", c.RevokerGroups, c.CIJWTGroups)
 				}
 			}},
+		{name: "member groups", env: map[string]string{"YARDLOCK_MEMBER_GROUPS": "developers, contractors"},
+			check: func(t *testing.T, c Config) {
+				if !slices.Equal(c.MemberGroups, []string{"developers", "contractors"}) {
+					t.Fatalf("unexpected: %v", c.MemberGroups)
+				}
+			}},
 		{name: "bad level", env: map[string]string{"YARDLOCK_LOG_LEVEL": "loud"}, wantErr: true},
 		{name: "bad addr", env: map[string]string{"YARDLOCK_LISTEN_ADDR": "nope"}, wantErr: true},
 		{name: "same addr", env: map[string]string{"YARDLOCK_LISTEN_ADDR": ":1", "YARDLOCK_METRICS_ADDR": ":1"}, wantErr: true},

@@ -127,7 +127,7 @@ func New(o Options) *API {
 	a.scanRuns, _ = o.Catalog.(ScanRunSource)
 	a.openRequests, _ = o.Catalog.(OpenRequestSource)
 	if len(a.auditGroups) == 0 {
-		a.auditGroups = defaultAuditGroups
+		a.auditGroups = DefaultAuditGroups
 	}
 	if a.hooks == nil {
 		a.hooks = noHooks{}
