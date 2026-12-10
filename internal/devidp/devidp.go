@@ -15,7 +15,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"html/template"
 	"net/http"
 	"net/url"
 	"slices"
@@ -95,6 +94,7 @@ func (p *Provider) Handler() http.Handler {
 	m := http.NewServeMux()
 	m.HandleFunc("GET /.well-known/openid-configuration", p.discovery)
 	m.HandleFunc("GET /jwks", p.jwks)
+	m.HandleFunc("GET /login.js", loginScript)
 	m.HandleFunc("GET /authorize", p.authorize)
 	m.HandleFunc("POST /authorize", p.authorize)
 	m.HandleFunc("POST /token", p.token)
@@ -107,7 +107,7 @@ func securityHeaders(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Frame-Options", "DENY")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'")
+		w.Header().Set("Content-Security-Policy", loginCSP)
 		h.ServeHTTP(w, r)
 	})
 }
@@ -130,21 +130,6 @@ func (p *Provider) jwks(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &p.key.PublicKey, KeyID: keyID, Algorithm: "ES256", Use: "sig"}}})
 }
 
-var loginPage = template.Must(template.New("login").Parse(`<!doctype html>
-<html><head><meta charset="utf-8"><title>Yardlock dev login</title></head>
-<body style="font-family:sans-serif;max-width:24rem;margin:4rem auto">
-<h1>Yardlock dev login</h1>
-<p>Local development identity provider. Passwords are in <code>deploy/local/.state/passwords</code>.</p>
-{{if .Error}}<p style="color:#b00">{{.Error}}</p>{{end}}
-<form method="post" action="authorize">
-{{range $k, $v := .Params}}<input type="hidden" name="{{$k}}" value="{{$v}}">{{end}}
-<p><label>User <input name="username" autocomplete="username" value="{{.Username}}" autofocus></label></p>
-<p><label>Password <input name="password" type="password" autocomplete="current-password"></label></p>
-<p><button type="submit">Sign in</button></p>
-</form>
-<p>Users: {{range .Users}}{{.}} {{end}}</p>
-</body></html>`))
-
 var authParams = []string{"response_type", "client_id", "redirect_uri", "scope", "state", "nonce", "code_challenge", "code_challenge_method"}
 
 func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
@@ -166,13 +151,13 @@ func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 	for _, k := range authParams {
 		params[k] = q.Get(k)
 	}
-	users := make([]string, len(p.cfg.Users))
+	users := make([]loginUser, len(p.cfg.Users))
 	for i, u := range p.cfg.Users {
-		users[i] = u.Username
+		users[i] = loginUser{u.Username, roleOf(u)}
 	}
 	page := struct {
 		Params          map[string]string
-		Users           []string
+		Users           []loginUser
 		Username, Error string
 	}{Params: params, Users: users}
 	if r.Method == http.MethodGet {
