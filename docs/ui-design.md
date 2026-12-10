@@ -12,7 +12,7 @@ shortcut sheet and user menu. Screens are in `web/screenshots/after/`.
 - One accent (indigo) plus semantic pairs (ok, warn, danger, info, neutral), each with ink, soft background and
   border. All text pairs meet WCAG 2.2 AA (4.5:1) in both themes. Status never relies on colour alone:
   `StatusChip` always renders an icon and a word (approved, pending, rejected, revoked, expired; pass, warn,
-  fail, error).
+  fail, error). Which tone a word gets follows the colour rule below.
 - System font stack, no web font, no external requests. Icons are inline SVG paths (`components/ui/Icon.tsx`).
 - Reusable pieces in `web/src/components/ui/`: Button, StatusChip/Chip, Card, PageHeader, Tabs (ARIA tablist with
   roving focus), Toast (focusable live region), EmptyState (always says what to do next), Skeleton, ErrorState
@@ -21,6 +21,31 @@ shortcut sheet and user menu. Screens are in `web/screenshots/after/`.
   focus return).
 - No new runtime dependency and no CSS-in-JS. No inline scripts; the theme is applied in `main.tsx` before the
   first render. The server CSP (`frame-ancestors 'none'`) is unchanged.
+
+## Colour rule
+
+Colour says what a status means for the requester, not where it is in its lifecycle.
+
+- **Green (ok)** only for outcomes that are usable and good: approved and still in force (served), a policy
+  auto-approve, a scan pass by every required scanner. Nothing else is green.
+- **Red (danger)** for rejected, revoked, scan fail or error, invalid or missing signatures.
+- **Amber (warn)** for whatever needs review or attention: needs review, pending, hold, scan warn, partly approved,
+  expired or lapsed approvals, a pass with a required scanner missing or only the integrity check run.
+- **Neutral (grey, no check icon)** for lifecycle facts that are not outcomes: open, scanning, decided, cancelled,
+  requested, quarantined, already requested, seed, finished.
+- **Integrity facts** ("Signed", "verified" e-mail, image-config dates) are neutral with an icon, never green, and say
+  "verified" or "not verified"; invalid is red. Key ids show a short id (`ed25519:4796b7e1`) with the full id in
+  the tooltip and a copy button, never cut-off text.
+
+Request pages show the request's outcome (`outcome_summary` from the API: approved, partly approved "1 of 3",
+rejected, revoked, approval lapsed, in review, scanning, cancelled), not the lifecycle `status` ("decided" says
+nothing about approval); the lifecycle stays visible as "Stage" and is the Requests filter. An item approved
+earlier whose version was revoked or expired since shows "version now revoked/expired", not green. The CLI prints
+the same outcome.
+
+Every status, verdict and outcome enum has an explicit tone in `web/src/lib/tones.ts` (typed per enum, so a new
+value fails the typecheck) and `tones.test.ts` reads every enum in the generated `schema.d.ts` and fails on a value
+without an expected tone; unknown words default to neutral, never green.
 
 ## Keyboard
 
@@ -37,7 +62,7 @@ do not see it.
 - Request form preflight: once package, version(s) and feeds are known (debounced 300 ms), each version gets a card
   from `GET /packages/{format}/{name}/versions/resolve` (catalog only, never upstream). The card's tone is the
   server's answer: revoked = danger with who/when/why and submit disabled; approved = ok with the pull/install
-  command; pending = info linking the open request; rejected/expired = warn, re-request allowed; unknown or
+  command; pending = neutral linking the open request; rejected/expired = warn, re-request allowed; unknown or
   requestable = neutral. While checking it is neutral ("Checking…"), never positive. The justification is focused
   from a client link only when the answer says a request is worth filing. The 409 `version_revoked` handling stays
   as the backstop (batch and lock-file modes have no preflight).
@@ -46,8 +71,8 @@ do not see it.
   revoked/expired" when the version changed since.
 - Package page: versions lead with the tag / `display_version`; the digest is secondary, truncated, mono and
   copyable; platforms are chips (platforms with empty os/arch, from indexes fetched before the field existed,
-  show as "platform sha256:…"); `published_at_source: image_config` shows "image created" with an "unverified"
-  chip; each row shows its feeds as a promotion track; the scan chip opens a drawer from
+  show as "platform sha256:…"); `published_at_source: image_config` shows "image created" with a neutral
+  "unverified" chip; each row shows its feeds as a promotion track; the scan chip opens a drawer from
   `GET /versions/{id}/scans` (findings sortable by severity, fixed version, links, signature, scanner error; "Load
   more findings" pages `GET /versions/{id}/scans/{scan}/findings`); row actions come from `actions.promote_to` /
   `actions.request_for` (promote via `POST /versions/{id}/promote`, request via `POST /requests` with the version,
@@ -55,7 +80,8 @@ do not see it.
   policy, sent for review as request #N". All types come from the generated `api/schema.d.ts`.
 - Scanner coverage (F11, not in the schema yet): `ScanStatus` reads optional `scanners_ran` / `scanners_required` on
   a verdict, scan summary or policy outcome. A pass where only `integrity` ran shows "integrity only — no
-  vulnerability scan" instead of a green pass, missing required scanners are listed, and rule
+  vulnerability scan" and a pass with a required scanner missing shows "pass, incomplete" (both amber) instead of a
+  green pass, missing required scanners are listed, and rule
   `scan.required-missing` gets a plain-language hint. Without those fields nothing changes.
 - New Audit page reads `GET /audit/events` (filter tabs by action). The sidebar count calls
   `GET /approvals/queue` for approvers and refreshes after decisions; the top bar and package matrix call

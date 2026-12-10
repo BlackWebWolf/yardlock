@@ -1,4 +1,7 @@
 import type { AuditEvent, ScanRun, BlockedStat, Feed, Me, Pkg, Request, RequestDetail, ScanSummary, ScanVerdict, VersionRow } from '../api/client'
+
+/** A request as the mock stores it; responses add `outcome_summary` from the live item versions. */
+export type StoredRequest = Omit<RequestDetail, 'outcome_summary'>
 import { eveMe } from './users'
 
 /** The mock world's "today"; e2e pins the browser clock to this instant. */
@@ -264,7 +267,13 @@ export function seedVersions(): VersionRow[] {
       published_at: '2026-12-07T09:00:00Z',
       published_at_source: 'image_config',
     }),
-    v(random, 21, { version: '3.6.3', digest: D('3a'), state: 'rejected', upstream_published_at: '2026-11-01T09:00:00Z' }),
+    v(random, 21, {
+      version: '3.6.3',
+      digest: D('3a'),
+      state: 'rejected',
+      upstream_published_at: '2026-11-01T09:00:00Z',
+      scan: scan('fail', 1, 'critical', '1 critical finding'),
+    }),
     v(node, 41, { version: '22.10.0', upstream_published_at: '2026-11-11T09:00:00Z' }),
     v(node, 42, {
       version: '22.9.0',
@@ -307,6 +316,8 @@ type Spec = {
   created_at: string
   versions: number[]
   itemStatus?: 'pending' | 'approved' | 'rejected'
+  /** Per-item statuses of a decided request, with decisions and scan evidence. */
+  decided?: ('approved' | 'rejected')[]
   kind?: Request['kind']
   expires_at?: string
 }
@@ -320,9 +331,12 @@ const specs: Spec[] = [
   { id: 90, requester: bob, status: 'decided', feeds: ['dev', 'prod'], created_at: '2026-10-18T10:00:00Z', versions: [11, 14, 31], itemStatus: 'approved' },
   { id: 91, requester: carol, status: 'decided', feeds: ['dev'], created_at: '2026-11-10T10:00:00Z', versions: [12], itemStatus: 'approved' },
   { id: 92, requester: carol, status: 'decided', feeds: ['dev'], created_at: '2025-01-09T10:00:00Z', versions: [81], itemStatus: 'approved' },
+  { id: 93, requester: bob, status: 'decided', feeds: ['prod'], created_at: '2026-11-30T10:00:00Z', versions: [21], decided: ['rejected'] },
+  { id: 94, requester: bob, status: 'decided', feeds: ['prod'], created_at: '2026-11-30T11:00:00Z', versions: [31, 21, 16], decided: ['approved', 'rejected', 'rejected'] },
 ]
 
 const FINDINGS: Record<number, ScanVerdict['findings']> = {
+  21: [{ id: 'CVE-2026-2101', severity: 'critical', title: 'Predictable seed in random_password', fixed_in: '3.6.4' }],
   13: [
     { id: 'CVE-2026-1001', severity: 'critical', title: 'Credential leak in provider', url: 'https://example.com/CVE-2026-1001', fixed_in: '5.82.1' },
     { id: 'CVE-2026-1002', severity: 'high', title: 'Plan file path traversal', url: 'https://example.com/CVE-2026-1002' },
@@ -341,11 +355,15 @@ export function scanVerdict(vid: number, sc: NonNullable<VersionRow['scan']>): S
     started_at: '2026-12-01T07:55:00Z',
     finished_at: sc.finished_at,
     signature: signed ? 'c2ln' : null,
+    key_id: signed ? 'ed25519:4796b7e1d2c3b4a5968778695a4b3c2d1e0f1a2b3c4d5e6f708192a3b4c5d6e7' : null,
     signature_valid: signed,
   }
 }
 
-export function buildRequests(all: VersionRow[]): RequestDetail[] {
+const REJECT = { kind: 'reject' as const, rule_ids: ['reject-failed-scan'], reasons: ['scan verdict fail'] }
+const REVIEW = { kind: 'needs_review' as const, rule_ids: ['scan-warn-needs-review'], reasons: ['scan verdict requires review'] }
+
+export function buildRequests(all: VersionRow[]): StoredRequest[] {
   return specs.map((s) => ({
     id: s.id,
     requester: s.requester,
@@ -357,16 +375,26 @@ export function buildRequests(all: VersionRow[]): RequestDetail[] {
     reason: s.kind === 'break_glass' ? 'INC-4711 prod outage, patched lodash needed now' : 'Needed for the next release',
     items: s.versions.map((vid, i) => ({
       id: s.id * 10 + i,
-      status: s.itemStatus ?? 'pending',
+      status: s.decided?.[i] ?? s.itemStatus ?? 'pending',
       version: all.find((x) => x.id === vid)!,
-      outcome: s.itemStatus ? null : { kind: 'needs_review' as const, rule_ids: ['scan-warn-needs-review'], reasons: ['scan verdict requires review'] },
+      outcome: s.decided ? (s.decided[i] === 'rejected' ? REJECT : null) : s.itemStatus ? null : REVIEW,
     })),
     scans: s.versions.flatMap((vid) => {
       const sc = all.find((x) => x.id === vid)?.scan
-      if (!sc || s.status === 'decided') return []
+      if (!sc || (s.status === 'decided' && !s.decided)) return []
       return [scanVerdict(vid, sc)]
     }),
-    decisions: [],
+    decisions: (s.decided ?? []).map((st, i) => ({
+      id: s.id * 100 + i,
+      request_item_id: s.id * 10 + i,
+      version_id: s.versions[i],
+      kind: st === 'approved' ? ('approve' as const) : ('reject' as const),
+      decider: alice,
+      feeds: s.feeds,
+      reason: st === 'approved' ? 'Clean scan' : 'Critical finding, no fix in this version',
+      expires_at: null,
+      decided_at: '2026-12-05T09:00:00Z',
+    })),
     comments: [],
   }))
 }

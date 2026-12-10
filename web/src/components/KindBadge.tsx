@@ -13,7 +13,7 @@ export function KindBadge({ kind }: { kind?: RequestKind | null }) {
     )
   if (kind === 'seed')
     return (
-      <Chip tone="info" icon="sprout" title="Imported by the seed importer">
+      <Chip icon="sprout" title="Imported by the seed importer">
         seed
       </Chip>
     )

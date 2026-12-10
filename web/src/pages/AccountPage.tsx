@@ -51,7 +51,7 @@ export function AccountPage() {
               <dd className="chips">
                 {me.approver_feeds.length ? me.approver_feeds.map((f) => <span key={f} className="tag feed-tag mine">{f}</span>) : <span className="muted">no feeds</span>}
                 {me.revoker && (
-                  <Chip tone="danger" icon="ban">
+                  <Chip icon="ban">
                     incident revoker
                   </Chip>
                 )}

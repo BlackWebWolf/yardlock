@@ -33,10 +33,17 @@ func ref(name string) map[string]string {
 }
 
 type reqOut struct {
-	ID     int64    `json:"id"`
-	Status string   `json:"status"`
-	Feeds  []string `json:"feeds"`
-	Items  []struct {
+	ID             int64    `json:"id"`
+	Status         string   `json:"status"`
+	Feeds          []string `json:"feeds"`
+	OutcomeSummary struct {
+		State    string `json:"state"`
+		Total    int    `json:"total"`
+		Approved int    `json:"approved"`
+		Rejected int    `json:"rejected"`
+		Pending  int    `json:"pending"`
+	} `json:"outcome_summary"`
+	Items []struct {
 		ID      int64  `json:"id"`
 		Status  string `json:"status"`
 		Version struct {
@@ -226,6 +233,9 @@ func TestBatchRejectOneApproveOthers(t *testing.T) {
 	if out.Status != "open" || out.Items[1].Status != "rejected" || out.Items[0].Status != "pending" {
 		t.Fatalf("after reject: %+v", out)
 	}
+	if o := out.OutcomeSummary; o.State != "in_review" || o.Pending != 2 || o.Rejected != 1 || o.Total != 3 {
+		t.Fatalf("summary after reject: %+v", o)
+	}
 
 	res = decide(f, asUser(carol), r.ID, map[string]any{"kind": "approve", "expires_at": expiry, "reason": "ok"})
 	if res.status != 200 {
@@ -235,6 +245,9 @@ func TestBatchRejectOneApproveOthers(t *testing.T) {
 	got := []string{out.Items[0].Status, out.Items[1].Status, out.Items[2].Status}
 	if got[0] != "approved" || got[1] != "rejected" || got[2] != "approved" || out.Status != "decided" || len(out.Decisions) != 3 {
 		t.Fatalf("final: %+v", out)
+	}
+	if o := out.OutcomeSummary; o.State != "partly_approved" || o.Approved != 2 || o.Rejected != 1 {
+		t.Fatalf("final summary: %+v", o)
 	}
 	if f.cat.versions[2].State != core.StateRejected || f.cat.versions[1].State != core.StateApproved {
 		t.Fatal("version states")

@@ -1,0 +1,27 @@
+- region "Scan evidence for hashicorp/random 3.6.3":
+  - term: Verdict
+  - definition: fail
+  - term: Max severity
+  - definition:
+    - strong: critical
+  - term: Signature
+  - definition:
+    - text: Signed, verified key ed25519:4796b7e1
+    - button "Copy key id"
+  - term: Scanner
+  - definition: /trivy finished \d+-\d+-\d+/
+  - paragraph: 1 critical finding
+  - table "Findings for hashicorp/random 3.6.3":
+    - caption: Findings for hashicorp/random 3.6.3
+    - rowgroup:
+      - row "Id Severity Title Fixed in":
+        - columnheader "Id"
+        - columnheader "Severity"
+        - columnheader "Title"
+        - columnheader "Fixed in"
+    - rowgroup:
+      - row /CVE-\d+-\d+ critical Predictable seed in random_password 3\.6\.4/:
+        - rowheader /CVE-\d+-\d+/
+        - cell "critical"
+        - cell "Predictable seed in random_password"
+        - cell "3.6.4"

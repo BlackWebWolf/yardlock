@@ -16,6 +16,14 @@ describe('ScanStatus', () => {
     expect(scanStatusLabel('pass', of)).toBe('integrity only, no vulnerability scan')
   })
 
+  it('is not a green pass while a required scanner is missing', () => {
+    const of = { scanners_ran: ['integrity', 'trivy'], scanners_required: ['trivy', 'osv'] }
+    const { container } = render(<ScanStatus status="pass" of={of} />)
+    expect(screen.getByText('pass, incomplete')).toBeInTheDocument()
+    expect(screen.getByText('missing osv')).toBeInTheDocument()
+    expect(container.querySelector('.tone-ok')).toBeNull()
+  })
+
   it('keeps a pass when a vulnerability scanner ran too', () => {
     render(<ScanStatus status="pass" of={{ scanners_ran: ['integrity', 'trivy'], scanners_required: ['trivy'] }} />)
     expect(screen.getByText('pass')).toBeInTheDocument()

@@ -74,7 +74,7 @@ function outcome(p: VersionPreflight): Outcome {
   if (states.has('rejected')) return { tone: 'warn', icon: 'alert', title: 'Rejected before: can be requested again' }
   if (states.has('expired')) return { tone: 'warn', icon: 'hourglass', title: 'Approval expired: can be requested again' }
   if (states.has('requestable') || states.size === 0) return { tone: 'neutral', icon: 'info', title: 'Not approved yet' }
-  if (states.has('pending')) return { tone: 'info', icon: 'clock', title: 'Already requested' }
+  if (states.has('pending')) return { tone: 'neutral', icon: 'clock', title: 'Already requested' }
   return { tone: 'ok', icon: 'checkCircle', title: 'Already approved: no request needed' }
 }
 

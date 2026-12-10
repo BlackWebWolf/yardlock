@@ -679,7 +679,10 @@ export interface components {
         Format: "terraform" | "npm" | "oci" | "raw";
         /** @enum {string} */
         VersionState: "discovered" | "requested" | "quarantined" | "needs_review" | "approved" | "rejected" | "expired" | "revoked";
-        /** @enum {string} */
+        /**
+         * @description Lifecycle only; `decided` says nothing about approval. See Request.outcome_summary.
+         * @enum {string}
+         */
         RequestStatus: "open" | "scanning" | "needs_review" | "decided" | "cancelled";
         /** @enum {string} */
         OutcomeKind: "auto_approve" | "needs_review" | "reject" | "hold";
@@ -1089,6 +1092,21 @@ export interface components {
             version: components["schemas"]["Version"];
             outcome?: components["schemas"]["Outcome"] | null;
         };
+        /**
+         * @description What the request means for the requester now, from its items: approved (every item approved and in force), partly_approved, rejected (none approved), revoked or lapsed (approved, but no longer in force), scanning or in_review (an item is still pending), cancelled. Show this, not the lifecycle `status`.
+         * @enum {string}
+         */
+        RequestOutcome: "scanning" | "in_review" | "approved" | "partly_approved" | "rejected" | "revoked" | "lapsed" | "cancelled";
+        /** @description Item counts behind `state`. `approved` counts items approved and still in force; an approved item whose version was revoked since counts in `revoked`, one no longer approved for another reason in `lapsed`. */
+        OutcomeSummary: {
+            state: components["schemas"]["RequestOutcome"];
+            total: number;
+            approved: number;
+            rejected: number;
+            pending: number;
+            revoked: number;
+            lapsed: number;
+        };
         Request: {
             /** Format: int64 */
             id: number;
@@ -1097,6 +1115,7 @@ export interface components {
             /** @description Target feeds shared by all items. */
             feeds: string[];
             status: components["schemas"]["RequestStatus"];
+            outcome_summary: components["schemas"]["OutcomeSummary"];
             kind?: components["schemas"]["RequestKind"];
             /**
              * Format: date-time

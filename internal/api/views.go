@@ -132,11 +132,13 @@ func (a *API) requestView(r *http.Request, req core.Request, detail bool) (map[s
 	if err := en.preload(vids); err != nil {
 		return nil, err
 	}
+	now := make([]core.ItemNow, 0, len(req.Items))
 	for _, it := range req.Items {
 		v, err := a.cat.GetVersionByID(ctx, it.VersionID)
 		if err != nil {
 			return nil, err
 		}
+		now = append(now, core.ItemNow{Status: it.Status, VersionState: v.State})
 		vv, err := en.version(v)
 		if err != nil {
 			return nil, err
@@ -165,6 +167,7 @@ func (a *API) requestView(r *http.Request, req core.Request, detail bool) (map[s
 	out := map[string]any{
 		"id": req.ID, "requester": principalView(req.Requester), "feeds": orEmpty(req.Feeds), "status": string(req.Status),
 		"items": items, "created_at": req.CreatedAt.UTC(), "updated_at": req.UpdatedAt.UTC(),
+		"outcome_summary": outcomeSummaryView(core.SummariseOutcome(req.Status, now)),
 	}
 	if req.Reason != "" {
 		out["reason"] = req.Reason
@@ -186,4 +189,9 @@ func (a *API) requestView(r *http.Request, req core.Request, detail bool) (map[s
 		out["scans"], out["decisions"], out["comments"] = scans, decisions, comments
 	}
 	return out, nil
+}
+
+func outcomeSummaryView(s core.OutcomeSummary) map[string]any {
+	return map[string]any{"state": string(s.State), "total": s.Total, "approved": s.Approved, "rejected": s.Rejected,
+		"pending": s.Pending, "revoked": s.Revoked, "lapsed": s.Lapsed}
 }

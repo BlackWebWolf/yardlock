@@ -23,6 +23,9 @@ Regenerate with `npm run build:mock`, `npx vite preview --mode mock --outDir dis
 | Request form preflight, known, not approved in the feed yet | ![](request-preflight-requestable-light.png) | ![](request-preflight-requestable-dark.png) |
 | Request detail (items, evidence, activity) | ![](request-detail-light.png) | ![](request-detail-dark.png) |
 | Request detail, break-glass | ![](request-detail-break-glass-light.png) | ![](request-detail-break-glass-dark.png) |
+| Request detail, rejected: red outcome, neutral signature with short key id | ![](request-detail-rejected-light.png) | ![](request-detail-rejected-dark.png) |
+| Request detail, partly approved: amber "1 of 3" | ![](request-detail-partly-approved-light.png) | ![](request-detail-partly-approved-dark.png) |
+| Request detail, approved: the only green request outcome | ![](request-detail-approved-light.png) | ![](request-detail-approved-dark.png) |
 | Approvals queue | ![](approvals-light.png) | ![](approvals-dark.png) |
 | Decision dialog | ![](approvals-decision-dialog-light.png) | ![](approvals-decision-dialog-dark.png) |
 | Keyboard shortcuts (`?`) | ![](shortcut-sheet-light.png) | ![](shortcut-sheet-dark.png) |

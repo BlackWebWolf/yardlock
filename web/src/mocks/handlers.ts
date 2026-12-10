@@ -10,11 +10,13 @@ import {
   mockRevocations,
   mockScanRuns,
   type Revocation,
+  type StoredRequest,
   mockUsers,
   scanVerdict,
   seedVersions,
   versionsOf,
 } from './data'
+import { summariseOutcome } from '../lib/requests'
 import { SESSION_KEY } from './key'
 import { userHandlers } from './users'
 
@@ -26,7 +28,7 @@ const mockSessions = [
 export const mockUser = mockMe
 
 const STATE_KEY = 'yardlock_mock_state'
-type State = { versions: VersionRow[]; requests: RequestDetail[]; seq: number; revocations: Record<number, Revocation> }
+type State = { versions: VersionRow[]; requests: StoredRequest[]; seq: number; revocations: Record<number, Revocation> }
 
 const seed = (): State => {
   const versions = seedVersions()
@@ -129,11 +131,11 @@ function pageFindings(run: ScanRun, offset: number, limit: number) {
 }
 
 /** Item versions are served live so approvals show up on request pages. */
-const fresh = (r: RequestDetail): RequestDetail => ({
-  ...r,
-  items: r.items.map((i) => ({ ...i, version: state.versions.find((v) => v.id === i.version.id) ?? i.version })),
-})
-const summary = (r: RequestDetail) => ({ ...fresh(r), scans: undefined, decisions: undefined, comments: undefined })
+const fresh = (r: StoredRequest): RequestDetail => {
+  const items = r.items.map((i) => ({ ...i, version: state.versions.find((v) => v.id === i.version.id) ?? i.version }))
+  return { ...r, items, outcome_summary: summariseOutcome(r.status, items) }
+}
+const summary = (r: StoredRequest) => ({ ...fresh(r), scans: undefined, decisions: undefined, comments: undefined })
 
 /** Like the server: the exact version or digest, else an OCI tag. */
 const findVersion = (format: string, pkg: string, version: string) =>
@@ -302,7 +304,7 @@ export const handlers = [
     if (!b.items?.length || b.items.length > 500) return err(400, 'invalid', 'items must hold 1 to 500 entries')
     if (b.kind === 'break_glass' && !b.reason?.trim()) return err(400, 'invalid', 'break_glass requests need a reason')
     if (!b.feeds?.length) return err(400, 'invalid', 'feeds must not be empty')
-    const items: RequestDetail['items'] = []
+    const items: StoredRequest['items'] = []
     const refused: NonNullable<Schemas['Error']['refused_items']> = []
     for (const [index, it] of b.items.entries()) {
       const v = findVersion(it.format, it.package, it.version)
@@ -324,7 +326,7 @@ export const handlers = [
         { status: 409 },
       )
     const passScan = { scanner: 'trivy', status: 'pass' as const, findings: 0, max_severity: 'unknown' as const, finished_at: now() }
-    const detail: RequestDetail = {
+    const detail: StoredRequest = {
       id: ++state.seq,
       requester: principal(g.me),
       reason: b.reason,
@@ -422,7 +424,7 @@ export const handlers = [
     const at = now()
     const published = v.upstream_published_at ? Date.parse(v.upstream_published_at) : 0
     if (target.min_release_age_seconds && Date.now() - published < target.min_release_age_seconds * 1000) {
-      const detail: RequestDetail = {
+      const detail: StoredRequest = {
         id: ++state.seq,
         requester: principal(g.me),
         reason: b.reason || `promotion ${source} -> ${target.name} needs review`,

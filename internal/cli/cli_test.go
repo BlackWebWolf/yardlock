@@ -327,3 +327,17 @@ func TestBatchesAbove500(t *testing.T) {
 		t.Fatalf("want 2 requests, got %d:\n%s", n, out)
 	}
 }
+
+func TestRequestOutcomeLabel(t *testing.T) {
+	cases := map[string]request{
+		"decided":                 {Status: "decided"},
+		"rejected":                {Status: "decided", Outcome: &outcomeSummary{State: "rejected", Total: 1}},
+		"partly approved: 1 of 3": {Status: "decided", Outcome: &outcomeSummary{State: "partly_approved", Total: 3, Approved: 1}},
+		"in review":               {Status: "needs_review", Outcome: &outcomeSummary{State: "in_review", Total: 1}},
+	}
+	for want, rq := range cases {
+		if got := rq.outcome(); got != want {
+			t.Errorf("outcome() = %q, want %q", got, want)
+		}
+	}
+}

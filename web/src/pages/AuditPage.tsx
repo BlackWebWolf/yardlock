@@ -18,8 +18,6 @@ const FILTERS = [
 
 const TONE: Record<string, Tone> = {
   'request.break_glass': 'warn',
-  'feed.approve': 'ok',
-  'version.promote': 'ok',
   'version.revoked': 'danger',
   'version.digest_mismatch': 'danger',
 }

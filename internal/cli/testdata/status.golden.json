@@ -62,6 +62,15 @@
     }
   ],
   "kind": "normal",
+  "outcome_summary": {
+    "approved": 0,
+    "lapsed": 0,
+    "pending": 2,
+    "rejected": 0,
+    "revoked": 0,
+    "state": "in_review",
+    "total": 2
+  },
   "reason": "needed for shop",
   "requester": {
     "display": "Alice",

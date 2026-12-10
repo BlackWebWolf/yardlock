@@ -1183,6 +1183,7 @@ components:
       enum: [discovered, requested, quarantined, needs_review, approved, rejected, expired, revoked]
     RequestStatus:
       type: string
+      description: Lifecycle only; `decided` says nothing about approval. See Request.outcome_summary.
       enum: [open, scanning, needs_review, decided, cancelled]
     OutcomeKind:
       type: string
@@ -1657,15 +1658,39 @@ components:
         version: { $ref: '#/components/schemas/Version' }
         outcome: { oneOf: [ { $ref: '#/components/schemas/Outcome' }, { type: 'null' } ] }
 
+    RequestOutcome:
+      type: string
+      description: >-
+        What the request means for the requester now, from its items: approved (every item approved and in force),
+        partly_approved, rejected (none approved), revoked or lapsed (approved, but no longer in force), scanning or
+        in_review (an item is still pending), cancelled. Show this, not the lifecycle `status`.
+      enum: [scanning, in_review, approved, partly_approved, rejected, revoked, lapsed, cancelled]
+
+    OutcomeSummary:
+      type: object
+      description: >-
+        Item counts behind `state`. `approved` counts items approved and still in force; an approved item whose version
+        was revoked since counts in `revoked`, one no longer approved for another reason in `lapsed`.
+      required: [state, total, approved, rejected, pending, revoked, lapsed]
+      properties:
+        state: { $ref: '#/components/schemas/RequestOutcome' }
+        total: { type: integer }
+        approved: { type: integer }
+        rejected: { type: integer }
+        pending: { type: integer }
+        revoked: { type: integer }
+        lapsed: { type: integer }
+
     Request:
       type: object
-      required: [id, requester, feeds, status, items, created_at]
+      required: [id, requester, feeds, status, outcome_summary, items, created_at]
       properties:
         id: { type: integer, format: int64 }
         requester: { $ref: '#/components/schemas/Principal' }
         reason: { type: string }
         feeds: { type: array, items: { type: string }, description: Target feeds shared by all items. }
         status: { $ref: '#/components/schemas/RequestStatus' }
+        outcome_summary: { $ref: '#/components/schemas/OutcomeSummary' }
         kind: { $ref: '#/components/schemas/RequestKind' }
         expires_at: { type: [string, 'null'], format: date-time, description: See CreateRequest.expires_at. }
         items: { type: array, items: { $ref: '#/components/schemas/RequestItem' } }

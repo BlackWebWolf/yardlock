@@ -1,0 +1,13 @@
+- complementary "Request details":
+  - term: Outcome
+  - definition: rejected
+  - term: Stage
+  - definition: decided
+  - term: Requester
+  - definition: Bob Builder (you)
+  - term: Feeds
+  - definition: prod
+  - term: Created
+  - definition: /\d+-\d+-\d+/
+  - term: Justification
+  - definition: Needed for the next release

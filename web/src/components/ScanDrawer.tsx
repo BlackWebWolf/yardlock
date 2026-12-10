@@ -6,31 +6,11 @@ import { EmptyState } from './ui/EmptyState'
 import { ErrorState } from './ui/ErrorState'
 import { Icon } from './ui/Icon'
 import { Skeleton } from './ui/Skeleton'
-import { Chip, StatusChip } from './ui/StatusChip'
+import { Signature } from './Signature'
+import { SeverityChip, StatusChip } from './ui/StatusChip'
 
 const RANK: Record<string, number> = { critical: 5, high: 4, medium: 3, low: 2, info: 1, unknown: 0 }
-const SEV_TONE: Record<string, 'danger' | 'warn' | 'neutral'> = { critical: 'danger', high: 'danger', medium: 'warn' }
 const LEVELS = ['critical', 'high', 'medium', 'low', 'info', 'unknown'] as const
-
-function SignatureBadge({ run }: { run: ScanRun }) {
-  if (run.signature_valid)
-    return (
-      <Chip tone="ok" icon="key">
-        Signature valid{run.key_id ? ` (${run.key_id})` : ''}
-      </Chip>
-    )
-  if (run.key_id)
-    return (
-      <Chip tone="danger" icon="xCircle">
-        Signature invalid
-      </Chip>
-    )
-  return (
-    <Chip tone="danger" icon="octagon">
-      Unsigned
-    </Chip>
-  )
-}
 
 function Findings({ findings, caption }: { findings: ScanFindingDetail[]; caption: string }) {
   const [desc, setDesc] = useState(true)
@@ -57,9 +37,7 @@ function Findings({ findings, caption }: { findings: ScanFindingDetail[]; captio
           {sorted.map((f) => (
             <tr key={f.id}>
               <td>
-                <Chip tone={SEV_TONE[f.severity] ?? 'neutral'} icon={SEV_TONE[f.severity] === 'danger' ? 'alert' : 'info'}>
-                  {f.severity}
-                </Chip>
+                <SeverityChip severity={f.severity} />
               </td>
               <th scope="row" className="mono nowrap">
                 {f.url ? (
@@ -108,7 +86,7 @@ function RunCard({ versionId, run, label }: { versionId: number; run: ScanRun; l
       <div className="row">
         <h3>{run.scanner}</h3>
         <StatusChip status={run.status} />
-        <SignatureBadge run={run} />
+        <Signature signed={!!run.key_id || run.signature_valid} valid={run.signature_valid} keyId={run.key_id} />
         <span className="spacer" />
         <span className="muted small">finished {fmtDate(run.finished_at)}</span>
       </div>

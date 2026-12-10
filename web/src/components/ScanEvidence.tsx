@@ -2,28 +2,11 @@ import type { ScanVerdict } from '../api/client'
 import { maxSeverity } from '../lib/requests'
 import { fmtDate } from '../lib/time'
 import { ScanStatus } from './ScanCoverage'
-import { Chip } from './ui/StatusChip'
+import { Signature } from './Signature'
+import { SeverityChip } from './ui/StatusChip'
 
-const SEVERITY_TONE: Record<string, 'danger' | 'warn' | 'neutral'> = { critical: 'danger', high: 'danger', medium: 'warn', low: 'neutral' }
-
-export function Signature({ s }: { s: Pick<ScanVerdict, 'signature' | 'signature_valid' | 'key_id'> }) {
-  if (!s.signature)
-    return (
-      <Chip tone="danger" icon="octagon">
-        Unsigned (treated as error)
-      </Chip>
-    )
-  if (s.signature_valid === false)
-    return (
-      <Chip tone="danger" icon="xCircle">
-        Signature invalid
-      </Chip>
-    )
-  return (
-    <Chip tone="ok" icon="key">
-      Signed{s.key_id ? ` (${s.key_id})` : ''}
-    </Chip>
-  )
+export function VerdictSignature({ s }: { s: Pick<ScanVerdict, 'signature' | 'signature_valid' | 'key_id'> }) {
+  return <Signature signed={!!s.signature} valid={s.signature_valid} keyId={s.key_id} />
 }
 
 export function ScanEvidence({ scan, label }: { scan: ScanVerdict | undefined; label: string }) {
@@ -48,7 +31,7 @@ export function ScanEvidence({ scan, label }: { scan: ScanVerdict | undefined; l
         <div>
           <dt>Signature</dt>
           <dd>
-            <Signature s={scan} />
+            <VerdictSignature s={scan} />
           </dd>
         </div>
         <div>
@@ -86,9 +69,7 @@ export function ScanEvidence({ scan, label }: { scan: ScanVerdict | undefined; l
                     )}
                   </th>
                   <td>
-                    <Chip tone={SEVERITY_TONE[f.severity] ?? 'neutral'} icon={SEVERITY_TONE[f.severity] === 'danger' ? 'alert' : 'info'}>
-                      {f.severity}
-                    </Chip>
+                    <SeverityChip severity={f.severity} />
                   </td>
                   <td>{f.title ?? '—'}</td>
                   <td className="mono">{f.fixed_in ?? '—'}</td>
