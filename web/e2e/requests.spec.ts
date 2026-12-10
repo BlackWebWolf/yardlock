@@ -25,7 +25,7 @@ async function bobRequests(page: Page): Promise<string> {
   await page.getByLabel('Justification (required)').fill('Needed for the platform release')
   await page.getByRole('button', { name: 'Submit request' }).click()
   await expect(page).toHaveURL(/\/requests\/\d+$/)
-  await expect(page.getByTestId('request-status')).toHaveText('needs review')
+  await expect(page.getByTestId('request-status')).toHaveText('in review')
   await expect(page.getByRole('row', { name: /hashicorp\/aws.*5\.60\.0.*pending/ })).toBeVisible()
   return new URL(page.url()).pathname
 }
@@ -50,7 +50,7 @@ test('create request, approve as another user, status and package page update', 
   await expect(review).toHaveCount(0)
 
   await page.goto(requestPath)
-  await expect(page.getByTestId('request-status')).toHaveText('decided')
+  await expect(page.getByTestId('request-status')).toHaveText('approved')
   await expect(page.getByRole('row', { name: /hashicorp\/aws.*5\.60\.0.*approved/ })).toBeVisible()
   await expect(page.getByRole('main')).toContainText('Alice Example approved hashicorp/aws 5.60.0')
 
@@ -126,13 +126,13 @@ test('promote an approved version into a feed that promotes_from its source', as
   await expect(page.getByRole('row', { name: /^5\.81\.0/ })).toContainText('prod: approved')
 })
 
-test('requests list filters by status, mine and feed', async ({ page }) => {
+test('requests list filters by stage, mine and feed', async ({ page }) => {
   await signInAs(page, 'alice', '/requests')
   await expect(page.getByRole('link', { name: '#101' })).toBeVisible()
-  await page.getByLabel('Status').selectOption('decided')
+  await page.getByLabel('Stage').selectOption('decided')
   await expect(page.getByRole('link', { name: '#101' })).toHaveCount(0)
   await expect(page.getByRole('link', { name: '#90' })).toBeVisible()
-  await page.getByLabel('Status').selectOption('')
+  await page.getByLabel('Stage').selectOption('')
   await page.getByLabel('Mine only').check()
   await expect(page.getByRole('link', { name: '#103' })).toBeVisible()
   await expect(page.getByRole('link', { name: '#101' })).toHaveCount(0)
@@ -268,7 +268,21 @@ test('an approved version shows the pull command; a pending one links its reques
   await expect(card.getByRole('list', { name: 'How to use it' })).toContainText('npm install lodash@4.17.21 --registry http://localhost:4173/prod/npm/')
 
   await page.getByLabel('Version(s)').fill('4.17.22')
-  await expect(card).toHaveAttribute('data-outcome', 'info')
+  await expect(card).toHaveAttribute('data-outcome', 'neutral')
   await card.getByRole('link', { name: 'request #101' }).click()
   await expect(page.getByRole('heading', { name: 'Request #101' })).toBeVisible()
+})
+
+test('request detail shows the outcome, green only when approved', async ({ page }) => {
+  await signInAs(page, 'bob', '/requests/93')
+  await expect(page.getByRole('complementary', { name: 'Request details' })).toMatchAriaSnapshot({ name: 'request-rejected-details.aria.yml' })
+  await expect(page.getByRole('region', { name: 'Scan evidence for hashicorp/random 3.6.3' })).toMatchAriaSnapshot({ name: 'request-rejected-evidence.aria.yml' })
+  await expect(page.locator('main .tone-ok')).toHaveCount(0)
+
+  await page.goto('/requests/94')
+  await expect(page.getByTestId('request-status')).toHaveText('partly approved: 1 of 3')
+  await page.goto('/requests')
+  await expect(page.getByRole('row', { name: /#93/ })).toContainText('rejected')
+  await expect(page.getByRole('row', { name: /#94/ })).toContainText('partly approved: 1 of 3')
+  await expect(page.getByRole('row', { name: /#91/ })).toContainText('approved')
 })

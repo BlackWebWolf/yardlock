@@ -1078,6 +1078,19 @@ legend {
   align-items: center;
   gap: 2px;
 }
+.signature {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+.key-id {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
 .copy {
   width: 1.5rem;
   height: 1.5rem;
@@ -1135,6 +1148,7 @@ legend {
   white-space: nowrap;
 }
 .track-node.tone-ok,
+.track-node.tone-warn,
 .track-node.tone-danger {
   border-style: solid;
 }

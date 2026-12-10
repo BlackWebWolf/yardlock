@@ -81,7 +81,7 @@ var seedSpec = spec{
 			tw := newTable(r.out)
 			row(tw, "REQUEST", "ITEMS", "FEEDS", "STATUS", "LINK")
 			for _, rq := range created {
-				row(tw, rq.ID, len(rq.Items), strings.Join(rq.Feeds, ","), rq.Status, r.link(rq.ID))
+				row(tw, rq.ID, len(rq.Items), strings.Join(rq.Feeds, ","), rq.outcome(), r.link(rq.ID))
 			}
 			_ = tw.Flush()
 		}

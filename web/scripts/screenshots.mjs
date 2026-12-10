@@ -36,6 +36,9 @@ const SHOTS = [
   { name: 'request-preflight-requestable', user: 'bob', path: '/requests/new?feed=dev&format=terraform&package=hashicorp%2Faws&version=5.60.0', act: preflightSettled },
   { name: 'request-detail', user: 'alice', path: '/requests/101' },
   { name: 'request-detail-break-glass', user: 'alice', path: '/requests/104' },
+  { name: 'request-detail-rejected', user: 'bob', path: '/requests/93' },
+  { name: 'request-detail-partly-approved', user: 'bob', path: '/requests/94' },
+  { name: 'request-detail-approved', user: 'carol', path: '/requests/91' },
   { name: 'approvals', user: 'alice', path: '/approvals' },
   {
     name: 'approvals-decision-dialog',

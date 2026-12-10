@@ -12,7 +12,7 @@ import { ErrorState } from '../components/ui/ErrorState'
 import { Icon } from '../components/ui/Icon'
 import { PageHeader } from '../components/ui/PageHeader'
 import { Skeleton } from '../components/ui/Skeleton'
-import { StatusChip, statusIcon } from '../components/ui/StatusChip'
+import { StatusChip, statusIcon, statusTone } from '../components/ui/StatusChip'
 import { Toast } from '../components/ui/Toast'
 import { VersionActionDialog, type VersionAction } from '../components/VersionActionDialog'
 import { Digest, humanVersion, Platforms, Published } from '../components/VersionBits'
@@ -46,7 +46,7 @@ function FeedTrack({ v, chains, now }: { v: VersionRow; chains: string[][]; now:
   const node = (feed: string) => {
     const a = (v.feeds ?? []).find((f) => f.feed === feed)
     const status = !a ? null : !a.active ? 'revoked' : served ? 'approved' : 'expired'
-    const tone = status === 'approved' ? 'ok' : status === 'revoked' ? 'danger' : 'neutral'
+    const tone = status ? statusTone(status) : 'neutral'
     return (
       <span key={feed} className={status ? `track-node tone-${tone}` : 'track-node'}>
         <Icon name={status ? statusIcon(status) : 'circle'} />

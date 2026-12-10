@@ -65,7 +65,7 @@ export function Published({ v, now }: { v: VersionRow; now: number }) {
       <span>
         image created {ageLabel(v.published_at, now)}
         <span className="cell-sub">
-          <Chip tone="warn" icon="alert" title="Taken from the image config, which the publisher controls">
+          <Chip icon="alert" title="Taken from the image config, which the publisher controls">
             unverified
           </Chip>
         </span>

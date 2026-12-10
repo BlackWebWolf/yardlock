@@ -17,10 +17,13 @@ export function coverageOf(x: unknown): { ran: string[]; missing: string[]; inte
 }
 
 export function scanStatusLabel(status: string, of?: unknown): string {
-  return coverageOf(of)?.integrityOnly && status === 'pass' ? 'integrity only, no vulnerability scan' : status
+  const cov = coverageOf(of)
+  if (status !== 'pass' || !cov) return status
+  if (cov.integrityOnly) return 'integrity only, no vulnerability scan'
+  return cov.missing.length ? 'pass, incomplete' : status
 }
 
-/** A verdict chip that never shows a plain green pass when only the integrity check ran. */
+/** A verdict chip that is green only for a pass by every required scanner. */
 export function ScanStatus({ status, of }: { status: string; of?: unknown }) {
   const cov = coverageOf(of)
   return (
@@ -28,6 +31,10 @@ export function ScanStatus({ status, of }: { status: string; of?: unknown }) {
       {cov?.integrityOnly && status === 'pass' ? (
         <Chip tone="warn" icon="alert">
           integrity only — no vulnerability scan
+        </Chip>
+      ) : cov?.missing.length && status === 'pass' ? (
+        <Chip tone="warn" icon="alert">
+          pass, incomplete
         </Chip>
       ) : (
         <StatusChip status={status} />

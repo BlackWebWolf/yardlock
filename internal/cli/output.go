@@ -81,14 +81,34 @@ type decision struct {
 	ExpiresAt *time.Time `json:"expires_at"`
 }
 
+type outcomeSummary struct {
+	State    string `json:"state"`
+	Total    int    `json:"total"`
+	Approved int    `json:"approved"`
+}
+
 type request struct {
-	ID        int64         `json:"id"`
-	Requester principal     `json:"requester"`
-	Reason    string        `json:"reason"`
-	Feeds     []string      `json:"feeds"`
-	Status    string        `json:"status"`
-	Items     []requestItem `json:"items"`
-	Scans     []scanVerdict `json:"scans"`
+	ID        int64           `json:"id"`
+	Requester principal       `json:"requester"`
+	Reason    string          `json:"reason"`
+	Feeds     []string        `json:"feeds"`
+	Status    string          `json:"status"`
+	Outcome   *outcomeSummary `json:"outcome_summary"`
+	Items     []requestItem   `json:"items"`
+	Scans     []scanVerdict   `json:"scans"`
+}
+
+// outcome is what the request means for the requester; the lifecycle status only when the server sends no summary.
+func (rq request) outcome() string {
+	o := rq.Outcome
+	switch {
+	case o == nil:
+		return rq.Status
+	case o.State == "partly_approved":
+		return fmt.Sprintf("partly approved: %d of %d", o.Approved, o.Total)
+	default:
+		return strings.ReplaceAll(o.State, "_", " ")
+	}
 }
 
 type page[T any] struct {

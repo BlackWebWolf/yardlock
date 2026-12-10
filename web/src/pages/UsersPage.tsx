@@ -185,7 +185,7 @@ export function UsersPage() {
                           {u.display || u.email}
                         </button>
                         {u.display && <div className="muted small">{u.email}</div>}
-                        {u.pending && <Chip tone="info">not signed in yet</Chip>}
+                        {u.pending && <Chip>not signed in yet</Chip>}
                       </th>
                       <td>{data.providers.find((p) => p.id === u.provider)?.name ?? u.provider}</td>
                       <td>
@@ -247,7 +247,7 @@ function UserDetail({ user, isSelf, onEdit }: { user: AdminUser; isSelf: boolean
           <dl className="meta">
             <dt>Email</dt>
             <dd>
-              {user.email} {user.email_verified ? <Chip tone="ok">verified</Chip> : !user.pending && <Chip tone="warn">not verified</Chip>}
+              {user.email} {user.email_verified ? <Chip icon="check">verified</Chip> : !user.pending && <Chip tone="warn">not verified</Chip>}
             </dd>
             {user.subject && (
               <>

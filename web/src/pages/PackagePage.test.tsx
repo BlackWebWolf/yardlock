@@ -217,7 +217,7 @@ describe('PackagePage', () => {
     expect(first()).toHaveTextContent('3.0.16-1')
     await user.click(within(table).getByRole('button', { name: /Severity/ }))
     expect(first()).toHaveTextContent('low')
-    expect(within(drawer).getByText('Signature valid (scanner-2026)')).toBeInTheDocument()
+    expect(within(drawer).getByText('Signed, verified')).toBeInTheDocument()
     expect(within(drawer).getByText(/database download timed out/)).toBeInTheDocument()
   })
 

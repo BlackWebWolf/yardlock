@@ -3,12 +3,13 @@ import { Link } from 'react-router-dom'
 import { listFeeds, queryRequests, type Feed, type Request, type RequestStatus } from '../api/client'
 import { useMe } from '../api/me'
 import { ExpiryNote, FeedTags, KindBadge } from '../components/KindBadge'
+import { RequestOutcome } from '../components/RequestOutcome'
 import { EmptyState } from '../components/ui/EmptyState'
 import { ErrorState } from '../components/ui/ErrorState'
 import { Icon } from '../components/ui/Icon'
 import { PageHeader } from '../components/ui/PageHeader'
 import { Skeleton } from '../components/ui/Skeleton'
-import { humanize, StatusChip } from '../components/ui/StatusChip'
+import { humanize } from '../components/ui/StatusChip'
 import { fmtDate } from '../lib/time'
 
 const STATUSES: RequestStatus[] = ['open', 'scanning', 'needs_review', 'decided', 'cancelled']
@@ -54,7 +55,7 @@ export function RequestsPage() {
       />
       <form role="search" aria-label="Filter requests" className="toolbar" onSubmit={(e) => e.preventDefault()}>
         <div className="field">
-          <label htmlFor="f-status">Status</label>
+          <label htmlFor="f-status">Stage</label>
           <select id="f-status" value={status} onChange={(e) => setStatus(e.target.value as RequestStatus | '')}>
             <option value="">Any</option>
             {STATUSES.map((s) => (
@@ -94,7 +95,7 @@ export function RequestsPage() {
               </Link>
             }
           >
-            {filtered ? 'Try a different status or feed, or clear “Mine only”.' : 'Requests appear here once someone asks for a version.'}
+            {filtered ? 'Try a different stage or feed, or clear “Mine only”.' : 'Requests appear here once someone asks for a version.'}
           </EmptyState>
         </div>
       )}
@@ -110,7 +111,7 @@ export function RequestsPage() {
                 <th scope="col" className="num">
                   Items
                 </th>
-                <th scope="col">Status</th>
+                <th scope="col">Outcome</th>
                 <th scope="col">Created</th>
               </tr>
             </thead>
@@ -131,7 +132,7 @@ export function RequestsPage() {
                   </td>
                   <td className="num">{r.items.length}</td>
                   <td>
-                    <StatusChip status={r.status} />
+                    <RequestOutcome r={r} />
                     <ExpiryNote expiresAt={r.expires_at} />
                   </td>
                   <td className="nowrap">{fmtDate(r.created_at)}</td>

@@ -102,7 +102,7 @@ describe('request form preflight', () => {
     answer({}, 'pending', 101)
     renderForm(NODE)
     const c = await card()
-    expect(c).toHaveClass('tone-info')
+    expect(c).toHaveClass('tone-neutral')
     expect(within(c).getByRole('link', { name: 'request #101' })).toHaveAttribute('href', '/requests/101')
   })
 

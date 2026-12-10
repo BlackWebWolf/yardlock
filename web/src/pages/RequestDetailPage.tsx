@@ -14,6 +14,7 @@ import { useMe } from '../api/me'
 import { DecisionDialog } from '../components/DecisionDialog'
 import { FeedTags, KindBadge } from '../components/KindBadge'
 import { QUEUE_CHANGED } from '../components/Layout'
+import { RequestOutcome } from '../components/RequestOutcome'
 import { ScanEvidence } from '../components/ScanEvidence'
 import { ScanDrawer } from '../components/ScanDrawer'
 import { humanVersion, shortDigest } from '../components/VersionBits'
@@ -22,7 +23,7 @@ import { ErrorState } from '../components/ui/ErrorState'
 import { Icon, type IconName } from '../components/ui/Icon'
 import { PageHeader } from '../components/ui/PageHeader'
 import { Skeleton } from '../components/ui/Skeleton'
-import { StatusChip, statusIcon, statusTone, type Tone } from '../components/ui/StatusChip'
+import { humanize, StatusChip, statusIcon, statusTone, type Tone } from '../components/ui/StatusChip'
 import { Toast } from '../components/ui/Toast'
 import { canDecide, isOwn, promotionTargets } from '../lib/requests'
 import { fmtDate } from '../lib/time'
@@ -30,7 +31,6 @@ import { fmtDate } from '../lib/time'
 type TlEvent = { at: string; key: string; icon: IconName; tone?: Tone; body: ReactNode }
 
 const DECIDED: Record<string, string> = { approve: 'approved', reject: 'rejected', revoke: 'revoked', promotion: 'promoted' }
-const DECISION_STATUS: Record<string, string> = { approve: 'approved', reject: 'rejected', revoke: 'revoked', promotion: 'approved' }
 
 function timeline(req: RequestDetail): TlEvent[] {
   const label = (vid: number) => {
@@ -56,12 +56,11 @@ function timeline(req: RequestDetail): TlEvent[] {
     })
   }
   for (const d of req.decisions ?? []) {
-    const status = DECISION_STATUS[d.kind] ?? d.kind
     events.push({
       at: d.decided_at,
       key: `decision-${d.id}`,
-      icon: statusIcon(status),
-      tone: statusTone(status),
+      icon: statusIcon(d.kind),
+      tone: statusTone(d.kind),
       body: (
         <>
           {who(d.decider)} {DECIDED[d.kind] ?? d.kind} {label(d.version_id)}
@@ -173,7 +172,7 @@ export function RequestDetailPage() {
         title={`Request #${req.id}`}
         meta={
           <>
-            <StatusChip status={req.status} />
+            <RequestOutcome r={req} />
             <KindBadge kind={req.kind} />
             <span className="muted small">
               by {req.requester.display ?? req.requester.subject}
@@ -226,11 +225,13 @@ export function RequestDetailPage() {
                           {v.digest && <span className="cell-sub mono" title={v.digest}>{shortDigest(v.digest)}</span>}
                         </td>
                         <td>
-                          <StatusChip status={it.status} />
-                          {it.status === 'approved' && v.state !== 'approved' && (
-                            <span className="cell-sub">
-                              version now <StatusChip status={v.state} />
-                            </span>
+                          {it.status === 'approved' && v.state !== 'approved' ? (
+                            <>
+                              <StatusChip status={v.state} label={`version now ${humanize(v.state)}`} />
+                              <span className="cell-sub">approved earlier</span>
+                            </>
+                          ) : (
+                            <StatusChip status={it.status} />
                           )}
                         </td>
                         <td>
@@ -332,10 +333,12 @@ export function RequestDetailPage() {
 
         <aside className="detail-side card card-pad" aria-label="Request details">
           <dl className="meta">
-            <dt>Status</dt>
+            <dt>Outcome</dt>
             <dd data-testid="request-status">
-              <StatusChip status={req.status} />
+              <RequestOutcome r={req} />
             </dd>
+            <dt>Stage</dt>
+            <dd data-testid="request-stage">{humanize(req.status)}</dd>
             <dt>Requester</dt>
             <dd>
               {req.requester.display ?? req.requester.subject}

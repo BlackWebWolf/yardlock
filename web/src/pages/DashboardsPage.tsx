@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { blockedStats, expiringStats, failedScans, listRequests, type Version } from '../api/client'
 import { FeedTags, KindBadge } from '../components/KindBadge'
 import { packagePath } from '../components/PackageSearch'
+import { RequestOutcome } from '../components/RequestOutcome'
 import { BarChart, DailyColumns } from '../components/ui/Charts'
 import { EmptyState } from '../components/ui/EmptyState'
 import { ErrorState } from '../components/ui/ErrorState'
@@ -287,7 +288,7 @@ export function DashboardsPage() {
                 <tr>
                   <th scope="col">Request</th>
                   <th scope="col">Requester</th>
-                  <th scope="col">Status</th>
+                  <th scope="col">Outcome</th>
                   <th scope="col">Feeds</th>
                   <th scope="col" className="num">
                     Items
@@ -303,7 +304,7 @@ export function DashboardsPage() {
                     </th>
                     <td>{r.requester.display ?? r.requester.subject}</td>
                     <td>
-                      <StatusChip status={r.status} />
+                      <RequestOutcome r={r} />
                     </td>
                     <td>
                       <FeedTags feeds={r.feeds} />

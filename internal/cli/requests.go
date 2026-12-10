@@ -78,7 +78,7 @@ func runRequest(ctx context.Context, r *runner, pos []string) error {
 		tw := newTable(r.out)
 		row(tw, "REQUEST", "ITEMS", "FEEDS", "STATUS", "LINK")
 		for _, rq := range created {
-			row(tw, rq.ID, len(rq.Items), strings.Join(rq.Feeds, ","), rq.Status, r.link(rq.ID))
+			row(tw, rq.ID, len(rq.Items), strings.Join(rq.Feeds, ","), rq.outcome(), r.link(rq.ID))
 		}
 		_ = tw.Flush()
 	}
@@ -102,7 +102,7 @@ var statusSpec = spec{
 		if r.o.json {
 			return r.printJSON(raw)
 		}
-		_, _ = fmt.Fprintf(r.out, "Request %d  %s  feeds=%s  requester=%s\n", rq.ID, rq.Status, strings.Join(rq.Feeds, ","), rq.Requester.Subject)
+		_, _ = fmt.Fprintf(r.out, "Request %d  %s  feeds=%s  requester=%s\n", rq.ID, rq.outcome(), strings.Join(rq.Feeds, ","), rq.Requester.Subject)
 		if rq.Reason != "" {
 			_, _ = fmt.Fprintf(r.out, "Reason: %s\n", rq.Reason)
 		}
@@ -179,7 +179,7 @@ func decideSpec(kind, summary string) spec {
 			if r.o.json {
 				return r.printJSON(raw)
 			}
-			_, _ = fmt.Fprintf(r.out, "Request %d  %s\n\n", rq.ID, rq.Status)
+			_, _ = fmt.Fprintf(r.out, "Request %d  %s\n\n", rq.ID, rq.outcome())
 			r.printItems(rq)
 			return nil
 		}}

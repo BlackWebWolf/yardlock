@@ -41,8 +41,37 @@ describe('RequestDetailPage', () => {
     renderAs('bob', 92)
     const items = await screen.findByRole('table', { name: 'Items of request 92' })
     const r = within(items).getAllByRole('row')[1]
-    expect(r).toHaveTextContent('approved')
+    expect(r).toHaveTextContent('approved earlier')
     expect(r).toHaveTextContent('version now revoked')
+    expect(r.querySelector('.tone-ok')).toBeNull()
+    expect(screen.getByTestId('request-status')).toHaveTextContent('revoked')
+  })
+
+  it('shows a rejected request as rejected, never green', async () => {
+    renderAs('bob', 93)
+    await screen.findByRole('heading', { name: 'Request #93' })
+    const status = screen.getByTestId('request-status')
+    expect(status).toHaveTextContent('rejected')
+    expect(status.querySelector('.chip')).toHaveClass('tone-danger')
+    expect(screen.getByTestId('request-stage')).toHaveTextContent('decided')
+    expect(document.querySelector('.tone-ok')).toBeNull()
+    const key = screen.getByText('key ed25519:4796b7e1')
+    expect(key).toHaveAttribute('title', expect.stringMatching(/^ed25519:4796b7e1[0-9a-f]{56}$/))
+    expect(screen.getByText('Signed, verified')).not.toHaveClass('tone-ok')
+  })
+
+  it('shows a mixed request as partly approved', async () => {
+    renderAs('bob', 94)
+    await screen.findByRole('heading', { name: 'Request #94' })
+    const status = screen.getByTestId('request-status')
+    expect(status).toHaveTextContent('partly approved: 1 of 3')
+    expect(status.querySelector('.chip')).toHaveClass('tone-warn')
+  })
+
+  it('shows an approved request in green', async () => {
+    renderAs('bob', 91)
+    await screen.findByRole('heading', { name: 'Request #91' })
+    expect(screen.getByTestId('request-status').querySelector('.chip')).toHaveClass('tone-ok')
   })
 
   it('offers decide to approvers but never on their own request', async () => {
