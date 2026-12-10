@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const HOST = 'yardlock.localhost:8443';
+const HOST = process.env.YARDLOCK_LOCAL_HOSTPORT;
 const BASE = `https://${HOST}`;
 const TF = { name: 'hashicorp/null', ok: '3.2.4', blocked: '3.2.3' };
 const NPM = { name: 'is-number', ok: '7.0.0', blocked: '6.0.0' };
@@ -138,7 +138,7 @@ async function until(what, fn) {
   }
 }
 
-const requestURL = (text) => (text.match(/https:\/\/yardlock\.localhost:8443\/requests\/new\?[^\s"'<>;]+/) || [])[0];
+const requestURL = (text) => (text.match(new RegExp(`${BASE.replace(/[.]/g, '\\.')}/requests/new\\?[^\\s"'<>;]+`)) || [])[0];
 
 async function main() {
   for (const [user, group] of [['alice', 'developers'], ['bob', 'sandbox-approvers'], ['carol', 'prod-approvers'], ['dana', 'revokers'], ['eve', 'admins']]) {

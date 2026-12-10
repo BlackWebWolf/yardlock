@@ -6,10 +6,10 @@ out=$(mktemp)
 trap 'rm -f "$out"' EXIT
 rc=0
 hostcurl -fsS -o /dev/null "$PUBLIC_URL/readyz" || { echo "stack not ready; run make local-up" >&2; exit 1; }
-hostcurl -fsS "$PUBLIC_URL/auth/login" -o /dev/null -w '%{http_code} %{redirect_url}\n' | grep -q '^302 https://yardlock.localhost:8443/idp/authorize' &&
+hostcurl -fsS "$PUBLIC_URL/auth/login" -o /dev/null -w '%{http_code} %{redirect_url}\n' | grep -q "^302 $PUBLIC_URL/idp/authorize" &&
 	ui_login=PASS || { ui_login=FAIL; rc=1; }
 
-dc exec -T clients node /smoke/client.mjs >"$out" || rc=1
+dc exec -T -e "YARDLOCK_LOCAL_HOSTPORT=$PUBLIC_HOSTPORT" clients node /smoke/client.mjs >"$out" || rc=1
 
 anchor=$(dc --profile tools run --rm -T audit audit anchor 2>&1) && anchor_ok=PASS || { anchor_ok=FAIL; rc=1; }
 verify=$(dc --profile tools run --rm -T audit audit verify --anchors 2>&1) && verify_ok=PASS || { verify_ok=FAIL; rc=1; }

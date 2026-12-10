@@ -3,10 +3,34 @@ set -euo pipefail
 
 LOCAL_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO_DIR=$(cd "$LOCAL_DIR/../.." && pwd)
-STATE_DIR="$LOCAL_DIR/.state"
-PROJECT=yardlock-local
+STATE_DIR="${YARDLOCK_LOCAL_STATE_DIR:-$LOCAL_DIR/.state}"
+PROJECT="${YARDLOCK_LOCAL_PROJECT:-yardlock-local}"
 SECRETS_VOLUME="${PROJECT}_secrets"
-PUBLIC_URL=https://yardlock.localhost:8443
+# Host name and public port are chosen once (env, else the saved choice, else the default) and saved in .state/.
+# LOCAL_PORT is what Caddy listens on and the Mac publishes; PUBLIC_PORT is the port in the URLs clients use
+# (443 behind a tunnel, which leaves it out of the URL).
+saved() { [ -s "$STATE_DIR/$1" ] && cat "$STATE_DIR/$1" || true; }
+LOCAL_PORT="${YARDLOCK_LOCAL_PORT:-8443}"
+LOCAL_HOST="${YARDLOCK_LOCAL_HOST:-$(saved hostname)}"
+LOCAL_HOST="${LOCAL_HOST:-yardlock.localhost}"
+PUBLIC_PORT="${YARDLOCK_LOCAL_PUBLIC_PORT:-$(saved public_port)}"
+PUBLIC_PORT="${PUBLIC_PORT:-$LOCAL_PORT}"
+case "$LOCAL_HOST" in
+*[!a-z0-9.-]* | .* | *. | *..* | "") echo "invalid YARDLOCK_LOCAL_HOST: $LOCAL_HOST (lowercase DNS name expected)" >&2; exit 1 ;;
+esac
+case "$PUBLIC_PORT$LOCAL_PORT" in *[!0-9]*) echo "ports must be numbers" >&2; exit 1 ;; esac
+if [ "$PUBLIC_PORT" = 443 ]; then PUBLIC_HOSTPORT="$LOCAL_HOST"; else PUBLIC_HOSTPORT="$LOCAL_HOST:$PUBLIC_PORT"; fi
+PUBLIC_URL="https://$PUBLIC_HOSTPORT"
+# Caddy answers on the public port too (containers reach it by name), plus the published one when they differ.
+CADDY_SITE="https://$PUBLIC_HOSTPORT"
+CADDY_S3_SITE="https://s3.$PUBLIC_HOSTPORT"
+if [ "$PUBLIC_PORT" != "$LOCAL_PORT" ]; then
+	CADDY_SITE="$CADDY_SITE, https://$LOCAL_HOST:$LOCAL_PORT"
+	CADDY_S3_SITE="$CADDY_S3_SITE, https://s3.$LOCAL_HOST:$LOCAL_PORT"
+fi
+export YARDLOCK_LOCAL_HOST="$LOCAL_HOST" YARDLOCK_LOCAL_PORT="$LOCAL_PORT" YARDLOCK_LOCAL_PUBLIC_PORT="$PUBLIC_PORT" \
+	YARDLOCK_PUBLIC_HOSTPORT="$PUBLIC_HOSTPORT" YARDLOCK_CADDY_SITE="$CADDY_SITE" YARDLOCK_CADDY_S3_SITE="$CADDY_S3_SITE" YARDLOCK_LOCAL_PROJECT="$PROJECT" \
+	YARDLOCK_LOCAL_STATE_DIR="$STATE_DIR"
 # Utility image for volume chores: already pinned for the database, so nothing extra is pulled.
 UTIL_IMAGE=postgres:16-alpine@sha256:a0aa83bb6b608d6d3471e79745b6be0fd25f09d1ae6a2ad87bb4b0074816ffbf
 
@@ -14,12 +38,34 @@ if [ -z "${DOCKER_HOST:-}" ] && [ -S "$HOME/.colima/default/docker.sock" ]; then
 	export DOCKER_HOST="unix://$HOME/.colima/default/docker.sock"
 fi
 
-dc() { docker compose -f "$LOCAL_DIR/compose.yaml" "$@"; }
+dc() { docker compose -p "$PROJECT" -f "$LOCAL_DIR/compose.yaml" "$@"; }
 
 log() { printf '==> %s\n' "$*" >&2; }
 
 # curl from the Mac against the stack, trusting only the local CA.
-hostcurl() { curl --cacert "$STATE_DIR/ca.crt" --resolve yardlock.localhost:8443:127.0.0.1 "$@"; }
+hostcurl() {
+	curl --cacert "$STATE_DIR/ca.crt" --connect-to "$LOCAL_HOST:$PUBLIC_PORT:127.0.0.1:$LOCAL_PORT" \
+		--connect-to "s3.$LOCAL_HOST:$PUBLIC_PORT:127.0.0.1:$LOCAL_PORT" "$@"
+}
+
+# check_host_resolution: the browser and docker daemon resolve the name through /etc/hosts; never edited here.
+check_host_resolution() {
+	[ "${YARDLOCK_LOCAL_SKIP_HOST_CHECK:-}" = 1 ] && return 0
+	local n
+	for n in "$LOCAL_HOST" "s3.$LOCAL_HOST"; do
+		if ! dscacheutil -q host -a name "$n" 2>/dev/null | grep -q '^ip_address: 127\.0\.0\.1$' &&
+			! getent hosts "$n" 2>/dev/null | grep -q '^127\.0\.0\.1 '; then
+			{
+				echo "$n does not resolve to 127.0.0.1 on this machine. Add this line to /etc/hosts and run again:"
+				echo
+				echo "127.0.0.1 $LOCAL_HOST s3.$LOCAL_HOST"
+				echo
+				echo "(YARDLOCK_LOCAL_SKIP_HOST_CHECK=1 skips this check, e.g. in CI.)"
+			} >&2
+			exit 1
+		fi
+	done
+}
 
 ensure_secrets_volume() {
 	if ! docker volume inspect "$SECRETS_VOLUME" >/dev/null 2>&1; then

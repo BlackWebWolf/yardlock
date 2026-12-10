@@ -1,6 +1,6 @@
 # Local Yardlock stack (docs/runbooks/local.md). Start with `make local-up`, which builds the images,
 # generates secrets into the `secrets` volume and exports Caddy's root certificate before starting the app.
-name: yardlock-local
+name: ${YARDLOCK_LOCAL_PROJECT:-yardlock-local}
 
 x-limits: &small
   deploy: {resources: {limits: {memory: 128m}}}
@@ -9,7 +9,7 @@ x-common-env: &common-env
   YARDLOCK_LOG_LEVEL: info
   YARDLOCK_BLOB_BACKEND: s3
   YARDLOCK_S3_BUCKET: yardlock
-  YARDLOCK_S3_ENDPOINT: https://s3.yardlock.localhost:8443
+  YARDLOCK_S3_ENDPOINT: https://s3.${YARDLOCK_PUBLIC_HOSTPORT:-yardlock.localhost:8443}
   YARDLOCK_S3_REGION: us-east-1
   YARDLOCK_S3_PATH_STYLE: "true"
   AWS_SHARED_CREDENTIALS_FILE: /run/secrets/yardlock/aws-credentials
@@ -20,7 +20,7 @@ x-common-env: &common-env
 
 x-app-env: &app-env
   <<: *common-env
-  YARDLOCK_PUBLIC_URL: https://yardlock.localhost:8443
+  YARDLOCK_PUBLIC_URL: https://${YARDLOCK_PUBLIC_HOSTPORT:-yardlock.localhost:8443}
   YARDLOCK_POLICY_FILE: /etc/yardlock/policy.yaml
   YARDLOCK_FEEDS_FILE: /etc/yardlock/feeds.yaml
   YARDLOCK_NPM_KEYS_FILE: /etc/yardlock/npm-keys.json
@@ -89,7 +89,10 @@ services:
 
   caddy:
     image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
-    ports: ["127.0.0.1:8443:8443"]
+    ports: ["127.0.0.1:${YARDLOCK_LOCAL_PORT:-8443}:${YARDLOCK_LOCAL_PORT:-8443}"]
+    environment:
+      YARDLOCK_CADDY_SITE: "${YARDLOCK_CADDY_SITE:-https://yardlock.localhost:8443}"
+      YARDLOCK_CADDY_S3_SITE: "${YARDLOCK_CADDY_S3_SITE:-https://s3.yardlock.localhost:8443}"
     volumes:
       - {type: bind, source: ./Caddyfile, target: /etc/caddy/Caddyfile, read_only: true}
       - caddy_data:/data
@@ -99,8 +102,8 @@ services:
       interval: 2s
       retries: 30
     networks:
-      backend: {aliases: [yardlock.localhost, s3.yardlock.localhost]}
-      clients: {aliases: [yardlock.localhost, s3.yardlock.localhost]}
+      backend: {aliases: ["${YARDLOCK_LOCAL_HOST:-yardlock.localhost}", "s3.${YARDLOCK_LOCAL_HOST:-yardlock.localhost}"]}
+      clients: {aliases: ["${YARDLOCK_LOCAL_HOST:-yardlock.localhost}", "s3.${YARDLOCK_LOCAL_HOST:-yardlock.localhost}"]}
     restart: unless-stopped
     deploy: {resources: {limits: {memory: 96m}}}
 
@@ -125,12 +128,12 @@ services:
     image: yardlock:local
     command: ["serve"]
     # .state/auth.env (optional) adds sign-in providers, e.g. Google: docs/runbooks/google-sign-in.md.
-    env_file: [{path: .state/public.env, required: false}, {path: .state/auth.env, required: false}]
+    env_file: [{path: "${YARDLOCK_LOCAL_STATE_DIR:-./.state}/public.env", required: false}, {path: "${YARDLOCK_LOCAL_STATE_DIR:-./.state}/auth.env", required: false}]
     environment:
       <<: *app-env
       YARDLOCK_DATABASE_DSN_GATEWAY_FILE: /run/secrets/yardlock/dsn
       YARDLOCK_WEB_DIR: /usr/local/share/yardlock/web
-      YARDLOCK_OIDC_ISSUER: https://yardlock.localhost:8443/idp
+      YARDLOCK_OIDC_ISSUER: https://${YARDLOCK_PUBLIC_HOSTPORT:-yardlock.localhost:8443}/idp
       YARDLOCK_OIDC_CLIENT_ID: yardlock-local
       YARDLOCK_OIDC_CLIENT_SECRET_FILE: /run/secrets/yardlock/oidc-client-secret
       YARDLOCK_OIDC_DISPLAY_NAME: Dev IdP
@@ -143,7 +146,7 @@ services:
       - {type: bind, source: ../../examples/policy/standard.yaml, target: /etc/yardlock/policy.yaml, read_only: true}
       - {type: bind, source: ./feeds.yaml, target: /etc/yardlock/feeds.yaml, read_only: true}
       - {type: bind, source: ./npm-keys.json, target: /etc/yardlock/npm-keys.json, read_only: true}
-      - {type: bind, source: ./.state/auth, target: /etc/yardlock/auth, read_only: true, bind: {create_host_path: true}}
+      - {type: bind, source: "${YARDLOCK_LOCAL_STATE_DIR:-./.state}/auth", target: /etc/yardlock/auth, read_only: true, bind: {create_host_path: true}}
       - {type: volume, source: secrets, target: /run/yardlock-ca, read_only: true, volume: {subpath: ca}}
       - {type: volume, source: secrets, target: /run/secrets/yardlock, read_only: true, volume: {subpath: gateway}}
     tmpfs: ["/tmp:size=256m,uid=65532,gid=65532"]
@@ -160,7 +163,7 @@ services:
   jobs:
     image: yardlock:local
     command: ["worker", "--role=jobs"]
-    env_file: [{path: .state/public.env, required: false}]
+    env_file: [{path: "${YARDLOCK_LOCAL_STATE_DIR:-./.state}/public.env", required: false}]
     environment:
       <<: *app-env
       YARDLOCK_DATABASE_DSN_JOBS_FILE: /run/secrets/yardlock/dsn
@@ -209,7 +212,7 @@ services:
     image: yardlock:local
     command: ["audit", "anchor"]
     profiles: [tools]
-    env_file: [{path: .state/public.env, required: false}]
+    env_file: [{path: "${YARDLOCK_LOCAL_STATE_DIR:-./.state}/public.env", required: false}]
     environment:
       <<: *common-env
       YARDLOCK_DATABASE_DSN_AUDIT_FILE: /run/secrets/yardlock/dsn
