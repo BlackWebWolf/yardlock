@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"maps"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"regexp"
@@ -77,7 +78,9 @@ type Config struct {
 	AuthProviders     []AuthProvider
 	AuthProvidersFile string
 	// AdminGroups may end any user's sessions and assign groups.
-	AdminGroups     []string
+	AdminGroups []string
+	// TrustedProxies are the proxies (CIDRs) whose X-Forwarded-For names the client for per-IP sign-in limits.
+	TrustedProxies  []netip.Prefix
 	ShutdownTimeout time.Duration
 	RequestTimeout  time.Duration
 	// APITokensFile lists hashed static API tokens (JSON); the store is in memory.
@@ -387,6 +390,19 @@ func load(l *loader) (Config, error) {
 		}
 	}
 	l.loadAuthProviders(&c)
+	for _, v := range list(l.str("TRUSTED_PROXIES", "")) {
+		pfx, err := netip.ParsePrefix(v)
+		if err != nil {
+			if a, aerr := netip.ParseAddr(v); aerr == nil {
+				pfx, err = a.Prefix(a.BitLen())
+			}
+		}
+		if err != nil {
+			l.errorf("%sTRUSTED_PROXIES: %q is not a CIDR or address", prefix, v)
+			continue
+		}
+		c.TrustedProxies = append(c.TrustedProxies, pfx.Masked())
+	}
 	if err := c.LogLevel.UnmarshalText([]byte(l.str("LOG_LEVEL", "info"))); err != nil {
 		l.errorf("%sLOG_LEVEL: %w", prefix, err)
 	}

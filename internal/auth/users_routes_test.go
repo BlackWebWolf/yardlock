@@ -117,7 +117,7 @@ func (h *usersHarness) session(t *testing.T, sub, email string, groups ...string
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.g.dir.Seen(t.Context(), UserSeen{Provider: "google", Subject: p.Subject, Email: email, EmailVerified: true, At: h.g.clock.now()}); err != nil {
+	if err := h.g.dir.Seen(t.Context(), UserSeen{Provider: "google", Subject: p.Subject, Email: email, EmailVerified: true, At: h.g.clock.now()}); err != nil {
 		t.Fatal(err)
 	}
 	return v
@@ -251,7 +251,7 @@ func TestUsersAPIGuardrails(t *testing.T) {
 			}
 		})
 	}
-	if evs, _ := h.g.dir.Events(t.Context(), "google", "eve@example.com", 10); len(evs) != 0 {
+	if evs, _ := h.g.dir.Events(t.Context(), "google", "eve@example.com", "idp:google:eve", 10); len(evs) != 0 {
 		t.Fatalf("refused change audited: %v", evs)
 	}
 }
@@ -275,8 +275,8 @@ func TestUsersAPIRemovalEndsAccessAtOnce(t *testing.T) {
 	if err != nil || slices.Contains(p.Groups, "prod-approvers") {
 		t.Fatalf("bob after removal: %v %v", err, p.Groups)
 	}
-	evs, _ := h.g.dir.Events(t.Context(), "google", "bob@example.com", 10)
-	if len(evs) != 2 || evs[0].Action != AuditGroupRemove || evs[0].Data["sessions"] != 1 {
+	evs, _ := h.g.dir.Events(t.Context(), "google", "bob@example.com", "idp:google:bob", 10)
+	if len(evs) != 2 || evs[0].Action != AuditGroupRemove || evs[0].Data["sessions"] != int64(1) {
 		t.Fatalf("events %+v", evs)
 	}
 }

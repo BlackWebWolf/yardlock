@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/BlackWebWolf/yardlock/internal/auth"
 	"github.com/BlackWebWolf/yardlock/internal/config"
@@ -28,6 +29,7 @@ func buildAuth(ctx context.Context, cfg config.Config, log *slog.Logger, d authD
 	rt := &auth.Routes{
 		Auth: a, PublicOrigin: cfg.PublicURL, AdminGroups: cfg.AdminGroups, ApproverFeeds: d.approverFeeds,
 		RevokerGroups: cfg.RevokerGroups, Directory: d.directory, KnownGroups: knownGroups(cfg, d.approverGroups),
+		TrustedProxies: cfg.TrustedProxies,
 	}
 
 	if cfg.CIJWTIssuer != "" {
@@ -49,8 +51,9 @@ func buildAuth(ctx context.Context, cfg config.Config, log *slog.Logger, d authD
 	sm.Secure = strings.HasPrefix(cfg.PublicURL, "https://")
 	sm.IdleTimeout, sm.RecheckEvery, sm.Logger = cfg.SessionIdleTimeout, cfg.SessionGroupRecheck, log
 	a.Sessions, rt.Sessions = sm, sm
+	requests := auth.NewRateLimiter(30, time.Minute)
 	for _, p := range cfg.AuthProviders {
-		l, err := newLogin(ctx, cfg, p, sm, d.directory, log)
+		l, err := newLogin(ctx, cfg, p, sm, d.directory, requests, log)
 		if err != nil {
 			return nil, fmt.Errorf("auth provider %s: %w", p.ID, err)
 		}
@@ -59,11 +62,12 @@ func buildAuth(ctx context.Context, cfg config.Config, log *slog.Logger, d authD
 	return rt, nil
 }
 
-func newLogin(ctx context.Context, cfg config.Config, p config.AuthProvider, sm *auth.SessionManager, dir auth.Directory, log *slog.Logger) (*auth.OIDCLogin, error) {
+func newLogin(ctx context.Context, cfg config.Config, p config.AuthProvider, sm *auth.SessionManager, dir auth.Directory, requests *auth.RateLimiter, log *slog.Logger) (*auth.OIDCLogin, error) {
 	oc := auth.OIDCConfig{
 		ID: p.ID, Name: p.Name, Kind: p.Kind, Issuer: p.Issuer, ClientID: p.ClientID, ClientSecret: p.ClientSecret,
 		RedirectURL: cfg.PublicURL + "/auth/callback", GroupsClaim: p.GroupsClaim, Scopes: p.Scopes,
-		AllowedHostedDomains: p.AllowedHostedDomains, RequireGroup: p.RequireGroup, Sessions: sm, Logger: log,
+		AllowedHostedDomains: p.AllowedHostedDomains, AllowAnyAccount: p.AllowAnyAccount, AllowedEmails: p.AllowedEmails,
+		RequireGroup: p.RequireGroup, RequestLimit: requests, Sessions: sm, Logger: log,
 	}
 	if dir != nil {
 		oc.Directory = dir

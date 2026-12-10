@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
+	"time"
 
 	"github.com/BlackWebWolf/yardlock/internal/core"
 )
@@ -96,6 +98,10 @@ type Routes struct {
 	ApproverFeeds func(ctx context.Context, p core.Principal) ([]string, error)
 	// RevokerGroups may revoke in any feed (F23); /me reports membership as "revoker".
 	RevokerGroups []string
+	// CallbackLimit bounds /auth/callback per client IP (default 20 per minute); TrustedProxies are the
+	// proxies whose X-Forwarded-For names the client.
+	CallbackLimit  *RateLimiter
+	TrustedProxies []netip.Prefix
 }
 
 func method(m string, h http.HandlerFunc) http.Handler {
@@ -122,7 +128,12 @@ func (rt *Routes) Mount(r core.Router) {
 	r.Handle("/auth/providers", method(http.MethodGet, rt.Logins.Providers))
 	if len(rt.Logins) > 0 {
 		r.Handle("/auth/login", method(http.MethodGet, rt.Logins.Login))
-		r.Handle("/auth/callback", method(http.MethodGet, rt.Logins.Callback))
+		limit := rt.CallbackLimit
+		if limit == nil {
+			limit = NewRateLimiter(20, time.Minute)
+		}
+		r.Handle("/auth/callback", CallbackLimit(limit, rt.TrustedProxies, method(http.MethodGet, rt.Logins.Callback)))
+		r.Handle("/auth/pending", method(http.MethodGet, rt.pending))
 	}
 	logout := method(http.MethodPost, rt.logout)
 	if rt.Sessions != nil {

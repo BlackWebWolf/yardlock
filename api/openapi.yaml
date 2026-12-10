@@ -117,7 +117,8 @@ paths:
       tags: [session]
       operationId: listUsers
       description: >-
-        Users seen at sign-in plus pending (pre-assigned, never signed in) emails, with their effective groups
+        Users seen at sign-in, users granted groups who have not signed in since, and unbound email
+        pre-assignments (pending), with their effective groups
         and each group's source: idp (ID token / userinfo claim or Google Workspace), static (mapping file) or
         assigned (this API). IdP and static groups are those of the last sign-in or re-check. Requires one of
         YARDLOCK_ADMIN_GROUPS (403 otherwise).
@@ -139,10 +140,13 @@ paths:
     get:
       tags: [session]
       operationId: listUserEvents
-      description: Group assignment audit events of one user (provider + email), newest first, at most 100. Admins only.
+      description: >-
+        Group assignment and access-request audit events of one user, newest first, at most 100: those recorded
+        under the email and, when subject is given, under the identity. Admins only.
       parameters:
         - { name: provider, in: query, required: true, schema: { type: string } }
-        - { name: email, in: query, required: true, schema: { type: string } }
+        - { name: email, in: query, description: Required unless subject is given., schema: { type: string } }
+        - { name: subject, in: query, schema: { type: string, maxLength: 512 } }
       responses:
         '200':
           description: Audit trail
@@ -163,8 +167,11 @@ paths:
       tags: [session]
       operationId: assignGroup
       description: >-
-        Assigns a group to the user with this provider and verified email, also before their first sign-in.
-        Applies at the user's next sign-in or group re-check (at most YARDLOCK_SESSION_GROUP_RECHECK). Only group
+        Assigns a group to an identity: the given subject, else the one identity of this provider that signed in
+        with this verified email (409 ambiguous_email when several did), else an email pre-assignment that binds
+        to the first identity signing in with that verified email. Assignments follow the identity afterwards,
+        not its email. Applies at the user's next sign-in or group re-check (at most
+        YARDLOCK_SESSION_GROUP_RECHECK). Only group
         names the configuration uses (feed approver groups, revoker, CI, audit groups) may be assigned; admin
         groups never (403 group_not_assignable); admins cannot change their own groups (409 self_assignment).
         Idempotent. Audited as user.group_assign (hash-chained). Admins only.
@@ -194,7 +201,8 @@ paths:
       description: >-
         Removes an assigned group. Takes effect at once: the group is dropped from the user's live sessions and
         their group re-check is forced on the next request. Groups from the IdP or the static file cannot be
-        removed here (404). Same guardrails as assign. Audited as user.group_remove. Admins only.
+        removed here (404). Without a subject the email names the unbound pre-assignment, else its one
+        signed-in identity. Same guardrails as assign. Audited as user.group_remove. Admins only.
       parameters:
         - $ref: '#/components/parameters/CSRF'
       requestBody:
@@ -208,6 +216,79 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AdminUserResult' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /admin/users/access-requests:
+    get:
+      tags: [session]
+      operationId: listAccessRequests
+      description: >-
+        Sign-ins refused because the user had no group (provider requires one), latest attempt first, at most
+        200; dismissed requests are not listed. At most 500 are kept: beyond that dismissed, then the oldest
+        requests are dropped. Nobody is notified. Admins only.
+      responses:
+        '200':
+          description: Waiting for access
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [requests]
+                properties:
+                  requests: { type: array, items: { $ref: '#/components/schemas/AccessRequest' } }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /admin/users/access-requests/grant:
+    post:
+      tags: [session]
+      operationId: grantAccess
+      description: >-
+        Assigns a group to the identity (provider + subject) of an open access request and closes the request;
+        the user gets a session at their next sign-in. Same guardrails as assign. Audited as user.group_assign
+        with data.access_request = true. 404 when no open request exists. Admins only.
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccessGrant' }
+      responses:
+        '200':
+          description: The user after the change
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminUserResult' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /admin/users/access-requests/dismiss:
+    post:
+      tags: [session]
+      operationId: dismissAccess
+      description: >-
+        Hides an open access request; later attempts by the same identity are counted but stay hidden. Audited
+        as user.access_dismiss. Admins only.
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccessDismiss' }
+      responses:
+        '204': { description: Dismissed }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
@@ -245,7 +326,8 @@ paths:
       description: >-
         Starts the OIDC authorization-code flow (PKCE, state, nonce and the provider in a short-lived HttpOnly
         cookie) and redirects to the provider. `return_to` is kept in that cookie and used after the callback.
-        Google providers ask for access_type=offline and prompt=consent (refresh token) instead of offline_access.
+        Google providers ask for the scopes openid, email and profile with access_type=offline and prompt=consent
+        (refresh token) instead of offline_access.
       parameters:
         - name: provider
           in: query
@@ -271,10 +353,12 @@ paths:
       operationId: loginCallback
       security: []
       description: >-
-        OIDC redirect URI of every provider. Verifies state, PKCE and nonce (and for Google the hosted domain and
-        a verified email), sets the session cookie and redirects to return_to. A refused sign-in redirects to
-        `/?login_error=<code>` with code login_failed, domain_not_allowed, email_not_verified, no_groups
-        (provider requires a group and the user has none) or idp_unavailable; details are only logged.
+        OIDC redirect URI of every provider. Verifies state, PKCE and nonce (and for Google the hosted domain unless
+        allow_any_account, and a verified email; allowed_emails when set), sets the session cookie and redirects to
+        return_to. A refused sign-in redirects to `/?login_error=<code>` with code login_failed,
+        domain_not_allowed, email_not_verified, no_groups (provider requires a group and the user has none: no
+        session; an access request is recorded and a short-lived cookie lets /auth/pending show the email),
+        rate_limited (too many callbacks from this client IP) or idp_unavailable; details are only logged.
       parameters:
         - { name: code, in: query, required: true, schema: { type: string } }
         - { name: state, in: query, required: true, schema: { type: string } }
@@ -285,6 +369,28 @@ paths:
             Location: { schema: { type: string } }
             Set-Cookie: { schema: { type: string }, description: yardlock_session (HttpOnly, Secure, SameSite=Lax) }
         '401': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /auth/pending:
+    servers: [ { url: / } ]
+    get:
+      tags: [session]
+      operationId: pendingSignIn
+      security: []
+      description: >-
+        The verified email of the sign-in this browser just completed without any group, from a signed HttpOnly
+        cookie valid 10 minutes; 404 otherwise. Says nothing else (no groups, no request state).
+      responses:
+        '200':
+          description: Signed in without access
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [email]
+                properties:
+                  email: { type: string }
+        '404': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
 
   /auth/logout:
@@ -1073,7 +1179,7 @@ components:
           enum: [not_found, already_exists, invalid, invalid_transition, not_approved,
                  digest_mismatch, self_approval, unauthenticated, forbidden, protected_ref_required,
                  conflict, upstream, internal, unavailable, version_revoked, session_expired, self_assignment,
-                 group_not_assignable]
+                 group_not_assignable, ambiguous_email]
         message: { type: string }
         request_id:
           type: string
@@ -1144,7 +1250,8 @@ components:
       additionalProperties: false
       properties:
         provider: { type: string, description: Provider id (see /auth/providers). }
-        email: { type: string, maxLength: 320, description: The user's email at that provider (case-insensitive). }
+        email: { type: string, maxLength: 320, description: "The user's email at that provider (case-insensitive); may be empty when subject is given." }
+        subject: { type: string, maxLength: 512, description: The identity to change; see the operation for how an email alone resolves. }
         group: { type: string, minLength: 1, maxLength: 256 }
         reason: { type: string, minLength: 1, maxLength: 512 }
 
@@ -1166,8 +1273,8 @@ components:
         email: { type: string }
         subject: { type: string, description: Absent when pending. }
         display: { type: string }
-        email_verified: { type: boolean, description: Assignments and static groups apply only to verified emails. }
-        pending: { type: boolean, description: Pre-assigned email that has not signed in yet. }
+        email_verified: { type: boolean, description: Static groups and email pre-assignments apply only to verified emails. }
+        pending: { type: boolean, description: "Has not signed in since being granted groups (subject set) or an unbound email pre-assignment (no subject)." }
         last_seen_at: { type: string, format: date-time, description: Last sign-in or group re-check. }
         groups: { type: array, items: { $ref: '#/components/schemas/AdminUserGroup' } }
 
@@ -1186,6 +1293,37 @@ components:
       properties:
         user: { $ref: '#/components/schemas/AdminUser' }
 
+    AccessRequest:
+      type: object
+      required: [provider, subject, first_attempt_at, last_attempt_at, attempts]
+      properties:
+        provider: { type: string }
+        subject: { type: string }
+        email: { type: string, description: Verified email; absent when the provider did not verify one. }
+        display: { type: string }
+        first_attempt_at: { type: string, format: date-time }
+        last_attempt_at: { type: string, format: date-time }
+        attempts: { type: integer, minimum: 1 }
+
+    AccessGrant:
+      type: object
+      required: [provider, subject, group, reason]
+      additionalProperties: false
+      properties:
+        provider: { type: string }
+        subject: { type: string, minLength: 1, maxLength: 512 }
+        group: { type: string, minLength: 1, maxLength: 256 }
+        reason: { type: string, minLength: 1, maxLength: 512 }
+
+    AccessDismiss:
+      type: object
+      required: [provider, subject]
+      additionalProperties: false
+      properties:
+        provider: { type: string }
+        subject: { type: string, minLength: 1, maxLength: 512 }
+        reason: { type: string, maxLength: 512 }
+
     UserEvent:
       type: object
       required: [seq, at, actor, action, data]
@@ -1193,7 +1331,7 @@ components:
         seq: { type: integer, format: int64 }
         at: { type: string, format: date-time }
         actor: { type: string }
-        action: { type: string, enum: [user.group_assign, user.group_remove] }
+        action: { type: string, enum: [user.group_assign, user.group_remove, user.access_dismiss] }
         subject: { type: string }
         data: { type: object, additionalProperties: true }
 

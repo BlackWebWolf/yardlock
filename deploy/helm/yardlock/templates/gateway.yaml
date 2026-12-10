@@ -41,6 +41,9 @@ spec:
             {{- with .Values.config.auditGroups }}
             - {name: YARDLOCK_AUDIT_GROUPS, value: {{ join "," . | quote }}}
             {{- end }}
+            {{- with .Values.config.trustedProxies }}
+            - {name: YARDLOCK_TRUSTED_PROXIES, value: {{ join "," . | quote }}}
+            {{- end }}
             {{- with .Values.config.adminGroups }}
             - {name: YARDLOCK_ADMIN_GROUPS, value: {{ join "," . | quote }}}
             {{- end }}

@@ -70,6 +70,15 @@ const SHOTS = [
     },
   },
   {
+    name: 'users-groups-grant-dialog',
+    user: 'eve',
+    path: '/admin/users',
+    act: async (p) => {
+      await p.getByRole('button', { name: 'Grant access to newcomer@gmail.com' }).click()
+      await p.getByRole('dialog').getByLabel('Group').selectOption('dev-approvers')
+    },
+  },
+  {
     name: 'users-groups-remove-dialog',
     user: 'eve',
     path: '/admin/users',

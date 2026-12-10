@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/mail"
 	"regexp"
 	"slices"
 	"strings"
@@ -21,8 +22,9 @@ const (
 )
 
 var (
-	providerIDRe = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
-	domainRe     = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$`)
+	providerIDRe   = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+	googleClientRe = regexp.MustCompile(`^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$`)
+	domainRe       = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$`)
 )
 
 // AuthProvider is one sign-in option of the UI.
@@ -34,8 +36,12 @@ type AuthProvider struct {
 	Scopes         []string
 	// GroupsClaim is read from the ID token / userinfo (oidc only; empty = no IdP groups).
 	GroupsClaim string
-	// AllowedHostedDomains are the Google Workspace domains (`hd` claim) that may sign in; required for google.
+	// AllowedHostedDomains are the Google Workspace domains (`hd` claim) that may sign in. A google provider
+	// needs these or AllowAnyAccount (any Google account with a verified email), never both.
 	AllowedHostedDomains []string
+	AllowAnyAccount      bool
+	// AllowedEmails, when set, admits only these verified emails (any kind).
+	AllowedEmails []string
 	// RequireGroup refuses sign-in (and ends sessions at re-check) without any effective group.
 	RequireGroup bool
 	// StaticGroupsFile maps emails and domains to groups (optional seed source).
@@ -63,6 +69,8 @@ type providerDoc struct {
 	ClientSecretFile     string        `yaml:"client_secret_file"`
 	Scopes               []string      `yaml:"scopes"`
 	AllowedHostedDomains []string      `yaml:"allowed_hosted_domains"`
+	AllowAnyAccount      bool          `yaml:"allow_any_account"`
+	AllowedEmails        []string      `yaml:"allowed_emails"`
 	RequireGroup         *bool         `yaml:"require_group"`
 	Groups               groupsSources `yaml:"groups"`
 }
@@ -134,7 +142,10 @@ func (d providerDoc) build(readFile func(string) ([]byte, error)) (AuthProvider,
 	}
 	p := AuthProvider{
 		ID: d.ID, Name: d.Name, Kind: d.Kind, Issuer: d.Issuer, ClientID: d.ClientID, Scopes: d.Scopes,
-		StaticGroupsFile: d.Groups.StaticFile,
+		StaticGroupsFile: d.Groups.StaticFile, AllowAnyAccount: d.AllowAnyAccount,
+	}
+	for _, e := range d.AllowedEmails {
+		p.AllowedEmails = append(p.AllowedEmails, strings.ToLower(strings.TrimSpace(e)))
 	}
 	for _, h := range d.AllowedHostedDomains {
 		p.AllowedHostedDomains = append(p.AllowedHostedDomains, strings.ToLower(strings.TrimSpace(h)))
@@ -147,6 +158,9 @@ func (d providerDoc) build(readFile func(string) ([]byte, error)) (AuthProvider,
 		return p, fmt.Errorf("client_secret_file: %w", err)
 	}
 	p.ClientSecret = strings.TrimSpace(string(s))
+	if p.ClientSecret == "" {
+		return p, fmt.Errorf("client_secret_file %s is empty", d.ClientSecretFile)
+	}
 	switch d.Kind {
 	case ProviderKindOIDC:
 		p.GroupsClaim = "groups"
@@ -170,7 +184,7 @@ func (d providerDoc) build(readFile func(string) ([]byte, error)) (AuthProvider,
 			p.Workspace = &WorkspaceGroups{CredentialsFile: w.CredentialsFile, Groups: w.Groups}
 		}
 	}
-	p.RequireGroup = d.Kind == ProviderKindGoogle
+	p.RequireGroup = d.Kind == ProviderKindGoogle || d.AllowAnyAccount
 	if d.RequireGroup != nil {
 		p.RequireGroup = *d.RequireGroup
 	}
@@ -203,8 +217,19 @@ func validateProviders(ps []AuthProvider) []error {
 				add(p, "issuer is required")
 			}
 		case ProviderKindGoogle:
-			if len(p.AllowedHostedDomains) == 0 {
-				add(p, "allowed_hosted_domains is required: without it any Google account could sign in")
+			if strings.ContainsAny(p.ClientID, "<>") {
+				add(p, "client_id %q is a placeholder: paste the client id from the Google Cloud console", p.ClientID)
+			} else if !googleClientRe.MatchString(p.ClientID) {
+				add(p, "client_id %q is not a Google OAuth client id (<number>-<id>.apps.googleusercontent.com)", p.ClientID)
+			}
+			if strings.ContainsAny(p.ClientSecret, "<>") {
+				add(p, "the client secret in client_secret_file is a placeholder (contains < or >)")
+			}
+			switch {
+			case len(p.AllowedHostedDomains) == 0 && !p.AllowAnyAccount:
+				add(p, "set allowed_hosted_domains (Workspace accounts) or allow_any_account: true (any Google account, groups decide access)")
+			case len(p.AllowedHostedDomains) > 0 && p.AllowAnyAccount:
+				add(p, "allowed_hosted_domains and allow_any_account are exclusive")
 			}
 			for _, h := range p.AllowedHostedDomains {
 				if !domainRe.MatchString(h) || h == "gmail.com" || h == "googlemail.com" {
@@ -219,6 +244,14 @@ func validateProviders(ps []AuthProvider) []error {
 			}
 		default:
 			add(p, "kind must be oidc or google, got %q", p.Kind)
+		}
+		if p.AllowAnyAccount && !p.RequireGroup {
+			add(p, "allow_any_account needs require_group: anyone could sign in without a group")
+		}
+		for _, e := range p.AllowedEmails {
+			if a, err := mail.ParseAddress(e); err != nil || a.Address != e {
+				add(p, "allowed_emails: %q is not an email address", e)
+			}
 		}
 	}
 	return errs

@@ -37,6 +37,21 @@ describe('LoginPage', () => {
     await screen.findByRole('button', { name: 'Sign in with Google' })
   })
 
+  it('names the account that signed in without access, and nothing else', async () => {
+    window.history.replaceState(null, '', '/?login_error=no_groups')
+    render(<LoginPage />)
+    expect(await screen.findByTestId('pending-email')).toHaveTextContent('Signed in as newcomer@gmail.com. An administrator must grant access')
+  })
+
+  it('falls back to the generic text when the server no longer knows the pending email', async () => {
+    server.use(http.get('*/auth/pending', () => HttpResponse.json({ code: 'not_found', message: 'x' }, { status: 404 })))
+    window.history.replaceState(null, '', '/?login_error=no_groups')
+    render(<LoginPage />)
+    await screen.findByRole('button', { name: 'Sign in with Google' })
+    expect(screen.getByRole('alert')).toHaveTextContent('An administrator must grant access; then sign in again.')
+    expect(screen.queryByTestId('pending-email')).toBeNull()
+  })
+
   it('treats unknown codes as a generic failure and shows session expiry', () => {
     window.history.replaceState(null, '', '/?login_error=<script>')
     const { unmount } = render(<LoginPage />)

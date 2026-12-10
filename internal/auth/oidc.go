@@ -37,12 +37,15 @@ const (
 	LoginEmailUnverified = "email_not_verified"
 	LoginNoGroups        = "no_groups"
 	LoginIdPUnavailable  = "idp_unavailable"
+	LoginRateLimited     = "rate_limited"
 )
 
 // LoginError refuses a sign-in (or, at re-check, ends the session) for a reason the user can act on.
 type LoginError struct {
 	Code string
 	Err  error
+	// Request is set when a verified identity signed in without any group.
+	Request *AccessRequest
 }
 
 func (e *LoginError) Error() string { return "auth: " + e.Code + ": " + e.Err.Error() }
@@ -64,10 +67,18 @@ type OIDCConfig struct {
 	// Scopes default to openid, profile, email and offline_access (oidc) or openid, profile, email (google,
 	// which issues refresh tokens for access_type=offline instead).
 	Scopes []string
-	// AllowedHostedDomains are required for google: the ID token's hd claim must be one of them.
+	// AllowedHostedDomains: the ID token's hd claim must be one of them. A google provider needs these or
+	// AllowAnyAccount (consumer and Workspace accounts), never both.
 	AllowedHostedDomains []string
-	// RequireGroup refuses users without any effective group.
+	AllowAnyAccount      bool
+	// AllowedEmails, when set, admits only these verified emails.
+	AllowedEmails []string
+	// RequireGroup refuses users without any effective group; such a sign-in is recorded as an access request.
 	RequireGroup bool
+	// RequestLimit bounds access-request writes across all callers (default 30 per minute); MaxAccessRequests
+	// caps the stored requests (default DefaultMaxAccessRequests).
+	RequestLimit      *RateLimiter
+	MaxAccessRequests int
 	// Static and External add groups from a mapping file and a directory API; Directory adds admin
 	// assignments and records the user. All optional.
 	Static    GroupResolver
@@ -119,8 +130,8 @@ func NewOIDCLogin(ctx context.Context, cfg OIDCConfig) (*OIDCLogin, error) {
 			cfg.Scopes = []string{oidc.ScopeOpenID, "profile", "email", oidc.ScopeOfflineAccess}
 		}
 	case KindGoogle:
-		if len(cfg.AllowedHostedDomains) == 0 {
-			return nil, errors.New("auth: a google provider needs allowed hosted domains")
+		if (len(cfg.AllowedHostedDomains) == 0) == !cfg.AllowAnyAccount {
+			return nil, errors.New("auth: a google provider needs exactly one of allowed hosted domains or allow any account")
 		}
 		if cfg.GroupsClaim != "" || slices.Contains(cfg.Scopes, oidc.ScopeOfflineAccess) {
 			return nil, errors.New("auth: a google provider has no groups claim and no offline_access scope")
@@ -130,6 +141,18 @@ func NewOIDCLogin(ctx context.Context, cfg OIDCConfig) (*OIDCLogin, error) {
 		}
 	default:
 		return nil, fmt.Errorf("auth: unknown provider kind %q", cfg.Kind)
+	}
+	if cfg.AllowAnyAccount && !cfg.RequireGroup {
+		return nil, errors.New("auth: allow any account needs require group")
+	}
+	for i, e := range cfg.AllowedEmails {
+		cfg.AllowedEmails[i] = NormalizeEmail(e)
+	}
+	if cfg.RequestLimit == nil {
+		cfg.RequestLimit = NewRateLimiter(30, time.Minute)
+	}
+	if cfg.MaxAccessRequests <= 0 {
+		cfg.MaxAccessRequests = DefaultMaxAccessRequests
 	}
 	if cfg.Client == nil {
 		cfg.Client = &http.Client{Timeout: 10 * time.Second}
@@ -234,6 +257,13 @@ func (l *OIDCLogin) Callback(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		l.cfg.Logger.WarnContext(r.Context(), "oidc login failed", "provider", l.cfg.ID, "err", err)
+		var le *LoginError
+		if errors.As(err, &le) && le.Request != nil {
+			l.requestAccess(r, *le.Request)
+			if le.Request.Email != "" {
+				l.cfg.Sessions.SetPending(w, le.Request.Email)
+			}
+		}
 		redirectLoginError(w, r, err)
 		return
 	}
@@ -243,6 +273,20 @@ func (l *OIDCLogin) Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, returnTo, http.StatusFound)
+}
+
+// requestAccess records a group-less sign-in for the admins; the user sees the same page either way.
+func (l *OIDCLogin) requestAccess(r *http.Request, req AccessRequest) {
+	if l.cfg.Directory == nil {
+		return
+	}
+	if !l.cfg.RequestLimit.Allow("") {
+		l.cfg.Logger.WarnContext(r.Context(), "access request not recorded: rate limited", "provider", l.cfg.ID)
+		return
+	}
+	if err := l.cfg.Directory.RequestAccess(r.Context(), req, l.cfg.MaxAccessRequests); err != nil {
+		l.cfg.Logger.ErrorContext(r.Context(), "record access request", "provider", l.cfg.ID, "err", err)
+	}
 }
 
 func redirectLoginError(w http.ResponseWriter, r *http.Request, err error) {
@@ -324,7 +368,7 @@ func (l *OIDCLogin) verifyCallback(r *http.Request, state, nonce, verifier strin
 	if tok.RefreshToken == "" {
 		return core.Principal{}, "", errors.New("auth: idp returned no refresh token (oidc needs the offline_access scope, google access_type=offline)")
 	}
-	groups, err := l.groups(ctx, idt.Subject, claims)
+	groups, err := l.groups(ctx, idt.Subject, claims, true)
 	if err != nil {
 		return core.Principal{}, "", err
 	}
@@ -346,32 +390,41 @@ func emailVerified(claims map[string]any) bool {
 	return false
 }
 
-// checkGoogle enforces the hosted domain and a verified email: consumer accounts carry no hd claim.
-func (l *OIDCLogin) checkGoogle(claims map[string]any) error {
-	hd, _ := claims["hd"].(string)
-	if hd == "" {
-		return refuse(LoginDomain, "no hosted domain (consumer account)")
+// checkAccount admits the account: google needs a signed hd claim of an allowed domain unless any account is
+// allowed, and a verified email; allowed_emails (any kind) admits only those verified emails.
+func (l *OIDCLogin) checkAccount(claims map[string]any) error {
+	email, _ := claims["email"].(string)
+	email = NormalizeEmail(email)
+	verified := email != "" && emailVerified(claims)
+	if l.cfg.Kind == KindGoogle && !l.cfg.AllowAnyAccount {
+		hd, _ := claims["hd"].(string)
+		if hd == "" {
+			return refuse(LoginDomain, "no hosted domain (consumer account)")
+		}
+		if !slices.Contains(l.cfg.AllowedHostedDomains, strings.ToLower(hd)) {
+			return refuse(LoginDomain, "hosted domain %q is not allowed", hd)
+		}
 	}
-	if !slices.Contains(l.cfg.AllowedHostedDomains, strings.ToLower(hd)) {
-		return refuse(LoginDomain, "hosted domain %q is not allowed", hd)
-	}
-	if !emailVerified(claims) {
+	if (l.cfg.Kind == KindGoogle || l.cfg.AllowAnyAccount || len(l.cfg.AllowedEmails) > 0) && !verified {
 		return refuse(LoginEmailUnverified, "email not verified")
+	}
+	if len(l.cfg.AllowedEmails) > 0 && !slices.Contains(l.cfg.AllowedEmails, email) {
+		return refuse(LoginDomain, "email is not in allowed_emails")
 	}
 	return nil
 }
 
 // groups returns the effective groups: IdP (claim or External) ∪ static mapping ∪ admin assignments.
-// The last two key on the email and apply only when the IdP says it is verified.
-func (l *OIDCLogin) groups(ctx context.Context, sub string, claims map[string]any) ([]string, error) {
-	if l.cfg.Kind == KindGoogle {
-		if err := l.checkGoogle(claims); err != nil {
-			return nil, err
-		}
+// Static groups and email pre-assignments apply only to a verified email; bound assignments follow the subject.
+// A user without any group is not recorded as an identity; at login the refusal carries an access request.
+func (l *OIDCLogin) groups(ctx context.Context, sub string, claims map[string]any, login bool) ([]string, error) {
+	if err := l.checkAccount(claims); err != nil {
+		return nil, err
 	}
 	email, _ := claims["email"].(string)
 	email = NormalizeEmail(email)
 	verified := email != "" && emailVerified(claims)
+	display, _ := claims["name"].(string)
 	var idp, static, assigned []string
 	if l.cfg.GroupsClaim != "" {
 		idp = groupsFrom(claims, l.cfg.GroupsClaim)
@@ -390,18 +443,30 @@ func (l *OIDCLogin) groups(ctx context.Context, sub string, claims map[string]an
 		}
 	}
 	if l.cfg.Directory != nil {
-		display, _ := claims["name"].(string)
-		assigned, err = l.cfg.Directory.Seen(ctx, UserSeen{
+		if assigned, err = l.cfg.Directory.Assigned(ctx, l.cfg.ID, l.subject(sub), email, verified); err != nil {
+			return nil, fmt.Errorf("%w: directory: %w", errIdPUnavailable, err)
+		}
+	}
+	all := union(idp, static, assigned)
+	if l.cfg.RequireGroup && len(all) == 0 {
+		le := &LoginError{Code: LoginNoGroups, Err: fmt.Errorf("no group for %s", l.subject(sub))}
+		if login {
+			req := AccessRequest{Provider: l.cfg.ID, Subject: l.subject(sub), Display: strings.ToValidUTF8(truncate(display, 256), ""), LastAt: l.cfg.Sessions.Now().UTC()}
+			if verified {
+				req.Email = strings.ToValidUTF8(truncate(email, 320), "")
+			}
+			le.Request = &req
+		}
+		return nil, le
+	}
+	if l.cfg.Directory != nil {
+		err := l.cfg.Directory.Seen(ctx, UserSeen{
 			Provider: l.cfg.ID, Subject: l.subject(sub), Email: email, Display: display, EmailVerified: verified,
 			IdPGroups: idp, StaticGroups: static, At: l.cfg.Sessions.Now().UTC(),
 		})
 		if err != nil {
 			return nil, fmt.Errorf("%w: directory: %w", errIdPUnavailable, err)
 		}
-	}
-	all := union(idp, static, assigned)
-	if l.cfg.RequireGroup && len(all) == 0 {
-		return nil, refuse(LoginNoGroups, "no group for %s", l.subject(sub))
 	}
 	return all, nil
 }
@@ -453,7 +518,7 @@ func (l *OIDCLogin) Refresh(ctx context.Context, subject, refreshToken string) (
 	if l.subject(sub) != subject {
 		return nil, "", fmt.Errorf("%w: subject changed", ErrIdPRefused)
 	}
-	groups, err := l.groups(ctx, sub, claims)
+	groups, err := l.groups(ctx, sub, claims, false)
 	var le *LoginError
 	if errors.As(err, &le) {
 		return nil, "", fmt.Errorf("%w: %w", ErrIdPRefused, err)

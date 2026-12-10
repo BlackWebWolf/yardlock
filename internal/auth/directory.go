@@ -11,11 +11,15 @@ import (
 	"github.com/BlackWebWolf/yardlock/internal/core"
 )
 
-// Audit actions of group assignments.
+// Audit actions of group assignments and access requests.
 const (
-	AuditGroupAssign = "user.group_assign"
-	AuditGroupRemove = "user.group_remove"
+	AuditGroupAssign   = "user.group_assign"
+	AuditGroupRemove   = "user.group_remove"
+	AuditAccessDismiss = "user.access_dismiss"
 )
+
+// DefaultMaxAccessRequests caps the access requests kept; beyond it dismissed, then oldest entries go.
+const DefaultMaxAccessRequests = 500
 
 // UserSeen is what a sign-in or group re-check learned about a user.
 type UserSeen struct {
@@ -25,14 +29,23 @@ type UserSeen struct {
 	At                                time.Time
 }
 
-// GroupAssignment grants Group to the user with (Provider, Email), signed in or not yet.
+// GroupAssignment grants Group to the identity (Provider, Subject). With Subject empty it is a pre-assignment
+// of a verified Email that binds to the first identity signing in with that email.
 type GroupAssignment struct {
-	Provider, Email, Group string
-	By, Reason             string
-	At                     time.Time
+	Provider, Subject, Email, Group string
+	By, Reason                      string
+	At                              time.Time
 }
 
-// DirectoryUser is a known identity or a pending (pre-assigned) email; Subject is empty when pending.
+// AccessRequest is a sign-in that ended without any group. Email is set only when verified.
+type AccessRequest struct {
+	Provider, Subject, Email, Display string
+	FirstAt, LastAt                   time.Time
+	Attempts                          int
+}
+
+// DirectoryUser is a known identity, an identity granted groups that has not signed in since (LastSeen nil),
+// or an unbound pre-assignment (Subject empty).
 type DirectoryUser struct {
 	Provider, Subject, Email, Display string
 	EmailVerified                     bool
@@ -41,25 +54,57 @@ type DirectoryUser struct {
 	Assignments                       []GroupAssignment
 }
 
-var ErrAssignmentNotFound = errors.New("auth: group assignment not found")
+var (
+	ErrAssignmentNotFound    = errors.New("auth: group assignment not found")
+	ErrAccessRequestNotFound = errors.New("auth: access request not found")
+)
 
-// Directory stores users seen at sign-in and admin group assignments. Assign and Unassign audit in the
-// same transaction; Unassign also drops the group from the user's live sessions and forces their re-check.
+// Directory stores users seen at sign-in, admin group assignments and access requests. Assign, Unassign,
+// GrantAccess and DismissAccess audit in the same transaction; Unassign also drops the group from the user's
+// live sessions and forces their re-check.
 type Directory interface {
-	// Seen records u and returns the groups assigned to (provider, email); none unless the email is verified.
-	Seen(ctx context.Context, u UserSeen) ([]string, error)
+	// Assigned returns the groups bound to (provider, subject) and, for a verified email, its unbound
+	// pre-assignments. It writes nothing.
+	Assigned(ctx context.Context, provider, subject, email string, verified bool) ([]string, error)
+	// Seen records u, binds the unbound pre-assignments of its verified email to u.Subject and drops its
+	// access request.
+	Seen(ctx context.Context, u UserSeen) error
 	Users(ctx context.Context, query string, limit int) ([]DirectoryUser, error)
-	// Identity returns the provider and email of a signed-in subject.
+	// Identity returns the provider and email of a subject that signed in or holds a bound assignment.
 	Identity(ctx context.Context, subject string) (provider, email string, ok bool, err error)
+	// Subjects lists the identities of provider whose verified email is email.
+	Subjects(ctx context.Context, provider, email string) ([]string, error)
 	Assign(ctx context.Context, a GroupAssignment) (bool, error)
 	Unassign(ctx context.Context, a GroupAssignment) error
-	Events(ctx context.Context, provider, email string, limit int) ([]core.AuditEvent, error)
+	// Events returns the audit events of the user's email and, when given, subject; newest first.
+	Events(ctx context.Context, provider, email, subject string, limit int) ([]core.AuditEvent, error)
+	// RequestAccess records or bumps an access request, keeping at most max entries.
+	RequestAccess(ctx context.Context, r AccessRequest, max int) error
+	// AccessRequests lists undismissed requests, latest attempt first.
+	AccessRequests(ctx context.Context, limit int) ([]AccessRequest, error)
+	// GrantAccess binds a.Group to the requesting a.Subject and removes the request.
+	GrantAccess(ctx context.Context, a GroupAssignment) error
+	DismissAccess(ctx context.Context, provider, subject, by, reason string, at time.Time) error
 }
 
-// UserAuditSubject is the audit subject of a user's group changes.
-func UserAuditSubject(provider, email string) string { return "user:" + provider + ":" + email }
+// UserAuditSubject is the audit subject of a user's group changes: the identity once bound, else the email.
+func UserAuditSubject(provider, subject, email string) string {
+	if subject != "" {
+		return "user:" + subject
+	}
+	return "user:" + provider + ":" + email
+}
 
 func NormalizeEmail(e string) string { return strings.ToLower(strings.TrimSpace(e)) }
+
+// AssignmentData is the audit data of an assignment change.
+func AssignmentData(a GroupAssignment, sessions int64) map[string]any {
+	d := map[string]any{"provider": a.Provider, "email": a.Email, "group": a.Group, "reason": a.Reason, "sessions": sessions}
+	if a.Subject != "" {
+		d["subject"] = a.Subject
+	}
+	return d
+}
 
 // MemoryDirectory is an in-process Directory for tests.
 type MemoryDirectory struct {
@@ -69,39 +114,63 @@ type MemoryDirectory struct {
 	mu       sync.Mutex
 	seen     map[[2]string]UserSeen
 	assigned []GroupAssignment
+	requests map[[2]string]*memRequest
 	events   []core.AuditEvent
+}
+
+type memRequest struct {
+	AccessRequest
+	dismissed bool
 }
 
 var _ Directory = (*MemoryDirectory)(nil)
 
 func NewMemoryDirectory(sessions *MemorySessionStore) *MemoryDirectory {
-	return &MemoryDirectory{Sessions: sessions, Now: time.Now, seen: map[[2]string]UserSeen{}}
+	return &MemoryDirectory{Sessions: sessions, Now: time.Now, seen: map[[2]string]UserSeen{}, requests: map[[2]string]*memRequest{}}
 }
 
-func (d *MemoryDirectory) assignedTo(provider, email string) []GroupAssignment {
-	var out []GroupAssignment
+func (a GroupAssignment) same(b GroupAssignment) bool {
+	if a.Provider != b.Provider || a.Subject != b.Subject || a.Group != b.Group {
+		return false
+	}
+	return a.Subject != "" || a.Email == b.Email
+}
+
+func (d *MemoryDirectory) Assigned(_ context.Context, provider, subject, email string, verified bool) ([]string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	email = NormalizeEmail(email)
+	var out []string
 	for _, a := range d.assigned {
-		if a.Provider == provider && a.Email == email {
-			out = append(out, a)
+		if a.Provider == provider && (a.Subject == subject || (a.Subject == "" && verified && email != "" && a.Email == email)) {
+			out = union(out, []string{a.Group})
 		}
 	}
-	return out
+	slices.Sort(out)
+	return out, nil
 }
 
-func (d *MemoryDirectory) Seen(_ context.Context, u UserSeen) ([]string, error) {
+func (d *MemoryDirectory) Seen(_ context.Context, u UserSeen) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	u.Email = NormalizeEmail(u.Email)
 	d.seen[[2]string{u.Provider, u.Subject}] = u
+	delete(d.requests, [2]string{u.Provider, u.Subject})
 	if !u.EmailVerified || u.Email == "" {
-		return nil, nil
+		return nil
 	}
-	var out []string
-	for _, a := range d.assignedTo(u.Provider, u.Email) {
-		out = append(out, a.Group)
+	var keep []GroupAssignment
+	for _, a := range d.assigned {
+		if a.Provider == u.Provider && a.Subject == "" && a.Email == u.Email {
+			a.Subject = u.Subject
+			if slices.ContainsFunc(keep, a.same) || slices.ContainsFunc(d.assigned, a.same) {
+				continue
+			}
+		}
+		keep = append(keep, a)
 	}
-	slices.Sort(out)
-	return out, nil
+	d.assigned = keep
+	return nil
 }
 
 func (d *MemoryDirectory) Users(_ context.Context, query string, limit int) ([]DirectoryUser, error) {
@@ -109,24 +178,26 @@ func (d *MemoryDirectory) Users(_ context.Context, query string, limit int) ([]D
 	defer d.mu.Unlock()
 	query = strings.ToLower(query)
 	var out []DirectoryUser
-	known := map[[2]string]bool{}
 	for _, u := range d.seen {
 		at := u.At
-		du := DirectoryUser{
+		out = append(out, DirectoryUser{
 			Provider: u.Provider, Subject: u.Subject, Email: u.Email, Display: u.Display, EmailVerified: u.EmailVerified,
 			IdPGroups: u.IdPGroups, StaticGroups: u.StaticGroups, LastSeen: &at,
-		}
-		if u.EmailVerified {
-			du.Assignments = d.assignedTo(u.Provider, u.Email)
-			known[[2]string{u.Provider, u.Email}] = true
-		}
-		out = append(out, du)
+		})
+	}
+	match := func(u DirectoryUser, a GroupAssignment) bool {
+		return u.Provider == a.Provider && u.Subject == a.Subject && (a.Subject != "" || u.Email == a.Email)
 	}
 	for _, a := range d.assigned {
-		k := [2]string{a.Provider, a.Email}
-		if !known[k] {
-			known[k] = true
-			out = append(out, DirectoryUser{Provider: a.Provider, Email: a.Email, Assignments: d.assignedTo(a.Provider, a.Email)})
+		if !slices.ContainsFunc(out, func(u DirectoryUser) bool { return match(u, a) }) {
+			out = append(out, DirectoryUser{Provider: a.Provider, Subject: a.Subject, Email: a.Email})
+		}
+	}
+	for i, u := range out {
+		for _, a := range d.assigned {
+			if match(u, a) {
+				out[i].Assignments = append(out[i].Assignments, a)
+			}
 		}
 	}
 	out = slices.DeleteFunc(out, func(u DirectoryUser) bool {
@@ -149,59 +220,152 @@ func (d *MemoryDirectory) Identity(_ context.Context, subject string) (string, s
 			return u.Provider, u.Email, true, nil
 		}
 	}
+	for _, a := range d.assigned {
+		if a.Subject != "" && a.Subject == subject {
+			return a.Provider, a.Email, true, nil
+		}
+	}
 	return "", "", false, nil
+}
+
+func (d *MemoryDirectory) Subjects(_ context.Context, provider, email string) ([]string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var out []string
+	for k, u := range d.seen {
+		if k[0] == provider && u.EmailVerified && u.Email == email {
+			out = append(out, k[1])
+		}
+	}
+	slices.Sort(out)
+	return out, nil
 }
 
 func (d *MemoryDirectory) Assign(_ context.Context, a GroupAssignment) (bool, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if slices.ContainsFunc(d.assignedTo(a.Provider, a.Email), func(x GroupAssignment) bool { return x.Group == a.Group }) {
+	if slices.ContainsFunc(d.assigned, a.same) {
 		return false, nil
 	}
 	d.assigned = append(d.assigned, a)
-	d.audit(AuditGroupAssign, a, 0)
+	d.audit(AuditGroupAssign, UserAuditSubject(a.Provider, a.Subject, a.Email), a.By, a.At, AssignmentData(a, 0))
 	return true, nil
 }
 
 func (d *MemoryDirectory) Unassign(_ context.Context, a GroupAssignment) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	i := slices.IndexFunc(d.assigned, func(x GroupAssignment) bool {
-		return x.Provider == a.Provider && x.Email == a.Email && x.Group == a.Group
-	})
+	i := slices.IndexFunc(d.assigned, a.same)
 	if i < 0 {
 		return ErrAssignmentNotFound
 	}
+	a.Email = d.assigned[i].Email
 	d.assigned = slices.Delete(d.assigned, i, i+1)
-	var subjects []string
-	for k, u := range d.seen {
-		if k[0] == a.Provider && u.Email == a.Email {
-			subjects = append(subjects, k[1])
-		}
+	subjects := []string{a.Subject}
+	if a.Subject == "" {
+		subjects = nil
 	}
 	n := 0
-	if d.Sessions != nil {
+	if d.Sessions != nil && len(subjects) > 0 {
 		n = d.Sessions.DropGroup(a.Provider, subjects, a.Group)
 	}
-	d.audit(AuditGroupRemove, a, n)
+	d.audit(AuditGroupRemove, UserAuditSubject(a.Provider, a.Subject, a.Email), a.By, a.At, AssignmentData(a, int64(n)))
 	return nil
 }
 
-func (d *MemoryDirectory) audit(action string, a GroupAssignment, sessions int) {
-	d.events = append(d.events, core.AuditEvent{
-		Seq: int64(len(d.events) + 1), At: a.At, Actor: a.By, Action: action, Subject: UserAuditSubject(a.Provider, a.Email),
-		Data: map[string]any{"provider": a.Provider, "email": a.Email, "group": a.Group, "reason": a.Reason, "sessions": sessions},
-	})
+func (d *MemoryDirectory) audit(action, subject, actor string, at time.Time, data map[string]any) {
+	d.events = append(d.events, core.AuditEvent{Seq: int64(len(d.events) + 1), At: at, Actor: actor, Action: action, Subject: subject, Data: data})
 }
 
-func (d *MemoryDirectory) Events(_ context.Context, provider, email string, limit int) ([]core.AuditEvent, error) {
+func (d *MemoryDirectory) Events(_ context.Context, provider, email, subject string, limit int) ([]core.AuditEvent, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	keys := []string{UserAuditSubject(provider, "", email)}
+	if subject != "" {
+		keys = append(keys, UserAuditSubject(provider, subject, email))
+	}
 	var out []core.AuditEvent
 	for i := len(d.events) - 1; i >= 0 && len(out) < limit; i-- {
-		if d.events[i].Subject == UserAuditSubject(provider, email) {
+		if slices.Contains(keys, d.events[i].Subject) {
 			out = append(out, d.events[i])
 		}
 	}
 	return out, nil
+}
+
+func (d *MemoryDirectory) RequestAccess(_ context.Context, r AccessRequest, max int) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	k := [2]string{r.Provider, r.Subject}
+	if cur, ok := d.requests[k]; ok {
+		cur.Email, cur.Display, cur.LastAt, cur.Attempts = r.Email, r.Display, r.LastAt, cur.Attempts+1
+		return nil
+	}
+	r.FirstAt, r.Attempts = r.LastAt, 1
+	d.requests[k] = &memRequest{AccessRequest: r}
+	for len(d.requests) > max {
+		var victim [2]string
+		var best *memRequest
+		for kk, v := range d.requests {
+			if kk == k {
+				continue
+			}
+			if best == nil || (v.dismissed && !best.dismissed) || (v.dismissed == best.dismissed && v.LastAt.Before(best.LastAt)) {
+				victim, best = kk, v
+			}
+		}
+		if best == nil {
+			break
+		}
+		delete(d.requests, victim)
+	}
+	return nil
+}
+
+func (d *MemoryDirectory) AccessRequests(_ context.Context, limit int) ([]AccessRequest, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var out []AccessRequest
+	for _, r := range d.requests {
+		if !r.dismissed {
+			out = append(out, r.AccessRequest)
+		}
+	}
+	slices.SortFunc(out, func(a, b AccessRequest) int { return b.LastAt.Compare(a.LastAt) })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (d *MemoryDirectory) GrantAccess(_ context.Context, a GroupAssignment) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	k := [2]string{a.Provider, a.Subject}
+	r, ok := d.requests[k]
+	if !ok || r.dismissed || a.Subject == "" {
+		return ErrAccessRequestNotFound
+	}
+	a.Email = r.Email
+	delete(d.requests, k)
+	if !slices.ContainsFunc(d.assigned, a.same) {
+		d.assigned = append(d.assigned, a)
+	}
+	data := AssignmentData(a, 0)
+	data["access_request"] = true
+	d.audit(AuditGroupAssign, UserAuditSubject(a.Provider, a.Subject, a.Email), a.By, a.At, data)
+	return nil
+}
+
+func (d *MemoryDirectory) DismissAccess(_ context.Context, provider, subject, by, reason string, at time.Time) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	r, ok := d.requests[[2]string{provider, subject}]
+	if !ok || r.dismissed {
+		return ErrAccessRequestNotFound
+	}
+	r.dismissed = true
+	d.audit(AuditAccessDismiss, UserAuditSubject(provider, subject, r.Email), by, at,
+		map[string]any{"provider": provider, "subject": subject, "email": r.Email, "reason": reason})
+	return nil
 }
