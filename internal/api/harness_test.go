@@ -19,7 +19,7 @@ import (
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3filter"
 	"github.com/getkin/kin-openapi/routers"
-	"github.com/getkin/kin-openapi/routers/legacy"
+	"github.com/getkin/kin-openapi/routers/gorillamux"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
@@ -73,7 +73,7 @@ func newEnvWith(t *testing.T, o Options) *env {
 	doc, err := openapi3.NewLoader().LoadFromData(specBytes(t))
 	noErr(t, err)
 	doc.Servers = openapi3.Servers{{URL: "/api/v1"}}
-	router, err := legacy.NewRouter(doc)
+	router, err := gorillamux.NewRouter(doc)
 	noErr(t, err)
 	return &env{t: t, h: r, sm: sm, tokens: tokens, key: key, issuer: jwks.URL, router: router, doc: doc}
 }
