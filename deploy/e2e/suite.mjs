@@ -27,7 +27,8 @@ const EOL = { format: 'oci', name: 'docker.io/library/node', version: 'sha256:33
 const REJECT = { format: 'terraform', name: 'hashicorp/time', version: '0.12.1' };
 const PREASSIGN = 'e2e-preassign@yardlock.test';
 const ALL_FEEDS = ['sandbox', 'staging', 'prod'];
-const REQUIRED = { oci: ['integrity', 'trivy'], npm: ['integrity', 'osv', 'npm-heuristics'], terraform: ['integrity'] };
+// The deployed policy's required_scanners (check kinds or names), as in examples/policy/standard.yaml.
+const REQUIRED = { oci: ['integrity', 'vulnerability', 'eol'], npm: ['integrity', 'vulnerability', 'malware'], terraform: ['integrity'] };
 
 const readKV = (f, sep) => Object.fromEntries(fs.readFileSync(path.join(CREDS, f), 'utf8').split('\n').filter(Boolean)
   .map((l) => { const i = l.indexOf(sep); return [l.slice(0, i).replace(/_TOKEN$/, '').toLowerCase(), l.slice(i + 1).trim()]; }));
@@ -170,16 +171,42 @@ const how = (req, it, approver) => ((req.decisions || []).some((d) => d.request_
   ? `approved by ${approver}` : 'auto-approved by policy');
 const reasons = (it) => (it.outcome?.reasons || []).join('; ');
 
-// requireScanners checks the F11 bookkeeping in the outcome: the format's required scanners are named, and an
-// auto-approval never happens with one missing.
+// splitTop splits s on commas outside parentheses.
+function splitTop(s) {
+  const out = [];
+  let depth = 0, cur = '';
+  for (const c of s) {
+    if (c === ',' && depth === 0) { out.push(cur.trim()); cur = ''; continue; }
+    if (c === '(') depth++;
+    else if (c === ')') depth--;
+    cur += c;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+
+// parseRequired reads "required: a (by x, y), b; missing: b" into { a: ['x', 'y'], b: [] } and the missing list.
+function parseRequired(r) {
+  const section = (key) => { const m = r.match(new RegExp(`(?:^|; )${key}: ([^;]+)`)); return m && m[1] !== 'none' ? splitTop(m[1]) : []; };
+  const required = {};
+  for (const e of section('required')) {
+    const m = e.match(/^(.*?)(?: \(by ([^)]*)\))?$/);
+    required[m[1]] = m[2] ? m[2].split(',').map((x) => x.trim()) : [];
+  }
+  return { required, missing: section('missing') };
+}
+
+// requireScanners checks the outcome's required-check bookkeeping: each required kind or name of the format is
+// listed and satisfied, and an auto-approval never happens with one missing.
 function requireScanners(label, it, req, approver) {
   const want = REQUIRED[it.version.format];
   const r = reasons(it);
-  const m = r.match(/required: ([^;]+)/);
-  const named = m ? m[1].split(',').map((x) => x.trim()) : [];
-  check(`${label}: outcome names the required scanners (${want.join(', ')})`, want.every((s) => named.includes(s)), r);
+  const { required, missing } = parseRequired(r);
+  check(`${label}: outcome lists the required checks (${want.join(', ')})`, want.every((k) => k in required), r);
+  const unmet = want.filter((k) => !required[k]?.length || missing.includes(k));
+  check(`${label}: every required check is satisfied`, unmet.length === 0, unmet.length ? `unmet: ${unmet.join(', ')}; ${r}` : r);
   if (how(req, it, approver) === 'auto-approved by policy' && it.status === 'approved') {
-    check(`${label}: auto-approved only with every required scanner run`, !/missing:/.test(r), r);
+    check(`${label}: auto-approved only with every required check run`, !/missing:/.test(r), r);
   }
 }
 

@@ -23,8 +23,15 @@ test('requester signs in, sees the approved e2e package, has no admin pages', as
   await signIn(page, 'alice')
   await expect(page.getByTestId('current-user')).toContainText('alice')
   await expect(page.getByRole('link', { name: 'Users & groups' })).toHaveCount(0)
-  await page.getByRole('link', { name: 'Requests', exact: true }).click()
-  await expect(page.getByRole('link', { name: 'ms', exact: true }).first()).toHaveAttribute('href', '/packages/npm/ms')
+  await page.getByRole('link', { name: 'Packages', exact: true }).click()
+  await page.getByLabel('Search packages').fill('ms')
+  await page.getByLabel('Format').selectOption('npm')
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
+  const results = page.getByRole('list', { name: 'Search results' })
+  await results.getByRole('link', { name: 'ms', exact: true }).click()
+  await expect(page).toHaveURL(/\/packages\/npm\/ms$/)
+  await expect(page.getByRole('heading', { name: 'ms', exact: true, level: 1 })).toBeVisible()
+  await expect(page.getByText(/· [1-9]\d* approved/)).toBeVisible()
 })
 
 test('admin opens Users & groups and finds the test users', async ({ page }) => {
