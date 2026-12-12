@@ -16,7 +16,7 @@ ca=""
 if [ -n "${SSL_CERT_FILE:-}" ] && [ -f "$SSL_CERT_FILE" ]; then ca=$SSL_CERT_FILE; fi
 
 pull() { # feed version -> exit code; output in $out
-	d=$(mktemp -d)
+	d=$(mktemp -d) && mkdir "$d/out"
 	export HELM_CONFIG_HOME="$d/config" HELM_CACHE_HOME="$d/cache" HELM_DATA_HOME="$d/data"
 	out=$(helm repo add "$alias" "$B/$1/helm/$alias" --username token --password "$ALICE_TOKEN" ${ca:+--ca-file "$ca"} 2>&1 &&
 		helm pull "$alias/$chart" --version "$2" --destination "$d/out" ${ca:+--ca-file "$ca"} 2>&1)
