@@ -35,6 +35,35 @@ func CopyFile(ctx context.Context, a core.Artifact, f core.VersionFile, dst stri
 	return out.Close()
 }
 
+// writeBlob writes a content-addressed blob through a temporary file and a rename: a blob already
+// present under its digest is kept, and a partial write is never visible under the final name.
+func writeBlob(ctx context.Context, a core.Artifact, f core.VersionFile, dst string) error {
+	if _, err := os.Stat(dst); err == nil {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		return err
+	}
+	rc, err := a.Open(ctx, f)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rc.Close() }()
+	tmp, err := os.CreateTemp(filepath.Dir(dst), ".partial-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	if _, err := io.Copy(tmp, rc); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), dst)
+}
+
 // StageNPM unpacks the package tarball under dir/pkg and writes a lockfile naming the
 // package itself under dir/self, so the scanners judge this exact version.
 func StageNPM(ctx context.Context, a core.Artifact, dir string, maxBytes int64) error {
@@ -149,20 +178,26 @@ func WriteSelfGoMod(dir, path, version string) error {
 }
 
 // StageOCI lays the version's blobs out as an OCI image layout; the manifest is the file
-// whose digest is Version.Name.
+// whose digest is Version.Name. An index lists the blobs of all its children, so a digest
+// shared between platforms appears more than once; it is written once.
 func StageOCI(ctx context.Context, a core.Artifact, dir string) error {
 	var manifest *core.VersionFile
+	written := map[core.Digest]bool{}
 	for i, f := range a.Files {
 		algo, hex, ok := strings.Cut(string(f.Digest), ":")
 		if !ok || algo == "" || hex == "" || !filepath.IsLocal(algo) || !filepath.IsLocal(hex) || strings.ContainsAny(algo+hex, "/\\") {
 			return fmt.Errorf("%w: bad blob digest %q", core.ErrInvalid, f.Digest)
 		}
-		if err := CopyFile(ctx, a, f, filepath.Join(dir, "blobs", algo, hex)); err != nil {
-			return err
-		}
-		if string(f.Digest) == a.Version.Name {
+		if string(f.Digest) == a.Version.Name && manifest == nil {
 			manifest = &a.Files[i]
 		}
+		if written[f.Digest] {
+			continue
+		}
+		if err := writeBlob(ctx, a, f, filepath.Join(dir, "blobs", algo, hex)); err != nil {
+			return err
+		}
+		written[f.Digest] = true
 	}
 	if manifest == nil {
 		return fmt.Errorf("%w: no manifest blob %s in artifact", core.ErrInvalid, a.Version.Name)

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -404,5 +405,60 @@ func TestStageOCILayout(t *testing.T) {
 	a.Version.Name = "sha256:missing"
 	if err := StageOCI(t.Context(), a, t.TempDir()); err == nil {
 		t.Error("missing manifest accepted")
+	}
+}
+
+// A multi-arch index lists the blobs of every child, so layers shared between platforms
+// appear more than once; concurrent scans of images sharing layers must not collide either.
+func TestStageOCISharedLayersConcurrent(t *testing.T) {
+	blobs := map[string][]byte{
+		"sha256:idx1": []byte(`{"schemaVersion":2,"manifests":[]}`),
+		"sha256:idx2": []byte(`{"schemaVersion":2,"manifests":[{}]}`),
+		"sha256:m1":   []byte(`{"schemaVersion":2}`),
+		"sha256:m2":   []byte(`{"schemaVersion":2,"x":1}`),
+		"sha256:cfg":  []byte("{}"),
+		"sha256:base": bytes.Repeat([]byte("b"), 1<<16),
+	}
+	image := func(index string) core.Artifact {
+		a := core.Artifact{Version: core.Version{Ref: core.PackageRef{Format: core.FormatOCI, Name: "ghcr.io/kyverno/kyverno"}, Name: index}}
+		for _, d := range []string{index, "sha256:m1", "sha256:cfg", "sha256:base", "sha256:m2", "sha256:cfg", "sha256:base"} {
+			a.Files = append(a.Files, core.VersionFile{Path: d, Digest: core.Digest(d), Size: int64(len(blobs[d]))})
+		}
+		a.Open = func(_ context.Context, f core.VersionFile) (io.ReadCloser, error) {
+			return io.NopCloser(bytes.NewReader(blobs[string(f.Digest)])), nil
+		}
+		return a
+	}
+	tmp := t.TempDir()
+	shared := t.TempDir()
+	var wg sync.WaitGroup
+	errs := make(chan error, 16)
+	for i := range 8 {
+		a := image([]string{"sha256:idx1", "sha256:idx2"}[i%2])
+		wg.Go(func() {
+			wd, err := WorkDir(tmp)
+			if err == nil {
+				err = StageOCI(t.Context(), a, filepath.Join(wd, "image"))
+			}
+			errs <- err
+		})
+		wg.Go(func() { errs <- StageOCI(t.Context(), a, shared) })
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Error(err)
+		}
+	}
+	got, err := os.ReadFile(filepath.Join(shared, "blobs", "sha256", "base"))
+	if err != nil || !bytes.Equal(got, blobs["sha256:base"]) {
+		t.Errorf("shared blob = %d bytes, %v", len(got), err)
+	}
+	ents, _ := os.ReadDir(filepath.Join(shared, "blobs", "sha256"))
+	for _, e := range ents {
+		if strings.HasPrefix(e.Name(), ".partial-") {
+			t.Errorf("leftover temp file %s", e.Name())
+		}
 	}
 }
