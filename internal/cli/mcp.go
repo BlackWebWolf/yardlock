@@ -24,7 +24,7 @@ import (
 var mcpProtocolVersions = []string{"2025-06-18", "2025-03-26", "2024-11-05"}
 
 const mcpInstructions = `Yardlock decides which dependency versions builds may install. Clients (npm, terraform, docker) only see approved versions; anything else fails with "not found".
-Before adding or upgrading a dependency, call check_version (or list_approved_versions to pick a version that is already approved; check_lockfile for a whole lockfile).
+Before adding or upgrading a dependency, call check_version (search_packages finds names in any format: npm, terraform providers, oci images, raw tools) (or list_approved_versions to pick a version that is already approved; check_lockfile for a whole lockfile).
 If the version is not approved, call request_versions with a concrete reason (what it is for and why this version), then tell the user the request link: a person approves it.
 Do not work around a refusal: no other registry, no vendoring or copying the package, no switching to an unapproved version.`
 
@@ -206,6 +206,18 @@ func mcpTools(readOnly bool) []mcpTool {
 			Annotations: ro, call: mcpCheckVersion,
 		},
 		{
+			Name: "search_packages", Title: "Search packages known to Yardlock",
+			Description: "Packages in the catalog of every format (npm, terraform providers, oci images, raw tools), by name substring. " +
+				"A package missing here can still be checked and requested (npm, terraform and oci are looked up upstream); " +
+				"raw tools are the exception: only the configured ones listed here can be requested.",
+			InputSchema: objSchema(map[string]any{
+				"query":  strProp("Substring of the package name; empty lists everything."),
+				"format": map[string]any{"type": "string", "enum": mcpFormats, "description": "Only this format."},
+				"limit":  map[string]any{"type": "integer", "minimum": 1, "maximum": 200, "description": "Most results (default 50)."},
+			}),
+			Annotations: ro, call: mcpSearchPackages,
+		},
+		{
 			Name: "list_approved_versions", Title: "List approved versions of a package",
 			Description: "Versions of a package that are approved and installable in a feed now, with tags and expiry. Use it to pick a version that needs no request.",
 			InputSchema: objSchema(map[string]any{"format": propFormat, "name": propName, "feed": propFeed}, "format", "name"),
@@ -348,6 +360,50 @@ func mcpCheckVersion(ctx context.Context, r *runner, raw json.RawMessage) (any, 
 	return out, nil
 }
 
+func mcpSearchPackages(ctx context.Context, r *runner, raw json.RawMessage) (any, error) {
+	var a struct {
+		Query, Format string
+		Limit         int
+	}
+	if err := decodeArgs(raw, &a); err != nil {
+		return nil, err
+	}
+	if a.Format != "" {
+		if err := checkFormat(a.Format); err != nil {
+			return nil, err
+		}
+	}
+	if a.Limit <= 0 || a.Limit > 200 {
+		a.Limit = 50
+	}
+	q := url.Values{"limit": {strconv.Itoa(a.Limit)}}
+	if a.Query != "" {
+		q.Set("q", a.Query)
+	}
+	if a.Format != "" {
+		q.Set("format", a.Format)
+	}
+	pg, _, err := fetch[page[pkgItem]](ctx, r, "GET", "/packages", q, nil)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]map[string]any, 0, len(pg.Items))
+	for _, p := range pg.Items {
+		items = append(items, map[string]any{"format": p.Format, "name": p.Name, "upstream": p.Upstream})
+	}
+	out := map[string]any{"packages": items}
+	if pg.NextCursor != "" {
+		out["more"] = "More packages match; narrow the query or the format."
+	}
+	return out, nil
+}
+
+type pkgItem struct {
+	Format   string `json:"format"`
+	Name     string `json:"name"`
+	Upstream string `json:"upstream"`
+}
+
 func mcpListApproved(ctx context.Context, r *runner, raw json.RawMessage) (any, error) {
 	var a struct{ Format, Name, Feed string }
 	if err := decodeArgs(raw, &a); err != nil {
@@ -484,7 +540,7 @@ func mcpRequestVersions(ctx context.Context, r *runner, raw json.RawMessage) (an
 	rq, _, err := fetch[request](ctx, r, "POST", "/requests", nil, body)
 	if isNotFound(err) {
 		return nil, toolError{"Yardlock refused: a package or version does not exist upstream (check the name and the exact version; " +
-			"for oci use a tag or digest that exists). Nothing was requested."}
+			"for oci use a tag or digest that exists; raw tools must be configured: search_packages with format raw lists them). Nothing was requested."}
 	}
 	if err != nil {
 		return nil, err

@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -103,12 +104,15 @@ func (f *fakeCatalog) GetPackage(_ context.Context, ref core.PackageRef) (core.P
 	return core.Package{}, core.ErrNotFound
 }
 
-func (f *fakeCatalog) SearchPackages(context.Context, core.PackageFilter) ([]core.Package, string, error) {
+func (f *fakeCatalog) SearchPackages(_ context.Context, flt core.PackageFilter) ([]core.Package, string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	seen := map[core.ID]bool{}
 	var out []core.Package
 	for _, v := range f.versions {
+		if flt.Format != "" && v.Ref.Format != flt.Format || !strings.Contains(v.Ref.Name, flt.Query) {
+			continue
+		}
 		if !seen[v.PackageID] {
 			seen[v.PackageID] = true
 			out = append(out, core.Package{ID: v.PackageID, Ref: v.Ref, Upstream: "https://registry.example", CreatedAt: t0})

@@ -30,6 +30,7 @@ terraform {
 EOF
 	crane auth login "$_host" -u "$_user" -p "$_token" >/dev/null 2>&1 || true
 
+	_arch=$(uname -m | sed 's/aarch64/arm64/;s/x86_64/amd64/')
 	cat <<EOF
 
   Yardlock try-out shell: you are $_user, using feed '$_feed' at https://$_host
@@ -43,14 +44,17 @@ EOF
   4. npm install is-number@7.0.0
        installs
 
-  The same for Terraform and images (both refused until requested):
+  The same for Terraform, images and raw tools (all refused until requested):
      terraform init          main.tf asks for hashicorp/null 3.2.4
      yardlock request pkg terraform hashicorp/null 3.2.4 --feed $_feed --reason "trying Yardlock"
      crane manifest $_host/$_feed/library/hello-world:latest
      yardlock request pkg oci docker.io/library/hello-world latest --feed $_feed --reason "trying Yardlock"
+     yardlock request pkg raw jqlang/jq 1.7.1 --feed $_feed --reason "trying Yardlock"
+     wget -q --header "Authorization: Bearer \$YARDLOCK_TOKEN" -O jq https://$_host/$_feed/raw/jqlang/jq/1.7.1/jq-linux-$_arch
+     sha256sum jq            the same bytes as the publisher's sha256sum.txt
 
   Requests for 'prod' need a person: approve them in the web UI as carol, https://$_host
 
 EOF
-	unset _user _feed _host _var _token
+	unset _user _feed _host _var _token _arch
 fi

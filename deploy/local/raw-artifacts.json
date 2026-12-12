@@ -1,0 +1,8 @@
+[
+  {
+    "package": "jqlang/jq",
+    "url": "https://github.com/jqlang/jq/releases/download/jq-{version}/jq-{os}-{arch}",
+    "checksum": "https://github.com/jqlang/jq/releases/download/jq-{version}/sha256sum.txt",
+    "platforms": [{"os": "linux", "arch": "amd64"}, {"os": "linux", "arch": "arm64"}]
+  }
+]
