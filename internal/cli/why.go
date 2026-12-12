@@ -27,7 +27,7 @@ func runWhy(ctx context.Context, r *runner, pos []string) error {
 	}
 	format, name, ver := pos[0], pos[1], pos[2]
 	if !core.Format(format).Valid() {
-		return usagef("unknown format %q (npm, terraform, oci, raw)", format)
+		return usagef("unknown format %q (npm, terraform, oci, raw, helm)", format)
 	}
 	feeds := r.o.feeds
 	if len(feeds) == 0 && r.env.Getenv("YARDLOCK_FEED") != "" {

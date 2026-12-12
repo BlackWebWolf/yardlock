@@ -66,6 +66,8 @@ func Parse(filename string, r io.Reader) ([]Item, []Warning, error) {
 		items, warns, err = parseNPM(data)
 	case base == ".terraform.lock.hcl":
 		items, warns, err = parseTerraform(filename, data)
+	case base == "chart.lock":
+		items, warns, err = parseChartLock(data)
 	case base == "yardlock-tools.yaml" || base == "yardlock-tools.yml":
 		items, warns, err = parseTools(data)
 	case base == "dockerfile" || base == "containerfile" || strings.HasPrefix(base, "dockerfile.") ||
