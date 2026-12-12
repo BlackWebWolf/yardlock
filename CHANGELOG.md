@@ -33,9 +33,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   unchanged. Chart: `config.scan.largeConcurrency`, `largeMinSize`, `largeFormats`; the KEDA query counts both
   lanes. Upgrade: `yardlock migrate` widens the scan role's row-level security to both queues (the scan worker
   refuses to start until it has); with DBA-managed roles apply the new `migrate --print-roles` SQL first.
+- Feed mode without a restart: a feed's `mode` (shadow/enforce) is stored with the feed (migration 0025), set by
+  `yardlock feeds apply` and picked up by running gateways within `YARDLOCK_FEED_WATCH_INTERVAL`; the change is
+  audited as `feed.update` (`mode` before/after). Stored mode wins over `YARDLOCK_FEED_MODES`, which still covers
+  feeds whose file sets no mode. `yardlock feeds show` prints the mode.
 
 ### Fixed
 
+- A gateway no longer refuses to start when the database holds a feed its `YARDLOCK_FEEDS_FILE` does not list (for
+  example one added with `yardlock feeds apply`): the feed is kept and a warning logged. `feeds apply` still needs
+  `--prune` to remove feeds.
 - The Audit page's Revocations tab was always empty: it filtered on `version.revoked`, a notification name,
   instead of the audit action `decision.revoke`. Approvals now filter on `decision.approve` (one row per
   decision, not one per feed). A test keeps the tabs on actions the server writes.

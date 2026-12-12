@@ -81,11 +81,12 @@ config:
   requireProtectedRefFeeds: [staging, prod]
   revokerGroups: []       # incident responders: may revoke a version in any feed, never approve
   auditGroups: []         # empty = API default (auditor, admin)
-  feedModes: {}           # feed -> enforce|shadow; unlisted feeds enforce, e.g. {sandbox: shadow}. Feeds must exist
+  feedModes: {}           # feed -> enforce|shadow for feeds whose feeds-file mode is unset, e.g. {sandbox: shadow}. Feeds must exist
   allowShadowProtected: false  # true lets prod/staging run in shadow, which serves unapproved bytes there
   # Declarative feeds (YARDLOCK_FEEDS_FILE): rendered into a ConfigMap and applied by the gateway at start, audited as
-  # feed.update with before/after. When set it must list every feed; a feed missing here stops the gateway (removal
-  # only via `yardlock feeds apply --prune`). mode/require_protected_ref must agree with feedModes/requireProtectedRefFeeds.
+  # feed.update with before/after. Feeds missing here are kept (removal only via `yardlock feeds apply --prune`).
+  # mode is stored with the feed: `yardlock feeds apply` changes it live, but a restart re-applies this file, so keep
+  # it in step. mode/require_protected_ref must agree with feedModes/requireProtectedRefFeeds.
   # Keys per feed: approver_groups (required), default_ttl (required, e.g. 365d or never), min_release_age (required),
   # promotes_from, promotion_mode, promotion_min_age, mode, require_protected_ref; reader_groups is reserved.
   feeds: {}

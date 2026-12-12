@@ -2,11 +2,17 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
+	"sync/atomic"
+	"time"
 
 	"github.com/BlackWebWolf/yardlock/internal/core"
+	"github.com/BlackWebWolf/yardlock/internal/formats/blocked"
 )
 
 // feedModeAdapter serves shadow-mode feeds from a second adapter instance. Adapters take one Mode
@@ -14,8 +20,8 @@ import (
 // Adapters whose routes carry no {feed} (OCI serves "/v2/<feed>/<repo>") name it through feedNamer.
 type feedModeAdapter struct {
 	core.FormatAdapter
-	shadow      core.FormatAdapter
-	shadowFeeds map[string]bool
+	shadow   core.FormatAdapter
+	isShadow func(feed string) bool
 }
 
 type feedNamer interface {
@@ -47,7 +53,7 @@ func (a *feedModeAdapter) Mount(r core.Router) {
 			continue
 		}
 		r.Handle(p, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			if a.shadowFeeds[feedOf(req)] {
+			if a.isShadow(feedOf(req)) {
 				sh.ServeHTTP(w, req)
 				return
 			}
@@ -89,4 +95,82 @@ func (d *Deps) checkFeedModes(ctx context.Context) error {
 		return fmt.Errorf("YARDLOCK_TERRAFORM_MODULE_DEFAULT_FEED: unknown feed %q (feeds: %v)", moduleDefault, known)
 	}
 	return nil
+}
+
+// feedModes is the live serving mode of every feed: the stored mode (feeds file, yardlock feeds apply), else
+// YARDLOCK_FEED_MODES, else enforce. Shadow on a protected-ref feed is refused unless YARDLOCK_ALLOW_SHADOW_PROTECTED.
+type feedModes struct {
+	env            map[string]blocked.Mode
+	protected      []string
+	allowProtected bool
+	list           func(context.Context) ([]core.Feed, error)
+	log            *slog.Logger
+
+	shadow  atomic.Pointer[map[string]bool]
+	refused map[string]bool
+}
+
+func (m *feedModes) isShadow(feed string) bool {
+	p := m.shadow.Load()
+	return p != nil && (*p)[feed]
+}
+
+// refresh re-reads the feeds and logs every mode that changed.
+func (m *feedModes) refresh(ctx context.Context) error {
+	feeds, err := m.list(ctx)
+	if err != nil {
+		return fmt.Errorf("feed modes: %w", err)
+	}
+	next, refused := map[string]bool{}, map[string]bool{}
+	for _, f := range feeds {
+		mode := blocked.Mode(f.Mode)
+		if mode == "" {
+			mode = m.env[f.Name]
+		}
+		if !mode.IsShadow() {
+			continue
+		}
+		if slices.Contains(m.protected, f.Name) && !m.allowProtected {
+			refused[f.Name] = true
+			if !m.refused[f.Name] {
+				m.log.Error("shadow mode refused: the feed requires a protected ref (YARDLOCK_ALLOW_SHADOW_PROTECTED); it enforces",
+					"feed", f.Name)
+			}
+			continue
+		}
+		next[f.Name] = true
+	}
+	m.refused = refused
+	prev := m.shadow.Swap(&next)
+	if prev == nil {
+		return nil
+	}
+	all := maps.Clone(*prev)
+	maps.Copy(all, next)
+	for _, name := range slices.Sorted(maps.Keys(all)) {
+		if (*prev)[name] != next[name] {
+			mode := blocked.Enforce
+			if next[name] {
+				mode = blocked.Shadow
+			}
+			m.log.Info("feed mode changed", "feed", name, "mode", mode)
+		}
+	}
+	return nil
+}
+
+// run refreshes the modes every interval until ctx ends; a failed read keeps the previous modes.
+func (m *feedModes) run(ctx context.Context, every time.Duration) error {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-t.C:
+			if err := m.refresh(ctx); err != nil && !errors.Is(err, context.Canceled) {
+				m.log.ErrorContext(ctx, "feed mode reload failed; keeping previous modes", "err", err)
+			}
+		}
+	}
 }

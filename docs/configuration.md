@@ -125,12 +125,12 @@ non-alphanumeric character replaced by `_` (Docker Hub is `DOCKER_IO`). Read by 
 | --- | --- | --- | --- | --- |
 | `YARDLOCK_POLICY_FILE` | | serve, jobs | serve, jobs | Approval policy file. |
 | `YARDLOCK_POLICY_POLL_INTERVAL` | `5s` | | serve, jobs | How often the policy file is checked for changes. |
-| `YARDLOCK_FEEDS_FILE` | | | serve, jobs | YAML declaring every feed (approvers, TTLs, promotion, mode, protected ref); its mode and protected-ref settings must agree with the two variables below when both are set. |
-| `YARDLOCK_FEED_MODES` | (all `enforce`) | | serve, jobs | `feed=shadow\|enforce,...`; a shadow feed serves unapproved bytes and records what it would have blocked. |
+| `YARDLOCK_FEEDS_FILE` | | | serve, jobs | YAML declaring the feeds (approvers, TTLs, promotion, mode, protected ref), applied by the gateway at start; feeds it does not list are kept. Its mode and protected-ref settings must agree with the two variables below when both are set. `yardlock feeds apply` stores the same file, mode included, without a restart. |
+| `YARDLOCK_FEED_MODES` | (all `enforce`) | | serve, jobs | `feed=shadow\|enforce,...` for feeds whose stored mode is unset (no `mode:` in the applied feeds file); a shadow feed serves unapproved bytes and records what it would have blocked. Precedence: [shadow-mode runbook](runbooks/shadow-mode.md). |
 | `YARDLOCK_ALLOW_SHADOW_PROTECTED` | `false` | | serve, jobs | Allow shadow mode on protected-ref feeds. |
 | `YARDLOCK_REQUIRE_PROTECTED_REF_FEEDS` | `staging,prod` | | serve, jobs | Feeds a pipeline may only promote into, or file seed/break-glass requests for, from a protected ref; `none` for no feed. |
 | `YARDLOCK_NOTIFY_SINKS_FILE` | | notifications | serve, jobs | JSON list of notification sinks (Slack incoming webhooks, signed webhooks); see [notifications.md](notifications.md). |
-| `YARDLOCK_FEED_WATCH_INTERVAL` | `5s` | | serve | How often the gateway polls for feed changes. |
+| `YARDLOCK_FEED_WATCH_INTERVAL` | `5s` | | serve | How often the gateway polls for feed changes, feed modes included. |
 
 ## Scanning
 

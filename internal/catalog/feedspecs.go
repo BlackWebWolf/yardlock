@@ -40,6 +40,9 @@ type ApplyFeedOptions struct {
 	Source string
 	Prune  bool
 	DryRun bool
+	// KeepUnlisted leaves feeds the specs do not name as they are instead of failing (serve: a feed added by
+	// `yardlock feeds apply` must not stop a gateway whose own file is older).
+	KeepUnlisted bool
 }
 
 // ErrUnlistedFeeds means the database holds feeds the specs do not name and Prune was not set.
@@ -93,7 +96,7 @@ func (c *Catalog) ApplyFeedSpecs(ctx context.Context, specs []feedconfig.Spec, o
 				plan.Changes = append(plan.Changes, FeedChange{Feed: n, Action: "delete", Before: feedState(byName[n], idName)})
 			}
 		}
-		if len(plan.Unlisted) > 0 && !o.Prune {
+		if len(plan.Unlisted) > 0 && !o.Prune && !o.KeepUnlisted {
 			return fmt.Errorf("%w: %s would be removed; list them in the file or apply with --prune",
 				ErrUnlistedFeeds, strings.Join(plan.Unlisted, ", "))
 		}
@@ -138,9 +141,9 @@ func (c *Catalog) writeFeedSpecs(ctx context.Context, tx pgx.Tx, specs []feedcon
 				default_approval_ttl = make_interval(secs => $3::double precision),
 				min_release_age = make_interval(secs => $4::double precision),
 				promotes_from = (SELECT id FROM feeds WHERE name = $5::text),
-				promotion_mode = $6, promotion_min_age = make_interval(secs => $7::double precision)
+				promotion_mode = $6, promotion_min_age = make_interval(secs => $7::double precision), mode = $8
 			WHERE name = $1`,
-			s.Name, s.ApproverGroups, secs(ttl), s.MinReleaseAge.Seconds(), from, s.PromotionMode, s.PromotionMinAge.Seconds())
+			s.Name, s.ApproverGroups, secs(ttl), s.MinReleaseAge.Seconds(), from, s.PromotionMode, s.PromotionMinAge.Seconds(), specMode(s))
 		if err != nil {
 			return mapErr(err)
 		}
@@ -195,6 +198,7 @@ func feedState(f core.Feed, idName map[core.ID]string) map[string]any {
 	return map[string]any{
 		"approver_groups": orEmptyStrings(groups), "default_ttl": ttl, "min_release_age": feedconfig.FormatDuration(f.MinReleaseAge),
 		"promotes_from": from, "promotion_mode": string(f.PromotionMode), "promotion_min_age": feedconfig.FormatDuration(f.PromotionMinAge),
+		"mode": modeState(f.Mode),
 	}
 }
 
@@ -206,7 +210,33 @@ func specState(s feedconfig.Spec) map[string]any {
 	return map[string]any{
 		"approver_groups": orEmptyStrings(s.ApproverGroups), "default_ttl": ttl, "min_release_age": feedconfig.FormatDuration(s.MinReleaseAge),
 		"promotes_from": s.PromotesFrom, "promotion_mode": s.PromotionMode, "promotion_min_age": feedconfig.FormatDuration(s.PromotionMinAge),
+		"mode": modeState(ptrOr(specMode(s), "")),
 	}
+}
+
+// ModeUnset is how plans and audit events show a feed whose mode no feeds file sets.
+const ModeUnset = "unset"
+
+func modeState(m string) string {
+	if m == "" {
+		return ModeUnset
+	}
+	return m
+}
+
+func specMode(s feedconfig.Spec) *string {
+	if s.Mode == nil {
+		return nil
+	}
+	m := string(*s.Mode)
+	return &m
+}
+
+func ptrOr[T any](p *T, def T) T {
+	if p == nil {
+		return def
+	}
+	return *p
 }
 
 // diff returns the before and after values of the keys that differ.

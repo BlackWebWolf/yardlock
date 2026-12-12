@@ -56,24 +56,15 @@ func (d *Deps) pinningConfig(reg prometheus.Registerer, format string) pinning.C
 	return pc
 }
 
-// buildAdapters constructs every enabled adapter; reg receives their metrics. When any feed runs in
-// shadow mode a second, shadow-mode set is built and each adapter routes by the feed in the request path.
-func (d *Deps) buildAdapters(reg prometheus.Registerer, ociAuth *oci.AuthConfig) (Adapters, error) {
+// buildAdapters constructs every enabled adapter; reg receives their metrics. With modes (the gateway) a second,
+// shadow-mode set is built too and each adapter routes by the feed's live mode.
+func (d *Deps) buildAdapters(reg prometheus.Registerer, ociAuth *oci.AuthConfig, modes *feedModes) (Adapters, error) {
 	if err := configureUpstreamHTTP(d.Config); err != nil {
 		return nil, err
 	}
 	enforce, err := d.buildAdapterSet(reg, ociAuth, blocked.Enforce)
-	if err != nil {
-		return nil, err
-	}
-	shadowFeeds := map[string]bool{}
-	for f, m := range d.Config.FeedModes {
-		if m.IsShadow() {
-			shadowFeeds[f] = true
-		}
-	}
-	if len(shadowFeeds) == 0 {
-		return enforce, nil
+	if err != nil || modes == nil {
+		return enforce, err
 	}
 	shadow, err := d.buildAdapterSet(prometheus.NewRegistry(), ociAuth, blocked.Shadow)
 	if err != nil {
@@ -81,7 +72,7 @@ func (d *Deps) buildAdapters(reg prometheus.Registerer, ociAuth *oci.AuthConfig)
 	}
 	out := Adapters{}
 	for f, ad := range enforce {
-		out[f] = &feedModeAdapter{FormatAdapter: ad, shadow: shadow[f], shadowFeeds: shadowFeeds}
+		out[f] = &feedModeAdapter{FormatAdapter: ad, shadow: shadow[f], isShadow: modes.isShadow}
 	}
 	return out, nil
 }

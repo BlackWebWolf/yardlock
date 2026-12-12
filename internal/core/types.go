@@ -139,6 +139,8 @@ type Feed struct {
 	// this feed; empty = nobody (fail closed).
 	ApproverGroups []string
 	CreatedAt      time.Time
+	// Mode is "enforce" or "shadow" as stored from a feeds file; "" = not set there (YARDLOCK_FEED_MODES, else enforce).
+	Mode string
 }
 
 type PromotionMode string

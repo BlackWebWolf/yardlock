@@ -12,21 +12,39 @@ A feed in `mode: shadow` serves versions that are not approved, so a team can ad
 
 ## Configuration
 
-`YARDLOCK_FEED_MODES` sets the mode per feed (Helm: `config.feedModes`):
+The mode is set per feed as `mode: shadow|enforce` in the feeds file (`YARDLOCK_FEEDS_FILE`, Helm `config.feeds`) and
+stored with the feed, so it changes without a restart:
 
 ```
-YARDLOCK_FEED_MODES=sandbox=shadow,staging=enforce,prod=enforce
+yardlock feeds apply --file feeds.yaml --dry-run   # prints e.g. "update sandbox: mode unset -> shadow"
+yardlock feeds apply --file feeds.yaml
 ```
 
-- With `YARDLOCK_FEEDS_FILE` (Helm: `config.feeds`) the mode can be set per feed as `mode: shadow|enforce` instead; when both are set they must agree, or the process refuses to start.
+Every gateway replica picks the new mode up within `YARDLOCK_FEED_WATCH_INTERVAL` (default 5s) and logs
+`feed mode changed`. The change is audited as `feed.update` with `before`/`after` `mode` and the actor.
+
+Precedence, per feed:
+
+1. `mode` stored from a feeds file, by `yardlock feeds apply` or by the gateway applying its own `YARDLOCK_FEEDS_FILE`
+   at start;
+2. otherwise `YARDLOCK_FEED_MODES` (Helm `config.feedModes`), e.g. `sandbox=shadow,staging=enforce`;
+3. otherwise enforce.
+
+A feed without `mode:` in the applied file is stored as `unset` and falls back to 2. The file stays the declarative
+source: a gateway re-applies its own file when it starts, so keep the mounted file (the chart's ConfigMap) in step with
+what you apply, or a restart reverts the mode. Feeds in the database that the gateway's file does not list are kept
+(logged as a warning), so a feed added with `feeds apply` no longer stops a gateway; only `feeds apply --prune`
+removes feeds.
+
+- When `YARDLOCK_FEED_MODES` and the gateway's feeds file both set a mode they must agree, or the process refuses to start.
 - Feeds not listed enforce. An unknown mode, a duplicate entry or a feed that does not exist is a startup error.
-- The feeds in `YARDLOCK_REQUIRE_PROTECTED_REF_FEEDS` (default `staging,prod`; chart `config.requireProtectedRefFeeds`) must not run in shadow: the process refuses to start. `YARDLOCK_ALLOW_SHADOW_PROTECTED=true` (Helm: `config.allowShadowProtected`) overrides this knowingly; shadow on a protected feed serves unapproved bytes to production builds.
+- The feeds in `YARDLOCK_REQUIRE_PROTECTED_REF_FEEDS` (default `staging,prod`; chart `config.requireProtectedRefFeeds`) must not run in shadow: the process refuses to start, `feeds apply` refuses the file, and a running gateway keeps such a feed in enforce and logs an error. `YARDLOCK_ALLOW_SHADOW_PROTECTED=true` (Helm: `config.allowShadowProtected`) overrides this knowingly; shadow on a protected feed serves unapproved bytes to production builds. `require_protected_ref` itself is still read at start only.
 - All adapters receive the public URL (`YARDLOCK_PUBLIC_URL`), so enforce-mode refusals carry the request link in `X-Yardlock-Request-URL`.
-- Each format adapter has one mode, so when any feed is in shadow the gateway builds a second, shadow-mode instance of each adapter and routes by the `{feed}` path segment (OCI: the first element of the repository name, or `YARDLOCK_OCI_DEFAULT_FEED` for registry-mirror names). The shadow instances' pinning and upstream metrics are not exported.
+- Each format adapter has one mode, so the gateway builds a second, shadow-mode instance of each adapter and routes each request by its feed's current mode, read from the `{feed}` path segment (OCI: the first element of the repository name, or `YARDLOCK_OCI_DEFAULT_FEED` for registry-mirror names). The shadow instances' pinning and upstream metrics are not exported.
 
 ## Rollout
 
-1. Start the feed in shadow: set `feedModes: {sandbox: shadow}` (or add the feed to `YARDLOCK_FEED_MODES`) and roll the gateway. Point clients at the feed as usual, see `docs/clients/`.
+1. Start the feed in shadow: set `mode: shadow` on it in the feeds file and `yardlock feeds apply` it (no restart), or set `feedModes: {sandbox: shadow}` and roll the gateway. Point clients at the feed as usual, see `docs/clients/`.
 2. Let normal builds run for a full release cycle (a week is a good floor).
 3. Read the report:
 
@@ -36,7 +54,7 @@ YARDLOCK_FEED_MODES=sandbox=shadow,staging=enforce,prod=enforce
 
    `--format json` is for scripts; omit `--feed` for all feeds. The command reads the database with `YARDLOCK_DATABASE_DSN_GATEWAY` (or `YARDLOCK_DATABASE_DSN`).
 4. File requests for every entry that should keep working (`yardlock request`, or `yardlock seed` for a bulk plan) and approve them. Rejected and revoked versions were refused all along; entries for them need a code change, not an approval.
-5. Switch to enforce when a fresh report over the last cycle is empty: remove the feed from `feedModes` (or set it to `enforce`) and roll the gateway. Afterwards check that clients now get the request link instead of failures you did not expect (blocked-fetch stats of the feed).
+5. Switch to enforce when a fresh report over the last cycle is empty: set `mode: enforce` in the feeds file and apply it (or remove the feed from `feedModes` and roll the gateway). Afterwards check that clients now get the request link instead of failures you did not expect (blocked-fetch stats of the feed).
 
 Rollback is the reverse of step 5; shadow never approves anything, so nothing needs cleaning up.
 

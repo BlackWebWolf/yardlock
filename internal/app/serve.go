@@ -49,6 +49,7 @@ type Gateway struct {
 	// Watcher fans out feed changes; adapters that cache feed views subscribe to it.
 	Watcher *approval.Watcher
 
+	modes  *feedModes
 	wg     sync.WaitGroup
 	cancel context.CancelFunc
 }
@@ -100,8 +101,13 @@ func (g *Gateway) build(ctx context.Context, o GatewayOptions) error {
 	if err := g.checkFeedModes(ctx); err != nil {
 		return err
 	}
+	g.modes = &feedModes{env: cfg.FeedModes, protected: cfg.ProtectedRefFeeds, allowProtected: cfg.AllowShadowProtected,
+		list: g.Catalog.ListFeeds, log: log}
+	if err := g.modes.refresh(ctx); err != nil {
+		return err
+	}
 	reg := prometheus.NewRegistry()
-	if g.Adapters, err = g.buildAdapters(reg, ociAuth); err != nil {
+	if g.Adapters, err = g.buildAdapters(reg, ociAuth, g.modes); err != nil {
 		return err
 	}
 	if cfg.HasFormat(string(core.FormatTerraformModule)) && cfg.TerraformModuleURLKey == nil {
@@ -174,10 +180,11 @@ func (g *Gateway) build(ctx context.Context, o GatewayOptions) error {
 // Handler is the main HTTP handler, for in-process use.
 func (g *Gateway) Handler() http.Handler { return g.Server.Handler() }
 
-// Start runs the background loops (policy reload, feed-change watcher) until Close.
+// Start runs the background loops (policy reload, feed-change watcher, feed modes) until Close.
 func (g *Gateway) Start(ctx context.Context) {
 	ctx, g.cancel = context.WithCancel(ctx)
-	for _, run := range []func(context.Context) error{g.Policy.Run, g.Watcher.Run} {
+	modes := func(ctx context.Context) error { return g.modes.run(ctx, g.Config.FeedWatchInterval) }
+	for _, run := range []func(context.Context) error{g.Policy.Run, g.Watcher.Run, modes} {
 		g.wg.Go(func() {
 			if err := run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 				g.Log.Error("background loop stopped", "err", err)

@@ -12,14 +12,14 @@ import (
 
 const feedCols = `id, name, (EXTRACT(EPOCH FROM min_release_age) * 1000000)::bigint,
 	(EXTRACT(EPOCH FROM default_approval_ttl) * 1000000)::bigint, promotes_from, promotion_mode,
-	(EXTRACT(EPOCH FROM promotion_min_age) * 1000000)::bigint, created_at, approver_groups`
+	(EXTRACT(EPOCH FROM promotion_min_age) * 1000000)::bigint, created_at, approver_groups, COALESCE(mode, '')`
 
 func scanFeed(r pgx.Row) (core.Feed, error) {
 	var f core.Feed
 	var minAge, minPromo int64
 	var ttl *int64
 	var mode string
-	err := r.Scan(&f.ID, &f.Name, &minAge, &ttl, &f.PromotesFrom, &mode, &minPromo, &f.CreatedAt, &f.ApproverGroups)
+	err := r.Scan(&f.ID, &f.Name, &minAge, &ttl, &f.PromotesFrom, &mode, &minPromo, &f.CreatedAt, &f.ApproverGroups, &f.Mode)
 	f.MinReleaseAge = time.Duration(minAge) * time.Microsecond
 	if ttl != nil {
 		f.DefaultApprovalTTL = time.Duration(*ttl) * time.Microsecond
