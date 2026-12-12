@@ -233,6 +233,32 @@ func packageName(r *http.Request) (string, bool) {
 	return name, ValidName(name)
 }
 
+// Discover records k in the catalog when the upstream registry publishes it, so a version no client has fetched
+// yet (a lockfile request, the web form, an agent) can be requested; it downloads no tarball (the fetch job does,
+// with signature and integrity checks).
+func (a *Adapter) Discover(ctx context.Context, k core.VersionKey) (core.Version, error) {
+	if !ValidName(k.Ref.Name) || k.Version == "" {
+		return core.Version{}, fmt.Errorf("%w: npm package %q version %q", core.ErrInvalid, k.Ref.Name, k.Version)
+	}
+	body, etag, err := a.cl.Packument(ctx, k.Ref.Name)
+	if err != nil {
+		return core.Version{}, err
+	}
+	var doc struct {
+		Versions map[string]json.RawMessage `json:"versions"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return core.Version{}, fmt.Errorf("%w: packument: %v", core.ErrUpstream, err)
+	}
+	if _, ok := doc.Versions[k.Version]; !ok {
+		return core.Version{}, fmt.Errorf("%w: %s is not published upstream", core.ErrNotFound, k)
+	}
+	if _, err := a.record(ctx, k.Ref, body, etag); err != nil {
+		return core.Version{}, err
+	}
+	return a.deps.Catalog.GetVersion(ctx, k)
+}
+
 // record registers the package and its upstream versions as discovered; it never approves anything.
 func (a *Adapter) record(ctx context.Context, ref core.PackageRef, body []byte, etag string) (core.Package, error) {
 	upstream := a.cl.Base

@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <img alt="Demo: npm install of an unapproved version is refused with a request link; alice requests it from the CLI; carol approves it in the web UI; the install then succeeds" src="docs/images/demo.gif" width="860">
+  <img alt="Demo: npm install of an unapproved version is refused with a request link; alice requests it from the CLI; carol approves it in the web UI; the install then succeeds; a coding agent checks a dependency through the Yardlock MCP server and files a request instead of working around the block" src="docs/images/demo.gif" width="860">
 </p>
 
 ---
@@ -64,6 +64,9 @@ flowchart LR
 - Policy as YAML: auto-approve patch and minor bumps with a clean scan, hold releases younger than N days, send
   majors to review, reject on failed scans.
 - Four-eyes approval: the requester can never approve their own request.
+- **Coding agents ask too:** `yardlock mcp` is an MCP server that lets Claude Code and other agents check a
+  version before installing it, pick an approved one, or file a request with a reason. Agents can request,
+  never approve. See [docs/clients/ai-agents.md](docs/clients/ai-agents.md).
 - Approvals expire. Versions can be revoked, and a revoked version leaves every feed at once.
 - Break-glass requests for incidents: fast, but still audited, flagged and approved by someone else.
 - **Shadow mode:** put a feed in front of real builds, serve everything, and get a report of what *would* have
@@ -261,7 +264,7 @@ decisions are recorded as ADRs in [docs/adr/](docs/adr/), and the threat model a
 | | |
 |---|---|
 | Product overview | [docs/product.md](docs/product.md) |
-| Client setup | [npm](docs/clients/npm.md) · [Terraform](docs/clients/terraform.md) · [Docker/OCI](docs/clients/docker.md) · [raw](docs/clients/raw.md) |
+| Client setup | [npm](docs/clients/npm.md) · [Terraform](docs/clients/terraform.md) · [Docker/OCI](docs/clients/docker.md) · [raw](docs/clients/raw.md) · [AI coding agents (MCP)](docs/clients/ai-agents.md) |
 | Deployment | [Kubernetes](docs/deploy/kubernetes.md) · [EKS](docs/deploy/eks.md) |
 | Checks and policy | [docs/checks.md](docs/checks.md) · [examples/policy](examples/policy/) |
 | Operations | [runbooks](docs/runbooks/): break-glass, restore, upgrade, key rotation, digest mismatch, shadow mode |
