@@ -21,7 +21,7 @@ import (
 	"github.com/BlackWebWolf/yardlock/internal/devidp"
 )
 
-const usage = "usage: devidp serve | healthcheck | gen-secrets < users.json > secrets.tar"
+const usage = "usage: devidp serve | healthcheck | gen-secrets < users.json > secrets.tar | sync-users < secrets.tar > secrets.tar (users.json in DEVIDP_USERS_JSON)"
 
 func main() {
 	if len(os.Args) < 2 {
@@ -36,6 +36,8 @@ func main() {
 		err = healthcheck()
 	case "gen-secrets":
 		err = genSecrets(os.Stdin, os.Stdout)
+	case "sync-users":
+		err = syncUsers([]byte(os.Getenv("DEVIDP_USERS_JSON")), os.Stdin, os.Stdout)
 	default:
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)

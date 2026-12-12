@@ -22,6 +22,38 @@ retarget_idp() {
 	touch "$STATE_DIR/.secrets-reloaded"
 }
 
+extract_host() {
+	rm -rf "$STATE_DIR/host"
+	tar -xf "$STATE_DIR/secrets.tar" -C "$STATE_DIR" host
+	for f in passwords tokens.env public.env; do mv "$STATE_DIR/host/$f" "$STATE_DIR/$f"; done
+	rmdir "$STATE_DIR/host"
+}
+
+users_sum() { shasum -a 256 "$LOCAL_DIR/users.json" | cut -d' ' -f1; }
+
+# Users added to users.json after the secrets were generated get a password and an API token, and changed groups
+# reach the IdP and the tokens; existing passwords and tokens are kept.
+sync_users() {
+	local sum
+	sum=$(users_sum)
+	[ "$(saved users.sum)" = "$sum" ] && return 0
+	if ! docker run --rm -i --network none -e DEVIDP_USERS_JSON="$(cat "$LOCAL_DIR/users.json")" "yardlock-devidp:$TAG" \
+		sync-users <"$STATE_DIR/secrets.tar" >"$STATE_DIR/secrets.tar.tmp"; then
+		rm -f "$STATE_DIR/secrets.tar.tmp"
+		log "users.json changed, but yardlock-devidp:$TAG cannot sync users (older image): rebuild it or run make local-reset"
+		return 0
+	fi
+	if [ -s "$STATE_DIR/secrets.tar.tmp" ]; then
+		log "users.json changed: adding new users and updating groups (existing passwords and tokens are kept)"
+		mv "$STATE_DIR/secrets.tar.tmp" "$STATE_DIR/secrets.tar"
+		extract_host
+		touch "$STATE_DIR/.secrets-reloaded"
+	else
+		rm -f "$STATE_DIR/secrets.tar.tmp"
+	fi
+	echo "$sum" >"$STATE_DIR/users.sum"
+}
+
 secrets() {
 	mkdir -p "$STATE_DIR"
 	chmod 0700 "$STATE_DIR"
@@ -34,11 +66,10 @@ secrets() {
 		sed "s#\"public_url\": \"[^\"]*\"#\"public_url\": \"$PUBLIC_URL\"#" "$LOCAL_DIR/users.json" |
 			docker run --rm -i --network none "yardlock-devidp:$TAG" gen-secrets >"$STATE_DIR/secrets.tar.tmp"
 		mv "$STATE_DIR/secrets.tar.tmp" "$STATE_DIR/secrets.tar"
-		rm -rf "$STATE_DIR/host"
-		tar -xf "$STATE_DIR/secrets.tar" -C "$STATE_DIR" host
-		for f in passwords tokens.env public.env; do mv "$STATE_DIR/host/$f" "$STATE_DIR/$f"; done
-		rmdir "$STATE_DIR/host"
+		extract_host
+		users_sum >"$STATE_DIR/users.sum"
 	fi
+	sync_users
 	retarget_idp
 	# The scan key reaches the worker as an env var, never as a file its checks could read.
 	printf 'YARDLOCK_SCAN_KEY=%s\n' "$(tar -xOf "$STATE_DIR/secrets.tar" scan/scan.key)" >"$STATE_DIR/scan.env"

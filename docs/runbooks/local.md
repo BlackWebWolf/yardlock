@@ -109,6 +109,46 @@ docker pull yardlock.example.com:8443/sandbox/library/alpine:3.20
 the first line then.) Without these steps use `crane` in the `clients` container (`make local-shell`). These steps
 were not run here; verify them on your machine.
 
+### Containers, builds and kind reaching the stack
+
+Inside a container `yardlock.localhost` is the container itself, not the stack, and the stack's port is published
+on the VM's (or Linux host's) 127.0.0.1 only. Three ways in:
+
+- **The stack's `clients` network.** `docker run --network yardlock-local_clients ...` (or `docker network connect
+  yardlock-local_clients <container>`) resolves `yardlock.localhost` and `s3.yardlock.localhost` to Caddy through the
+  compose aliases, on the same port. The network is internal: a container that needs other internet access joins it
+  as a second network.
+- **Host networking.** On colima a `docker build` cannot reach the stack from the default build network; build with
+  `docker build --network host --add-host yardlock.localhost:127.0.0.1 ...`, so `RUN npm ci` and `FROM` pulls from
+  the gateway reach the VM's published port.
+- **`host.docker.internal`.** Containers on any bridge network reach the host there (Docker Desktop and colima map
+  it; on Linux add `--add-host host.docker.internal:host-gateway`). Map the stack's names to it:
+  `--add-host yardlock.localhost:host-gateway --add-host s3.yardlock.localhost:host-gateway`.
+
+kind has no `extraHosts`, so map the names inside each node after `kind create cluster` (repeat after a node
+restart):
+
+```sh
+for n in $(kind get nodes); do
+  docker exec "$n" sh -c 'ip=$(getent ahostsv4 host.docker.internal | awk "NR==1{print \$1}");
+    echo "$ip yardlock.localhost s3.yardlock.localhost" >> /etc/hosts'
+done
+```
+
+The node's containerd also needs the CA and, for Docker Hub names, the mirror file: `yardlock setup containerd
+--url https://yardlock.localhost:8443 --ca deploy/local/.state/ca.crt` prints `hosts.toml`; copy it and the CA into
+`/etc/containerd/certs.d/docker.io/` of each node. Pods pull with an `imagePullSecret` holding a token (containerd's
+`hosts.toml` carries no credentials). In every case the client must also trust `deploy/local/.state/ca.crt`.
+
+### Client configuration on the Mac
+
+`yardlock setup <format> --url https://yardlock.localhost:8443 --feed sandbox --ca deploy/local/.state/ca.crt`
+prints the npm, Go, Terraform, Helm, Docker or containerd configuration for the stack (`--write` writes the npmrc,
+terraformrc and `GOAUTH` helper into `~/.config/yardlock`; see [CLI](../cli.md#client-configuration-yardlock-setup)).
+npm takes the CA from `cafile=`. Go, Terraform and Helm on macOS ignore `SSL_CERT_FILE` and trust only the keychain;
+`setup` prints the `security add-trusted-cert` command for the CA but never runs it. Trusting it lets that CA sign
+any host for your account; the alternative is running those tools in the `clients` container.
+
 ## Through a Cloudflare Tunnel
 
 To reach the stack from outside the laptop, run `cloudflared` on the Mac and publish the hostname through it.
@@ -158,7 +198,7 @@ Passwords are random per install, in `deploy/local/.state/passwords`; API tokens
 
 | User | Groups | Can |
 | --- | --- | --- |
-| alice | developers | request |
+| alice | developers, yardlock-seeders | request; seed requests pass a policy seed gate for `yardlock-seeders` |
 | bob | developers, sandbox-approvers, staging-approvers | approve sandbox and staging |
 | carol | prod-approvers | approve prod |
 | dana | ai-tooling, revokers | revoke |
@@ -168,8 +208,17 @@ Passwords are random per install, in `deploy/local/.state/passwords`; API tokens
 
 The IdP (`cmd/devidp`, build tag `devidp`) keeps sessions and its signing key in memory: restarting it logs everyone
 out of the UI. It is never part of the `yardlock` binary or the `yardlock` image (`cmd/yardlock` has a test for that);
-it ships only as the separate `yardlock-devidp` image (Dockerfile target `devidp`) for test installs. Users added to
-`users.json` appear after `make local-reset`.
+it ships only as the separate `yardlock-devidp` image (Dockerfile target `devidp`) for test installs.
+
+Every user gets an API token. Users added to `users.json` after the secrets were generated, and changed groups, reach
+the stack on the next `make local-up`: `init.sh` runs `devidp sync-users`, which adds a password and token for each
+new user and keeps the existing ones, then restarts the stack once so the containers remount the secrets. A stack
+created before this (for example without `frank` and `grace` in `tokens.env`) catches up the same way; it needs a
+`yardlock-devidp` image that has `sync-users` (`make local-up` builds it; `make local-reset` also works).
+
+The seed gate is off in `examples/policy/standard.yaml`. To demo it, use a policy with
+`feeds.<feed>.seed: {groups: [yardlock-seeders]}` (`YARDLOCK_LOCAL_POLICY`, below): alice's `yardlock seed` requests
+then skip review when their checks pass.
 
 ## Second stack for the e2e suite
 
@@ -181,7 +230,7 @@ stack follow `YARDLOCK_LOCAL_TAG` (default `local`).
 
 ## Feeds and policy
 
-`deploy/local/feeds.yaml` is the `YARDLOCK_FEEDS_FILE`: `sandbox` (no release-age gate, approved by
+`deploy/local/feeds.yaml` is the `YARDLOCK_FEEDS_FILE` (`YARDLOCK_LOCAL_FEEDS=/path/feeds.yaml` replaces it): `sandbox` (no release-age gate, approved by
 sandbox-approvers), `staging` and `prod` (7-day minimum release age, protected refs required). Edit it and restart the
 gateway (`bash -c '. deploy/local/lib.sh && dc restart gateway'`) to apply; changes are audited as `feed.update`.
 The policy is `examples/policy/standard.yaml`: sandbox versions are auto-approved only when every required scanner
@@ -198,6 +247,45 @@ checks into the `scan_tmp` volume (`/tmp/vuln`; trivy + osv about 2.2 GB, grype 
 vuln-db update`, at most once a day per check set (`YARDLOCK_VULN_DB_REFRESH=1` forces a refresh). External checks
 (docs/checks.md): write `deploy/local/.state/checks.yaml` and name them in `YARDLOCK_LOCAL_SCANNERS`; while the file
 exists every `dc` call adds `compose.checks.yaml`, which mounts it on gateway, jobs and scan.
+
+`YARDLOCK_LOCAL_POLICY` and `YARDLOCK_LOCAL_FEEDS` replace the policy and the feeds file (absolute or relative to the
+directory you run `make` from). They are not saved: set them on every `make local-up` (or `dc up`) that should keep
+them, since recreating gateway and jobs without them mounts the defaults again. A feed's `mode` (shadow or enforce)
+is read at start, so a new shadow feed needs the feeds file change and a gateway and jobs restart, not only
+`yardlock feeds apply`.
+
+```sh
+YARDLOCK_LOCAL_FEEDS=$PWD/my-feeds.yaml YARDLOCK_LOCAL_POLICY=$PWD/my-policy.yaml make local-up
+```
+
+## Notifications
+
+Write the sinks file ([notifications](../notifications.md)) to `deploy/local/.state/sinks.json`, readable by the
+container user (`chmod 0644`; the state directory itself stays 0700). While it exists every `dc` call adds
+`compose.sinks.yaml`, which mounts it on gateway and jobs as `YARDLOCK_NOTIFY_SINKS_FILE` and maps
+`host.docker.internal` to the host (`host-gateway`, needed on Linux), so a receiver on the Mac is reachable at
+`http://host.docker.internal:<port>/...`. Recreate gateway and jobs to apply:
+`bash -c '. deploy/local/lib.sh && dc up -d gateway jobs'`.
+
+## Local upstream registry
+
+An optional `registry:2` (compose profile `upstream`, plain HTTP) acts as an upstream you control, for example to
+move a tag upstream and show that Yardlock keeps serving the approved digest and refuses the new one until it is
+requested. Gateway and jobs know it as `upstream.localhost` (`YARDLOCK_OCI_ENDPOINTS=upstream.localhost=upstream.localhost:5000`,
+the stack's default; `YARDLOCK_LOCAL_OCI_ENDPOINTS` replaces the list). Plain HTTP is used because the endpoint ends
+in `.localhost`.
+
+```sh
+bash -c '. deploy/local/lib.sh && dc --profile upstream up -d upstream-registry'
+crane copy alpine:3.20 localhost:5001/demo/app:1.0 --insecure      # published on 127.0.0.1:5001 (YARDLOCK_LOCAL_UPSTREAM_PORT)
+yardlock request pkg oci upstream.localhost/demo/app 1.0 --feed sandbox --reason "demo"
+crane pull yardlock.localhost:8443/sandbox/upstream.localhost/demo/app:1.0 app.tar   # from the clients container
+crane copy alpine:3.21 localhost:5001/demo/app:1.0 --insecure      # move the tag upstream
+```
+
+Approval is per digest and the tag is only an alias, so the moved tag does not inherit the approval; what pulls of
+the tag and of the old digest return is described in [Docker/OCI](../clients/docker.md#buildkit--dockerfile). The
+registry's data is in the `upstream_registry` volume; `dc --profile upstream stop upstream-registry` stops it.
 
 ## Using the clients
 

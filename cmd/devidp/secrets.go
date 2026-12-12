@@ -141,7 +141,11 @@ func genSecrets(in io.Reader, out io.Writer) error {
 	put("host/passwords", passwords.String())
 	put("host/tokens.env", tokenEnv.String())
 	put("clients/tokens.env", tokenEnv.String())
+	return writeSecretsTar(files, out)
+}
 
+// writeSecretsTar writes files as a tar stream: a 0700 directory per first path element, files 0600.
+func writeSecretsTar(files map[string]string, out io.Writer) error {
 	tw := tar.NewWriter(out)
 	now := time.Now()
 	dirs := map[string]bool{}

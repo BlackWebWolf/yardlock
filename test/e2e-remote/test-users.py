@@ -15,7 +15,7 @@ import secrets
 import sys
 
 USERS = [
-    ("alice", "Alice (requester)", ["developers"]),
+    ("alice", "Alice (requester, seeder)", ["developers", "yardlock-seeders"]),
     ("bob", "Bob (sandbox + staging approver)", ["developers", "sandbox-approvers", "staging-approvers"]),
     ("carol", "Carol (prod approver)", ["prod-approvers"]),
     ("dana", "Dana (AI tooling, revoker)", ["ai-tooling", "revokers"]),

@@ -17,7 +17,7 @@ log "host name: $LOCAL_HOST (listening on 127.0.0.1:$LOCAL_PORT, public URL $PUB
 
 echo "$PROFILE" >"$STATE_DIR/profile"
 echo "$IMAGES" >"$STATE_DIR/images"
-log "profile: $PROFILE (checks $YARDLOCK_LOCAL_SCANNERS, policy ${YARDLOCK_LOCAL_POLICY#"$REPO_DIR"/}), images: $IMAGES"
+log "profile: $PROFILE (checks $YARDLOCK_LOCAL_SCANNERS, policy ${YARDLOCK_LOCAL_POLICY#"$REPO_DIR"/}, feeds ${YARDLOCK_LOCAL_FEEDS#"$REPO_DIR"/}), images: $IMAGES"
 
 if [ "$IMAGES" = release ]; then
 	echo "$RELEASE_VERSION" >"$STATE_DIR/version"
