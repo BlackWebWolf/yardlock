@@ -188,6 +188,7 @@ Decided by the owner, 2026-12-12.
   - Mention it in the client docs and in npm's `notice` header where supported.
   - Fix `docs/clients/npm.md` "Blocked install" to describe the "no matching version" case.
 - Acceptance: a golden-file test for `yardlock why`; the client docs are updated.
+- Done: `yardlock why <format> <name> <version> [--feed F ...]` (default `YARDLOCK_FEED`) reads `/versions/resolve` and prints the version state and, per feed, the state, the open request's outcome and reasons with its link, the revocation reason, or the `yardlock request pkg` command and request form URL. `--json` prints the raw preflight. Golden file `internal/cli/testdata/why.golden.txt`; listed in `yardlock --help`. `docs/clients/npm.md` describes the filtered-packument `ETARGET` case; `docs/clients/terraform.md` points to `yardlock why`. Not done: an `npm-notice` header on filtered packuments.
 
 ### G-VAL-12 (P3) Tests against real clients are thin for OCI
 - No test runs against a Docker daemon, containerd or BuildKit; there are no large-layer or slow-transfer tests and no yarn/pnpm tests.

@@ -45,8 +45,9 @@ type version struct {
 }
 
 type outcome struct {
-	Kind    string   `json:"kind"`
-	Reasons []string `json:"reasons"`
+	Kind    string     `json:"kind"`
+	Until   *time.Time `json:"until"`
+	Reasons []string   `json:"reasons"`
 }
 
 type requestItem struct {
