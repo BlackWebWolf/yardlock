@@ -263,6 +263,7 @@ Decided by the owner, 2026-12-12.
 - Add `CONTRIBUTING.md` (build, test tiers, `make ci-local`, commit style, DCO or CLA decision) and `CODE_OF_CONDUCT.md`.
 - Add `.github/ISSUE_TEMPLATE/` (bug, feature), `.github/pull_request_template.md`, `CHANGELOG.md` (start at v0.1.0) and `.github/dependabot.yml` (gomod, npm, github-actions, docker).
 - Acceptance: the files exist and GitHub's community profile is complete.
+- Done: `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1), issue forms + `config.yml`, PR template, `CHANGELOG.md` (0.1.0, 0.1.1, Unreleased) and `dependabot.yml` (weekly, minor/patch grouped). Contributor terms: no CLA, no DCO sign-off (one line in `CONTRIBUTING.md`, owner can change it). Owner still has to turn on private vulnerability reporting (Settings → Code security), which `SECURITY.md` and the code-of-conduct contact rely on.
 
 ### G-OSS-2 (P1) Commit identity: decided 2026-12-12
 - Decision (owner): every commit is authored and committed as `michal.kajszczak <michal.kajszczak@gmail.com>`.
@@ -288,6 +289,9 @@ Decided by the owner, 2026-12-12.
 - `go test ./...` walks into `web/node_modules` (it picked up `web/node_modules/flatted/golang/pkg/flatted`). Harmless, but exclude it or document it.
 - `web/screenshots/` holds 7.4 MB of PNGs in Git. Keep only what the README uses, or move them to Git LFS or releases.
 - Secrets: `gitleaks git` over the full history is clean. Its 2 hits are public npm signing keys in `deploy/local/npm-keys.json`; add them to `.gitleaksignore`. Add a gitleaks step to CI.
+- Done: `go.mod` has `ignore ./web/node_modules` (Go 1.25+ directive), so `./...` no longer lists npm-shipped Go packages; `web/` stays outside any Go module build.
+- Done: `.gitleaksignore` holds the npm key fingerprints (both history commits plus the `gitleaks dir` form); the `ci` workflow has a `secrets` job running gitleaks over the full history (version and sha256 pinned in `hack/tools.env`). Because `ci.yml` skips docs-only pushes, docs-only commits are scanned on the next code change.
+- Screenshots (not changed): no file in `web/screenshots/after/` is referenced by README. README uses `docs/images/approvals-{light,dark}.png`; `docs/images/` also holds identical copies of `package-detail-oci-*` and `request-new-from-client-link-*`. The 64 PNGs (7.4 MB) are referenced only by `web/screenshots/after/README.md` (index) and, as a directory, by `docs/ui-design.md`.
 
 ---
 

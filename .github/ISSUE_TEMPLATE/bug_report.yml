@@ -1,0 +1,60 @@
+name: Bug report
+description: Something does not work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not report security vulnerabilities here. Use the private channel in [SECURITY.md](https://github.com/BlackWebWolf/yardlock/security/policy).
+        Remove tokens, passwords and internal hostnames from logs before you paste them.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. make try
+        2. npm install is-number@7.0.0
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Yardlock version
+      description: Image tag or digest, or `yardlock version`, or a commit.
+    validations:
+      required: true
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: Deployment
+      options:
+        - Helm chart
+        - Local stack (make try / make local-up)
+        - Binary
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: format
+    attributes:
+      label: Format
+      multiple: true
+      options:
+        - npm
+        - Terraform / OpenTofu providers
+        - Docker / OCI images
+        - Raw binaries
+        - Not format-specific (UI, policy, auth, audit, ...)
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs and client output
+      render: text
