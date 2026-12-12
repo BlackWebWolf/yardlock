@@ -70,7 +70,13 @@ type Version struct {
 // Servable reports whether the version may be served from any feed at now;
 // the feed must additionally hold an active FeedApproval.
 func (v Version) Servable(now time.Time) bool {
-	return v.State.Servable() && !v.BlobsPending && (v.ExpiresAt == nil || now.Before(*v.ExpiresAt))
+	return v.Approved(now) && !v.BlobsPending
+}
+
+// Approved reports whether the version holds a live approval at now, whether or not the promote job has
+// copied its blobs yet. Promotion needs only this (ADR 0007): serving still waits for the blobs.
+func (v Version) Approved(now time.Time) bool {
+	return v.State.Servable() && (v.ExpiresAt == nil || now.Before(*v.ExpiresAt))
 }
 
 // VersionFile is one blob belonging to a version (tarball, provider zip,

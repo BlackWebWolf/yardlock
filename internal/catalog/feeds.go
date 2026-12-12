@@ -244,7 +244,7 @@ func (c *Catalog) Promote(ctx context.Context, d core.Decision) (core.Decision, 
 			return err
 		}
 		now := orNow(d.DecidedAt, c.now().UTC())
-		if !v.Servable(now) {
+		if !v.Approved(now) {
 			return fmt.Errorf("%w: version is %s", core.ErrNotApproved, v.State)
 		}
 		var active bool

@@ -42,9 +42,9 @@ Google OAuth rejects redirect URIs on `.localhost`, so testing Google sign-in ne
 
 ```sh
 # 1. /etc/hosts (by hand; the scripts never edit it):
-127.0.0.1 yardlock.blackwebwolf.pl s3.yardlock.blackwebwolf.pl
+127.0.0.1 yardlock.example.com s3.yardlock.example.com
 # 2.
-YARDLOCK_LOCAL_HOST=yardlock.blackwebwolf.pl make local-up
+YARDLOCK_LOCAL_HOST=yardlock.example.com make local-up
 ```
 
 `make local-up` stops and prints the exact `/etc/hosts` line when the name does not resolve to 127.0.0.1
@@ -75,10 +75,10 @@ these steps). The VM reaches the published port on its own 127.0.0.1, so inside 
 127.0.0.1 and the daemon must trust the CA. By hand, once per host name:
 
 ```sh
-colima ssh -- sudo sh -c 'echo "127.0.0.1 yardlock.blackwebwolf.pl" >> /etc/hosts'
-colima ssh -- sudo mkdir -p /etc/docker/certs.d/yardlock.blackwebwolf.pl:8443
-colima ssh -- sudo tee /etc/docker/certs.d/yardlock.blackwebwolf.pl:8443/ca.crt < deploy/local/.state/ca.crt
-docker pull yardlock.blackwebwolf.pl:8443/sandbox/library/alpine:3.20
+colima ssh -- sudo sh -c 'echo "127.0.0.1 yardlock.example.com" >> /etc/hosts'
+colima ssh -- sudo mkdir -p /etc/docker/certs.d/yardlock.example.com:8443
+colima ssh -- sudo tee /etc/docker/certs.d/yardlock.example.com:8443/ca.crt < deploy/local/.state/ca.crt
+docker pull yardlock.example.com:8443/sandbox/library/alpine:3.20
 ```
 
 (`certs.d` is read per pull; no daemon restart. The VM's `/etc/hosts` is regenerated when colima restarts, so repeat
@@ -90,22 +90,22 @@ were not run here; verify them on your machine.
 To reach the stack from outside the laptop, run `cloudflared` on the Mac and publish the hostname through it.
 Documentation only: nothing here creates Cloudflare resources.
 
-1. Start the stack with the public name and the edge port: `YARDLOCK_LOCAL_HOST=yardlock.blackwebwolf.pl
+1. Start the stack with the public name and the edge port: `YARDLOCK_LOCAL_HOST=yardlock.example.com
    YARDLOCK_LOCAL_PUBLIC_PORT=443 make local-up`. The URLs, the dev IdP issuer and the S3 endpoint then carry no port;
    Caddy still listens on 8443 locally. Keep the `/etc/hosts` line so the Mac itself also resolves the name.
 2. `cloudflared` ingress (one rule per hostname; `s3.` only if needed, see below):
 
    ```yaml
    ingress:
-     - hostname: yardlock.blackwebwolf.pl
+     - hostname: yardlock.example.com
        service: https://localhost:8443
        originRequest:
-         originServerName: yardlock.blackwebwolf.pl
+         originServerName: yardlock.example.com
          caPool: /absolute/path/to/deploy/local/.state/ca.crt
-     - hostname: s3.yardlock.blackwebwolf.pl
+     - hostname: s3.yardlock.example.com
        service: https://localhost:8443
        originRequest:
-         originServerName: s3.yardlock.blackwebwolf.pl
+         originServerName: s3.yardlock.example.com
          caPool: /absolute/path/to/deploy/local/.state/ca.crt
      - service: http_status:404
    ```
@@ -117,7 +117,7 @@ Documentation only: nothing here creates Cloudflare resources.
    hostname through the tunnel too (and no login in front of it); clients on the laptop can keep resolving it
    through `/etc/hosts`. Presigned URLs carry their own signature.
 4. Put a Cloudflare Access self-hosted application with an email-allow policy in front of
-   `yardlock.blackwebwolf.pl`. Without it the stack, including the dev IdP login page, is on the internet.
+   `yardlock.example.com`. Without it the stack, including the dev IdP login page, is on the internet.
 5. Access blocks non-browser clients (docker, npm, terraform), which cannot do its login. Options:
    - Bypass policy on the package API paths (`/v2/*`, `/<feed>/npm/*`, `/<feed>/terraform/*`, `/<feed>/raw/*`): they
      carry their own bearer-token auth, but are then reachable by anyone holding a token or finding a bug.
@@ -125,7 +125,7 @@ Documentation only: nothing here creates Cloudflare resources.
      cannot send custom headers on every request without a wrapper.
    - Keep clients local through `/etc/hosts`: nothing package-related is exposed; only the browser UI goes through
      the tunnel. Simplest for this test.
-6. Google's redirect URI is `https://yardlock.blackwebwolf.pl/auth/callback` (no port).
+6. Google's redirect URI is `https://yardlock.example.com/auth/callback` (no port).
 
 ## Users
 
@@ -151,8 +151,8 @@ it ships only as the separate `yardlock-devidp` image (Dockerfile target `devidp
 
 `make e2e-local-up` starts another stack next to this one (compose project `yl-e2e`, port 9443, image tag `e2e`, state
 in `deploy/e2e/.state/local-stack`, its own volumes; set `YARDLOCK_E2E_HOST` for another host name), with an extra
-provider `e2e-strict` that requires a group. `make e2e-local` runs the private-test e2e suite
-(`docs/runbooks/private-test.md#end-to-end-suite`) against it; `make e2e-local-down` deletes it. Image tags of any
+provider `e2e-strict` that requires a group. `make e2e-local` runs the e2e suite
+([docs/deploy/kubernetes.md](../deploy/kubernetes.md#end-to-end-suite)) against it; `make e2e-local-down` deletes it. Image tags of any
 stack follow `YARDLOCK_LOCAL_TAG` (default `local`).
 
 ## Feeds and policy

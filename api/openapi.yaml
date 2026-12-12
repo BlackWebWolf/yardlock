@@ -853,7 +853,8 @@ paths:
         capped by the expires_at of the requests that approved the version. Otherwise (review, hold
         or reject) nothing is approved: the version becomes a pending item of a new request in the
         target feed, filed by the caller, and the request is returned (202); an open one is reused.
-        409 code not_approved if the source approval is missing. A pipeline promoting into a feed
+        409 code not_approved if the source approval is missing. Promotion does not wait for the
+        version's blobs to be copied to the approved zone; serving in every feed does. A pipeline promoting into a feed
         with require_protected_ref needs a protected ref (403 code protected_ref_required).
       parameters:
         - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }

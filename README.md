@@ -5,3 +5,5 @@ Go modules, Helm charts and raw binaries that serves **only versions someone app
 metadata in PostgreSQL, a UI to request versions, and an automated security scan on every request.
 
 See `docs/product.md` (what we build) and `docs/decisions.md` (fixed decisions for contributors and agents).
+
+Deploying: `docs/deploy/kubernetes.md` (Helm chart, any cluster) and `docs/deploy/eks.md`.

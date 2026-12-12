@@ -66,14 +66,15 @@ image-local:
 		docker buildx build --platform linux/$$arch --target scanner --build-arg VERSION=$(VERSION) --load -t $(IMAGE)-scanner:$(VERSION)-$$arch .; \
 	done
 
-PRIVATE_TEST_VALUES = -f deploy/terraform/private-test/values-private-test.yaml -f deploy/terraform/private-test/values-vuln-db-egress.yaml \
-	-f deploy/helm/yardlock/ci/private-test-infra-values.yaml
+EKS_VALUES = -f deploy/helm/yardlock/examples/values-eks-example.yaml -f deploy/helm/yardlock/examples/values-vuln-db-egress.yaml
+TEST_INSTALL_VALUES = $(EKS_VALUES) -f deploy/helm/yardlock/ci/test-install-values.yaml
 
 helm-lint:
 	helm lint deploy/helm/yardlock
 	helm lint deploy/helm/yardlock -f deploy/helm/yardlock/ci/full-values.yaml
 	helm lint deploy/helm/yardlock -f deploy/helm/yardlock/ci/vuln-db-artifact-values.yaml
-	helm lint deploy/helm/yardlock $(PRIVATE_TEST_VALUES)
+	helm lint deploy/helm/yardlock $(EKS_VALUES)
+	helm lint deploy/helm/yardlock $(TEST_INSTALL_VALUES)
 	@! helm template yardlock deploy/helm/yardlock --set testIdentityProvider.enabled=true >/dev/null 2>&1 || \
 		{ echo "helm-lint: testIdentityProvider rendered without environment: test" >&2; exit 1; }
 
@@ -81,7 +82,8 @@ helm-template:
 	helm template yardlock deploy/helm/yardlock
 	helm template yardlock deploy/helm/yardlock -f deploy/helm/yardlock/ci/full-values.yaml
 	helm template yardlock deploy/helm/yardlock -f deploy/helm/yardlock/ci/vuln-db-artifact-values.yaml
-	helm template yardlock deploy/helm/yardlock $(PRIVATE_TEST_VALUES)
+	helm template yardlock deploy/helm/yardlock $(EKS_VALUES)
+	helm template yardlock deploy/helm/yardlock $(TEST_INSTALL_VALUES)
 
 .PHONY: govulncheck ci-local
 
@@ -125,9 +127,9 @@ local-anchor:
 
 .PHONY: e2e-remote e2e-remote-cleanup e2e-local-up e2e-local e2e-local-down
 
-# Full e2e suite against a running install: docs/runbooks/private-test.md. KUBECONFIG reaches the cluster.
+# Full e2e suite against a test install on any Kubernetes cluster: docs/deploy/kubernetes.md#end-to-end-suite.
 e2e-remote:
-	@test -n "$(YARDLOCK_E2E_URL)" || { echo "usage: make e2e-remote YARDLOCK_E2E_URL=https://<host>.<tailnet>.ts.net"; exit 2; }
+	@test -n "$(YARDLOCK_E2E_URL)" || { echo "usage: make e2e-remote YARDLOCK_E2E_URL=https://yardlock-test.example.com KUBECONFIG=..."; exit 2; }
 	YARDLOCK_E2E_URL=$(YARDLOCK_E2E_URL) deploy/e2e/run.sh
 
 e2e-remote-cleanup:
