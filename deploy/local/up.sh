@@ -36,12 +36,13 @@ log "starting postgres, seaweedfs, devidp, caddy"
 dc up -d --wait postgres seaweedfs devidp caddy
 "$LOCAL_DIR/init.sh" ca
 
-# trivy/osv scan offline; refresh their databases at most once a day (YARDLOCK_VULN_DB_REFRESH=1 forces it).
-dbs=$(echo "${YARDLOCK_LOCAL_SCANNERS:-integrity,npm-heuristics,trivy,osv}" | tr ',' '\n' | grep -xE 'trivy|osv' | paste -sd, - || true)
-stamp="$STATE_DIR/vuln-db.$(echo "$dbs" | tr ',' '-')"
-if [ -n "$dbs" ] && { [ "${YARDLOCK_VULN_DB_REFRESH:-}" = 1 ] || [ -z "$(find "$stamp" -mtime -1 2>/dev/null)" ]; }; then
-	log "downloading the $dbs vulnerability databases into the scan cache"
-	dc run --rm --no-deps -T scan vuln-db update --scanners "$dbs"
+# Vulnerability checks scan offline; `vuln-db update` refreshes the databases of the configured checks that have one
+# (YARDLOCK_SCANNERS in the scan service), at most once a day (YARDLOCK_VULN_DB_REFRESH=1 forces it).
+checks=${YARDLOCK_LOCAL_SCANNERS:-integrity,npm-heuristics,eol,trivy,osv}
+stamp="$STATE_DIR/vuln-db.$(echo "$checks" | tr ',' '-')"
+if [ "${YARDLOCK_VULN_DB_REFRESH:-}" = 1 ] || [ -z "$(find "$stamp" -mtime -1 2>/dev/null)" ]; then
+	log "downloading the vulnerability databases of $checks into the scan cache"
+	dc run --rm --no-deps -T scan vuln-db update
 	touch "$stamp"
 fi
 

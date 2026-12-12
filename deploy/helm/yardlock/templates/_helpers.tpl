@@ -232,6 +232,7 @@ spec:
       args: {{- toYaml .Values.vulnDbUpdate.args | nindent 8 }}
       env:
         - {name: TMPDIR, value: /tmp}
+        - {name: YARDLOCK_SCANNERS, value: {{ join "," .Values.config.scan.scanners | quote }}}
       securityContext: {{- include "yardlock.containerSecurityContext" . | nindent 8 }}
       resources: {{- toYaml .Values.vulnDbUpdate.resources | nindent 8 }}
       volumeMounts:

@@ -14,14 +14,14 @@ import (
 
 const maxDescription = 2000
 
-func trim(s string) string {
+func Trim(s string) string {
 	if len(s) > maxDescription {
 		return s[:maxDescription]
 	}
 	return s
 }
 
-func parseLevel(s string) core.Severity {
+func ParseLevel(s string) core.Severity {
 	switch strings.ToUpper(strings.TrimSpace(s)) {
 	case "CRITICAL":
 		return core.SeverityCritical
@@ -37,7 +37,7 @@ func parseLevel(s string) core.Severity {
 	return core.SeverityUnknown
 }
 
-func scoreLevel(s string) core.Severity {
+func ScoreLevel(s string) core.Severity {
 	v, err := strconv.ParseFloat(s, 64)
 	switch {
 	case err != nil:
@@ -54,7 +54,7 @@ func scoreLevel(s string) core.Severity {
 	return core.SeverityInfo
 }
 
-func sortFindings(fs []core.Finding) {
+func SortFindings(fs []core.Finding) {
 	slices.SortStableFunc(fs, func(a, b core.Finding) int {
 		if a.Severity != b.Severity {
 			return int(b.Severity) - int(a.Severity)
@@ -98,16 +98,16 @@ func parseTrivy(b []byte) ([]core.Finding, error) {
 			}
 			out = append(out, core.Finding{
 				ID:          v.VulnerabilityID,
-				Severity:    normalizeSeverity(parseLevel(v.Severity)),
+				Severity:    NormalizeSeverity(ParseLevel(v.Severity)),
 				Title:       fmt.Sprintf("%s@%s: %s", v.PkgName, v.InstalledVersion, title),
-				Description: trim(v.Description),
+				Description: Trim(v.Description),
 				Location:    res.Target,
 				FixedIn:     v.FixedVersion,
 				URL:         url,
 			})
 		}
 	}
-	sortFindings(out)
+	SortFindings(out)
 	return out, nil
 }
 
@@ -166,7 +166,7 @@ type osvReport struct {
 	}
 }
 
-func parseOSV(b []byte) ([]core.Finding, error) {
+func ParseOSV(b []byte) ([]core.Finding, error) {
 	var r osvReport
 	if err := json.Unmarshal(b, &r); err != nil {
 		return nil, fmt.Errorf("osv-scanner output: %w", err)
@@ -175,11 +175,11 @@ func parseOSV(b []byte) ([]core.Finding, error) {
 	for _, res := range r.Results {
 		for _, p := range res.Packages {
 			for _, v := range p.Vulns {
-				sev := parseLevel(v.DatabaseSpecific.Severity)
+				sev := ParseLevel(v.DatabaseSpecific.Severity)
 				if sev == core.SeverityUnknown {
 					for _, g := range p.Groups {
 						if slices.Contains(g.IDs, v.ID) {
-							sev = max(sev, scoreLevel(g.MaxSeverity))
+							sev = max(sev, ScoreLevel(g.MaxSeverity))
 						}
 					}
 				}
@@ -209,9 +209,9 @@ func parseOSV(b []byte) ([]core.Finding, error) {
 				}
 				out = append(out, core.Finding{
 					ID:          v.ID,
-					Severity:    normalizeSeverity(sev),
+					Severity:    NormalizeSeverity(sev),
 					Title:       fmt.Sprintf("%s@%s: %s", p.Package.Name, p.Package.Version, title),
-					Description: trim(v.Details),
+					Description: Trim(v.Details),
 					Location:    res.Source.Path,
 					FixedIn:     strings.Join(fixed, ", "),
 					URL:         url,
@@ -219,11 +219,11 @@ func parseOSV(b []byte) ([]core.Finding, error) {
 			}
 		}
 	}
-	sortFindings(out)
+	SortFindings(out)
 	return out, nil
 }
 
-func summarize(name string, fs []core.Finding) string {
+func Summarize(name string, fs []core.Finding) string {
 	var ends []string
 	for _, f := range fs {
 		if eol.Is(f) {
@@ -231,7 +231,7 @@ func summarize(name string, fs []core.Finding) string {
 		}
 	}
 	if len(ends) > 0 {
-		return summarize(name, slices.DeleteFunc(slices.Clone(fs), eol.Is)) + "; " + strings.Join(ends, "; ")
+		return Summarize(name, slices.DeleteFunc(slices.Clone(fs), eol.Is)) + "; " + strings.Join(ends, "; ")
 	}
 	if len(fs) == 0 {
 		return name + ": no known vulnerabilities"

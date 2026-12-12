@@ -1,9 +1,10 @@
 # Production: only first-party Terraform providers, trusted npm scopes and official image
 # patches auto-approve; high/critical findings are rejected outright.
 
+# npm needs two independent vulnerability checks (e.g. osv + trivy, or osv + grype).
 required_scanners:
-  oci: [integrity, trivy]
-  npm: [integrity, osv, npm-heuristics, trivy]
+  oci: [integrity, vulnerability, eol]
+  npm: [integrity, {vulnerability: {min: 2}}, malware]
   terraform: [integrity]
   raw: [integrity]
 

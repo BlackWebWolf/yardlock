@@ -15,10 +15,19 @@ import (
 
 	"github.com/Masterminds/semver/v3"
 
+	"github.com/BlackWebWolf/yardlock/internal/check"
 	"github.com/BlackWebWolf/yardlock/internal/core"
 )
 
 const Name = "npm-heuristics"
+
+var Check = check.Descriptor{
+	Name:    Name,
+	Kinds:   []check.Kind{check.KindMalware},
+	Formats: []core.Format{core.FormatNPM},
+	Doc:     "static supply-chain heuristics on the npm tarball (install scripts, obfuscation, typosquats); never runs package code",
+	New:     func(check.Deps) (core.Scanner, error) { return New(Config{}), nil },
+}
 
 // PreviousArtifact is the previously approved version of the same package.
 // core.Artifact carries no such link, so the worker supplies it through PreviousLoader.

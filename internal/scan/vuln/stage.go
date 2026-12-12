@@ -15,7 +15,7 @@ import (
 	"github.com/BlackWebWolf/yardlock/internal/core"
 )
 
-func copyTo(ctx context.Context, a core.Artifact, f core.VersionFile, dst string) error {
+func CopyFile(ctx context.Context, a core.Artifact, f core.VersionFile, dst string) error {
 	rc, err := a.Open(ctx, f)
 	if err != nil {
 		return err
@@ -35,9 +35,9 @@ func copyTo(ctx context.Context, a core.Artifact, f core.VersionFile, dst string
 	return out.Close()
 }
 
-// stageNPM unpacks the package tarball under dir/pkg and writes a lockfile naming the
+// StageNPM unpacks the package tarball under dir/pkg and writes a lockfile naming the
 // package itself under dir/self, so the scanners judge this exact version.
-func stageNPM(ctx context.Context, a core.Artifact, dir string, maxBytes int64) error {
+func StageNPM(ctx context.Context, a core.Artifact, dir string, maxBytes int64) error {
 	var tgz *core.VersionFile
 	for i, f := range a.Files {
 		if strings.HasSuffix(f.Path, ".tgz") || strings.HasSuffix(f.Path, ".tar.gz") {
@@ -56,7 +56,7 @@ func stageNPM(ctx context.Context, a core.Artifact, dir string, maxBytes int64) 
 	if err := untar(rc, filepath.Join(dir, "pkg"), maxBytes); err != nil {
 		return err
 	}
-	return writeSelfLock(filepath.Join(dir, "self"), a.Version.Ref.Name, a.Version.Name)
+	return WriteSelfLock(filepath.Join(dir, "self"), a.Version.Ref.Name, a.Version.Name)
 }
 
 func untar(r io.Reader, dst string, maxBytes int64) error {
@@ -113,7 +113,7 @@ func untar(r io.Reader, dst string, maxBytes int64) error {
 	}
 }
 
-func writeSelfLock(dir, name, version string) error {
+func WriteSelfLock(dir, name, version string) error {
 	if name == "" || version == "" {
 		return fmt.Errorf("%w: npm version has no name or version", core.ErrInvalid)
 	}
@@ -136,16 +136,16 @@ func writeSelfLock(dir, name, version string) error {
 	return os.WriteFile(filepath.Join(dir, "package-lock.json"), b, 0o600)
 }
 
-// stageOCI lays the version's blobs out as an OCI image layout; the manifest is the file
+// StageOCI lays the version's blobs out as an OCI image layout; the manifest is the file
 // whose digest is Version.Name.
-func stageOCI(ctx context.Context, a core.Artifact, dir string) error {
+func StageOCI(ctx context.Context, a core.Artifact, dir string) error {
 	var manifest *core.VersionFile
 	for i, f := range a.Files {
 		algo, hex, ok := strings.Cut(string(f.Digest), ":")
 		if !ok || algo == "" || hex == "" || !filepath.IsLocal(algo) || !filepath.IsLocal(hex) || strings.ContainsAny(algo+hex, "/\\") {
 			return fmt.Errorf("%w: bad blob digest %q", core.ErrInvalid, f.Digest)
 		}
-		if err := copyTo(ctx, a, f, filepath.Join(dir, "blobs", algo, hex)); err != nil {
+		if err := CopyFile(ctx, a, f, filepath.Join(dir, "blobs", algo, hex)); err != nil {
 			return err
 		}
 		if string(f.Digest) == a.Version.Name {

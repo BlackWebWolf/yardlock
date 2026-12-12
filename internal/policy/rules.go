@@ -9,35 +9,84 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/BlackWebWolf/yardlock/internal/check"
+	"github.com/BlackWebWolf/yardlock/internal/check/builtin"
 	"github.com/BlackWebWolf/yardlock/internal/core"
 )
 
 const DefaultRuleID = "default"
 
 type fileDoc struct {
-	RequiredScanners map[string][]string `yaml:"required_scanners"`
+	RequiredScanners map[string][]reqDoc `yaml:"required_scanners"`
 	Feeds            map[string]feedDoc  `yaml:"feeds"`
 	Rules            []ruleDoc           `yaml:"rules"`
 	Default          *ruleDoc            `yaml:"default"`
 }
 
 type feedDoc struct {
-	RequiredScanners map[string][]string `yaml:"required_scanners"`
+	RequiredScanners map[string][]reqDoc `yaml:"required_scanners"`
 	EOL              string              `yaml:"eol"`
 }
 
-// ScannerFormats lists the scanners a policy may require and the formats each scans; it mirrors the scanners'
-// Applies (checked in internal/app). noop is absent on purpose: it never satisfies a requirement (F11).
-var ScannerFormats = map[string][]core.Format{
-	"integrity":      {core.FormatTerraform, core.FormatNPM, core.FormatOCI, core.FormatRaw},
-	"npm-heuristics": {core.FormatNPM},
-	"trivy":          {core.FormatNPM, core.FormatOCI},
-	"osv":            {core.FormatNPM},
+// reqDoc is a required_scanners entry: a kind or check name ("vulnerability", "trivy"), or {<kind>: {min: N}}.
+type reqDoc struct {
+	token string
+	min   int
 }
+
+func (r *reqDoc) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.ScalarNode {
+		return n.Decode(&r.token)
+	}
+	var m map[string]struct {
+		Min int `yaml:"min"`
+	}
+	if err := n.Decode(&m); err != nil || len(m) != 1 {
+		return fmt.Errorf("line %d: want a kind or check name, or {<kind>: {min: N}}", n.Line)
+	}
+	for k, v := range m {
+		r.token, r.min = k, v.Min
+		if r.min < 1 {
+			return fmt.Errorf("line %d: %s: min must be at least 1", n.Line, k)
+		}
+	}
+	return nil
+}
+
+// Requirement is one entry of required_scanners: an exact check Name, or at least Min checks of Kind.
+type Requirement struct {
+	Name string
+	Kind check.Kind
+	Min  int
+}
+
+func (q Requirement) String() string {
+	switch {
+	case q.Name != "":
+		return q.Name
+	case q.Min > 1:
+		return fmt.Sprintf("%s (min %d)", q.Kind, q.Min)
+	}
+	return string(q.Kind)
+}
+
+// SatisfiedBy lists the checks in ran that count toward q, sorted; q is met by at least max(Min, 1) of them.
+func (q Requirement) SatisfiedBy(reg *check.Registry, ran map[string]core.VerdictStatus) []string {
+	var out []string
+	for _, n := range slices.Sorted(maps.Keys(ran)) {
+		if (q.Name != "" && n == q.Name) || (q.Name == "" && reg.HasKind(n, q.Kind)) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func (q Requirement) met(by []string) bool { return len(by) >= max(q.Min, 1) }
 
 var allFormats = []core.Format{core.FormatTerraform, core.FormatNPM, core.FormatOCI, core.FormatRaw}
 
@@ -192,29 +241,39 @@ type compiledScan struct {
 type RuleSet struct {
 	rules    []rule
 	def      rule
-	required map[core.Format][]string
+	required map[core.Format][]Requirement
 	feeds    map[string]feedPolicy
+	checks   *check.Registry
 }
 
 type feedPolicy struct {
-	required map[core.Format][]string
+	required map[core.Format][]Requirement
 	eolFail  bool
 }
 
-// RequiredScanners is the scanner list a version of format f needs before it may auto-approve into feed.
-func (rs *RuleSet) RequiredScanners(f core.Format, feed string) []string {
+// Requirements are what a version of format f needs before it may auto-approve into feed.
+func (rs *RuleSet) Requirements(f core.Format, feed string) []Requirement {
 	if r, ok := rs.feeds[feed].required[f]; ok {
 		return r
 	}
 	return rs.required[f]
 }
 
+// Checks is the registry the rule set was validated against.
+func (rs *RuleSet) Checks() *check.Registry { return rs.checks }
+
 func (rs *RuleSet) usesBump() bool {
 	return slices.ContainsFunc(rs.rules, func(r rule) bool { return len(r.bumps) > 0 })
 }
 
-// Compile parses and validates a rules document, returning every problem found.
-func Compile(data []byte) (*RuleSet, []error) {
+// Compile parses and validates a rules document against the built-in checks, returning every problem found.
+func Compile(data []byte) (*RuleSet, []error) { return CompileWith(data, nil) }
+
+// CompileWith is Compile against reg (nil = built-in checks).
+func CompileWith(data []byte, reg *check.Registry) (*RuleSet, []error) {
+	if reg == nil {
+		reg = builtin.Registry()
+	}
 	var doc fileDoc
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
@@ -233,14 +292,14 @@ func Compile(data []byte) (*RuleSet, []error) {
 		return nil, []error{err}
 	}
 	var errs []error
-	rs := &RuleSet{feeds: map[string]feedPolicy{}}
+	rs := &RuleSet{feeds: map[string]feedPolicy{}, checks: reg}
 	var es []error
-	rs.required, es = compileRequired("required_scanners", doc.RequiredScanners)
+	rs.required, es = compileRequired("required_scanners", doc.RequiredScanners, reg)
 	errs = append(errs, es...)
 	for _, name := range slices.Sorted(maps.Keys(doc.Feeds)) {
 		fd := doc.Feeds[name]
 		var fp feedPolicy
-		fp.required, es = compileRequired("feeds."+name+".required_scanners", fd.RequiredScanners)
+		fp.required, es = compileRequired("feeds."+name+".required_scanners", fd.RequiredScanners, reg)
 		errs = append(errs, es...)
 		switch fd.EOL {
 		case "", "warn":
@@ -290,14 +349,17 @@ func Compile(data []byte) (*RuleSet, []error) {
 }
 
 // CompileFile is Compile for a deployed policy file: required_scanners must cover every format (F11).
-func CompileFile(data []byte) (*RuleSet, []error) {
-	rs, errs := Compile(data)
+func CompileFile(data []byte) (*RuleSet, []error) { return CompileFileWith(data, nil) }
+
+// CompileFileWith is CompileFile against reg (nil = built-in checks).
+func CompileFileWith(data []byte, reg *check.Registry) (*RuleSet, []error) {
+	rs, errs := CompileWith(data, reg)
 	if len(errs) > 0 {
 		return nil, errs
 	}
 	for _, f := range allFormats {
 		if len(rs.required[f]) == 0 {
-			errs = append(errs, fmt.Errorf("required_scanners.%s: list the scanners a %s version needs before auto-approval", f, f))
+			errs = append(errs, fmt.Errorf("required_scanners.%s: list the check kinds or names a %s version needs before auto-approval", f, f))
 		}
 	}
 	if len(errs) > 0 {
@@ -306,36 +368,67 @@ func CompileFile(data []byte) (*RuleSet, []error) {
 	return rs, nil
 }
 
-func compileRequired(where string, m map[string][]string) (map[core.Format][]string, []error) {
+// compileRequired resolves each entry against reg. A token that is a kind is a kind requirement (a check named like a
+// kind always has that kind); otherwise it must name a check that scans the format. noop is refused.
+func compileRequired(where string, m map[string][]reqDoc, reg *check.Registry) (map[core.Format][]Requirement, []error) {
 	var errs []error
-	out := map[core.Format][]string{}
+	out := map[core.Format][]Requirement{}
 	for _, f := range slices.Sorted(maps.Keys(m)) {
-		names := m[f]
+		entries := m[f]
 		format := core.Format(f)
 		if !format.Valid() {
 			errs = append(errs, fmt.Errorf("%s: unknown format %q", where, f))
 			continue
 		}
-		if len(names) == 0 {
+		if len(entries) == 0 {
 			errs = append(errs, fmt.Errorf("%s.%s: empty list", where, f))
 		}
-		for _, n := range names {
-			formats, known := ScannerFormats[n]
-			switch {
-			case n == "noop":
-				errs = append(errs, fmt.Errorf("%s.%s: noop never satisfies a requirement", where, f))
-			case !known:
-				errs = append(errs, fmt.Errorf("%s.%s: unknown scanner %q", where, f, n))
-			case !slices.Contains(formats, format):
-				errs = append(errs, fmt.Errorf("%s.%s: scanner %q does not scan %s", where, f, n, f))
-			case slices.Contains(out[format], n):
-				errs = append(errs, fmt.Errorf("%s.%s: duplicate scanner %q", where, f, n))
-			default:
-				out[format] = append(out[format], n)
+		for _, e := range entries {
+			bad := func(format string, a ...any) {
+				errs = append(errs, fmt.Errorf("%s.%s: "+format, append([]any{where, f}, a...)...))
 			}
+			var q Requirement
+			k := check.Kind(e.token)
+			d, named := reg.Get(e.token)
+			switch {
+			case reg.IsKind(k):
+				q = Requirement{Kind: k, Min: max(e.min, 1)}
+				if n := len(reg.Providers(k, format)); n < q.Min {
+					bad("%d check(s) of kind %s scan %s, %d required", n, k, f, q.Min)
+					continue
+				}
+			case e.min > 0:
+				bad("%q is not a check kind; min applies to kinds only", e.token)
+				continue
+			case named && d.Inert:
+				bad("%s never satisfies a requirement", e.token)
+				continue
+			case !named:
+				bad("unknown check or kind %q (checks: %s; kinds: %s)", e.token,
+					strings.Join(reg.Names(), ", "), strings.Join(kindNames(reg), ", "))
+				continue
+			case !reg.Applies(e.token, format):
+				bad("check %q does not scan %s", e.token, f)
+				continue
+			default:
+				q = Requirement{Name: e.token}
+			}
+			if slices.ContainsFunc(out[format], func(x Requirement) bool { return x.Name == q.Name && x.Kind == q.Kind }) {
+				bad("duplicate %q", e.token)
+				continue
+			}
+			out[format] = append(out[format], q)
 		}
 	}
 	return out, errs
+}
+
+func kindNames(reg *check.Registry) []string {
+	var out []string
+	for _, k := range reg.Kinds() {
+		out = append(out, string(k))
+	}
+	return out
 }
 
 func compileRule(d ruleDoc, isDefault bool) (rule, []error) {

@@ -19,6 +19,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BlackWebWolf/yardlock/internal/check"
+	"github.com/BlackWebWolf/yardlock/internal/check/builtin"
 	"github.com/BlackWebWolf/yardlock/internal/feedconfig"
 	"github.com/BlackWebWolf/yardlock/internal/formats/blocked"
 )
@@ -132,12 +134,14 @@ type Config struct {
 	Scanners        []string
 	ScanTimeout     time.Duration
 	ScanConcurrency int
-	TrivyBinary     string
-	OSVBinary       string
-	VulnCacheDir    string
-	ExpireEvery     time.Duration
-	PromoteEvery    time.Duration
-	RecheckHour     int
+	// ChecksFile declares external checks (YAML); Checks is the built-in registry plus those.
+	ChecksFile string
+	Checks     *check.Registry
+	// CheckSettings holds the configured value of every setting the registered checks declare (key without prefix).
+	CheckSettings map[string]string
+	ExpireEvery   time.Duration
+	PromoteEvery  time.Duration
+	RecheckHour   int
 	// EvaluatePollInterval is how often the jobs worker looks for stored verdicts to evaluate.
 	EvaluatePollInterval time.Duration
 	FeedWatchInterval    time.Duration
@@ -172,10 +176,18 @@ const (
 
 var roleNameRe = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
 
-var (
-	AllFormats    = []string{"terraform", "npm", "oci", "raw"}
-	KnownScanners = []string{"noop", "integrity", "npm-heuristics", "trivy", "osv"}
-)
+var AllFormats = []string{"terraform", "npm", "oci", "raw"}
+
+// Registry is the check registry: built-in checks plus CHECKS_FILE.
+func (c Config) Registry() *check.Registry {
+	if c.Checks != nil {
+		return c.Checks
+	}
+	return builtin.Registry()
+}
+
+// Setting returns the configured value of a check setting ("" = the check's default).
+func (c Config) Setting(key string) string { return c.CheckSettings[key] }
 
 type loader struct {
 	getenv   func(string) string
@@ -345,9 +357,7 @@ func load(l *loader) (Config, error) {
 		Scanners:               list(l.str("SCANNERS", "")),
 		ScanTimeout:            l.dur("SCAN_TIMEOUT", 5*time.Minute),
 		ScanConcurrency:        l.integer("SCAN_CONCURRENCY", 2, 1, 256),
-		TrivyBinary:            l.str("TRIVY_BINARY", "trivy"),
-		OSVBinary:              l.str("OSV_BINARY", "osv-scanner"),
-		VulnCacheDir:           l.str("VULN_CACHE_DIR", ""),
+		ChecksFile:             l.str("CHECKS_FILE", ""),
 		ExpireEvery:            l.dur("EXPIRE_EVERY", 5*time.Minute),
 		PromoteEvery:           l.dur("PROMOTE_EVERY", 15*time.Minute),
 		RecheckHour:            l.integer("RECHECK_HOUR", 2, 0, 23),
@@ -409,6 +419,18 @@ func load(l *loader) (Config, error) {
 	}
 	if err := c.LogLevel.UnmarshalText([]byte(l.str("LOG_LEVEL", "info"))); err != nil {
 		l.errorf("%sLOG_LEVEL: %w", prefix, err)
+	}
+	reg, err := builtin.Load(l.readFile, c.ChecksFile)
+	if err != nil {
+		l.errorf("%sCHECKS_FILE: %v", prefix, err)
+		reg = builtin.Registry()
+	}
+	c.Checks = reg
+	c.CheckSettings = map[string]string{}
+	for _, s := range reg.Settings() {
+		if v := l.raw(s.Key); v != "" {
+			c.CheckSettings[s.Key] = v
+		}
 	}
 	errs := append(l.errs, c.validate()...)
 	return c, errors.Join(errs...)
@@ -593,8 +615,8 @@ func (c Config) validate() []error {
 		}
 	}
 	for _, s := range c.Scanners {
-		if !slices.Contains(KnownScanners, s) {
-			add("%sSCANNERS: unknown scanner %q", prefix, s)
+		if _, ok := c.Registry().Get(s); !ok {
+			add("%sSCANNERS: unknown check %q (known: %s)", prefix, s, strings.Join(c.Registry().Names(), ", "))
 		}
 	}
 	for name, keys := range map[string][]string{"SCAN_TRUSTED_KEYS": c.ScanTrustedKeys, "AUDIT_ANCHOR_TRUSTED_KEYS": c.AuditAnchorTrustedKeys} {

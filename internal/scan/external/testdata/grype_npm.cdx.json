@@ -1,0 +1,587 @@
+{
+ "$schema": "http://cyclonedx.org/schema/bom-1.7.schema.json",
+ "bomFormat": "CycloneDX",
+ "specVersion": "1.7",
+ "serialNumber": "urn:uuid:c930ff8f-9619-43cd-aeb7-a3154a0d16c6",
+ "version": 1,
+ "metadata": {
+  "timestamp": "2026-12-12T17:23:53+01:00",
+  "tools": {
+   "components": [
+    {
+     "type": "application",
+     "author": "anchore",
+     "name": "grype",
+     "version": "0.122.1"
+    }
+   ]
+  },
+  "component": {
+   "bom-ref": "9b75e7595952cee5",
+   "type": "file",
+   "name": "npmwd"
+  }
+ },
+ "components": [
+  {
+   "bom-ref": "pkg:npm/lodash@4.17.4?package-id=c220f909d77ca685",
+   "type": "library",
+   "name": "lodash",
+   "version": "4.17.4",
+   "cpe": "cpe:2.3:a:lodash:lodash:4.17.4:*:*:*:*:node.js:*:*",
+   "purl": "pkg:npm/lodash@4.17.4",
+   "properties": [
+    {
+     "name": "syft:package:foundBy",
+     "value": "javascript-lock-cataloger"
+    },
+    {
+     "name": "syft:package:language",
+     "value": "javascript"
+    },
+    {
+     "name": "syft:package:type",
+     "value": "npm"
+    },
+    {
+     "name": "syft:package:metadataType",
+     "value": "javascript-npm-package-lock-entry"
+    },
+    {
+     "name": "syft:location:0:path",
+     "value": "/self/package-lock.json"
+    }
+   ]
+  },
+  {
+   "bom-ref": "47d453b5ca8c50df",
+   "type": "file",
+   "name": "/self/package-lock.json",
+   "hashes": [
+    {
+     "alg": "SHA-256",
+     "content": "92881509f47d337c99302546fdd48f0bd7d3e792c2274b212c5d7ee18294be1e"
+    }
+   ]
+  }
+ ],
+ "vulnerabilities": [
+  {
+   "bom-ref": "urn:uuid:738e5e50-a6f6-4c2a-a03a-a508f0a16775",
+   "id": "GHSA-35jh-r3h4-6jhm",
+   "source": {
+    "name": "github-language-javascript",
+    "url": "https://github.com/advisories/GHSA-35jh-r3h4-6jhm"
+   },
+   "references": [
+    {
+     "id": "GHSA-35jh-r3h4-6jhm",
+     "source": {
+      "name": "github-language-javascript",
+      "url": "https://github.com/advisories/GHSA-35jh-r3h4-6jhm"
+     }
+    }
+   ],
+   "ratings": [
+    {
+     "score": 7.2,
+     "severity": "high",
+     "method": "CVSSv31",
+     "vector": "CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:U/C:H/I:H/A:H"
+    },
+    {
+     "source": {
+      "name": "FIRST",
+      "url": "https://www.first.org/epss/"
+     },
+     "score": 0.13637,
+     "method": "other"
+    }
+   ],
+   "description": "Command Injection in lodash",
+   "advisories": [
+    {
+     "url": "https://nvd.nist.gov/vuln/detail/CVE-2021-23337"
+    },
+    {
+     "url": "https://github.com/lodash/lodash/commit/3469357cff396a26c363f8c1b5a91dde28ba4b1c"
+    }
+   ],
+   "affects": [
+    {
+     "ref": "pkg:npm/lodash@4.17.4?package-id=c220f909d77ca685",
+     "versions": [
+      {
+       "version": "4.17.4",
+       "status": "affected"
+      },
+      {
+       "range": "vers:npm/>=4.17.21",
+       "status": "unaffected"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "bom-ref": "urn:uuid:27b4bbee-6982-46fd-8439-2b13ea9e172b",
+   "id": "GHSA-jf85-cpcp-j695",
+   "source": {
+    "name": "github-language-javascript",
+    "url": "https://github.com/advisories/GHSA-jf85-cpcp-j695"
+   },
+   "references": [
+    {
+     "id": "GHSA-jf85-cpcp-j695",
+     "source": {
+      "name": "github-language-javascript",
+      "url": "https://github.com/advisories/GHSA-jf85-cpcp-j695"
+     }
+    }
+   ],
+   "ratings": [
+    {
+     "score": 9.1,
+     "severity": "critical",
+     "method": "CVSSv31",
+     "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:H"
+    },
+    {
+     "source": {
+      "name": "FIRST",
+      "url": "https://www.first.org/epss/"
+     },
+     "score": 0.03878,
+     "method": "other"
+    }
+   ],
+   "description": "Prototype Pollution in lodash",
+   "advisories": [
+    {
+     "url": "https://github.com/lodash/lodash/pull/4336"
+    },
+    {
+     "url": "https://nvd.nist.gov/vuln/detail/CVE-2019-10744"
+    }
+   ],
+   "affects": [
+    {
+     "ref": "pkg:npm/lodash@4.17.4?package-id=c220f909d77ca685",
+     "versions": [
+      {
+       "version": "4.17.4",
+       "status": "affected"
+      },
+      {
+       "range": "vers:npm/>=4.17.12",
+       "status": "unaffected"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "bom-ref": "urn:uuid:b27150f9-fee6-436a-aebf-a10512821a2d",
+   "id": "GHSA-p6mc-m468-83gw",
+   "source": {
+    "name": "github-language-javascript",
+    "url": "https://github.com/advisories/GHSA-p6mc-m468-83gw"
+   },
+   "references": [
+    {
+     "id": "GHSA-p6mc-m468-83gw",
+     "source": {
+      "name": "github-language-javascript",
+      "url": "https://github.com/advisories/GHSA-p6mc-m468-83gw"
+     }
+    }
+   ],
+   "ratings": [
+    {
+     "score": 7.4,
+     "severity": "high",
+     "method": "CVSSv31",
+     "vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:H"
+    },
+    {
+     "source": {
+      "name": "FIRST",
+      "url": "https://www.first.org/epss/"
+     },
+     "score": 0.04039,
+     "method": "other"
+    }
+   ],
+   "description": "Prototype Pollution in lodash",
+   "advisories": [
+    {
+     "url": "https://github.com/lodash/lodash/issues/4744"
+    },
+    {
+     "url": "https://github.com/lodash/lodash/commit/c84fe82760fb2d3e03a63379b297a1cc1a2fce12"
+    }
+   ],
+   "affects": [
+    {
+     "ref": "pkg:npm/lodash@4.17.4?package-id=c220f909d77ca685",
+     "versions": [
+      {
+       "version": "4.17.4",
+       "status": "affected"
+      },
+      {
+       "range": "vers:npm/>=4.17.19",
+       "status": "unaffected"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "bom-ref": "urn:uuid:11296f97-b5e1-4e4b-8d27-b001faae9366",
+   "id": "GHSA-29mw-wpgm-hmr9",
+   "source": {
+    "name": "github-language-javascript",
+    "url": "https://github.com/advisories/GHSA-29mw-wpgm-hmr9"
+   },
+   "references": [
+    {
+     "id": "GHSA-29mw-wpgm-hmr9",
+     "source": {
+      "name": "github-language-javascript",
+      "url": "https://github.com/advisories/GHSA-29mw-wpgm-hmr9"
+     }
+    }
+   ],
+   "ratings": [
+    {
+     "score": 5.3,
+     "severity": "medium",
+     "method": "CVSSv31",
+     "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L"
+    },
+    {
+     "source": {
+      "name": "FIRST",
+      "url": "https://www.first.org/epss/"
+     },
+     "score": 0.04719,
+     "method": "other"
+    }
+   ],
+   "description": "Regular Expression Denial of Service (ReDoS) in lodash",
+   "advisories": [
+    {
+     "url": "https://nvd.nist.gov/vuln/detail/CVE-2020-28500"
+    },
+    {
+     "url": "https://github.com/lodash/lodash/pull/5065"
+    }
+   ],
+   "affects": [
+    {
+     "ref": "pkg:npm/lodash@4.17.4?package-id=c220f909d77ca685",
+     "versions": [
+      {
+       "version": "4.17.4",
+       "status": "affected"
+      },
+      {
+       "range": "vers:npm/>=4.17.21",
+       "status": "unaffected"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "bom-ref": "urn:uuid:b73acda1-a8c7-4914-baae-40c2429f6ba9",
+   "id": "GHSA-x5rq-j2xg-h7qm",
+   "source": {
+    "name": "github-language-javascript",
+    "url": "https://github.com/advisories/GHSA-x5rq-j2xg-h7qm"
+   },
+   "references": [
+    {
+     "id": "GHSA-x5rq-j2xg-h7qm",
+     "source": {
+      "name": "github-language-javascript",
+      "url": "https://github.com/advisories/GHSA-x5rq-j2xg-h7qm"
+     }
+    }
+   ],
+   "ratings": [
+    {
+     "score": 6.5,
+     "severity": "medium",
+     "method": "CVSSv31",
+     "vector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:H"
+    },
+    {
+     "source": {
+      "name": "FIRST",
+      "url": "https://www.first.org/epss/"
+     },
+     "score": 0.02314,
+     "method": "other"
+    }
+   ],
+   "description": "Regular Expression Denial of Service (ReDoS) in lodash",
+   "advisories": [
+    {
+     "url": "https://nvd.nist.gov/vuln/detail/CVE-2019-1010266"
+    },
+    {
+     "url": "https://github.com/lodash/lodash/issues/3359"
+    }
+   ],
+   "affects": [
+    {
+     "ref": "pkg:npm/lodash@4.17.4?package-id=c220f909d77ca685",
+     "versions": [
+      {
+       "version": "4.17.4",
+       "status": "affected"
+      },
+      {
+       "range": "vers:npm/>=4.17.11",
+       "status": "unaffected"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "bom-ref": "urn:uuid:ce49c837-edca-4af6-99f7-1742bc92f153",
+   "id": "GHSA-fvqr-27wr-82fm",
+   "source": {
+    "name": "github-language-javascript",
+    "url": "https://github.com/advisories/GHSA-fvqr-27wr-82fm"
+   },
+   "references": [
+    {
+     "id": "GHSA-fvqr-27wr-82fm",
+     "source": {
+      "name": "github-language-javascript",
+      "url": "https://github.com/advisories/GHSA-fvqr-27wr-82fm"
+     }
+    }
+   ],
+   "ratings": [
+    {
+     "score": 6.5,
+     "severity": "medium",
+     "method": "CVSSv31",
+     "vector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:N"
+    },
+    {
+     "source": {
+      "name": "FIRST",
+      "url": "https://www.first.org/epss/"
+     },
+     "score": 0.01973,
+     "method": "other"
+    }
+   ],
+   "description": "Prototype Pollution in lodash",
+   "advisories": [
+    {
+     "url": "https://nvd.nist.gov/vuln/detail/CVE-2018-3721"
+    },
+    {
+     "url": "https://hackerone.com/reports/310443"
+    }
+   ],
+   "affects": [
+    {
+     "ref": "pkg:npm/lodash@4.17.4?package-id=c220f909d77ca685",
+     "versions": [
+      {
+       "version": "4.17.4",
+       "status": "affected"
+      },
+      {
+       "range": "vers:npm/>=4.17.5",
+       "status": "unaffected"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "bom-ref": "urn:uuid:fba7b4d4-ad41-4247-9e15-d327dfa5c902",
+   "id": "GHSA-r5fr-rjxr-66jc",
+   "source": {
+    "name": "github-language-javascript",
+    "url": "https://github.com/advisories/GHSA-r5fr-rjxr-66jc"
+   },
+   "references": [
+    {
+     "id": "GHSA-r5fr-rjxr-66jc",
+     "source": {
+      "name": "github-language-javascript",
+      "url": "https://github.com/advisories/GHSA-r5fr-rjxr-66jc"
+     }
+    }
+   ],
+   "ratings": [
+    {
+     "score": 8.1,
+     "severity": "high",
+     "method": "CVSSv31",
+     "vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H"
+    },
+    {
+     "source": {
+      "name": "FIRST",
+      "url": "https://www.first.org/epss/"
+     },
+     "score": 0.0139,
+     "method": "other"
+    }
+   ],
+   "description": "lodash vulnerable to Code Injection via `_.template` imports key names",
+   "advisories": [
+    {
+     "url": "https://github.com/lodash/lodash/security/advisories/GHSA-r5fr-rjxr-66jc"
+    },
+    {
+     "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-4800"
+    }
+   ],
+   "affects": [
+    {
+     "ref": "pkg:npm/lodash@4.17.4?package-id=c220f909d77ca685",
+     "versions": [
+      {
+       "version": "4.17.4",
+       "status": "affected"
+      },
+      {
+       "range": "vers:npm/>=4.18.0",
+       "status": "unaffected"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "bom-ref": "urn:uuid:b12e975e-0a33-48d8-9f0d-54161609081e",
+   "id": "GHSA-4xc9-xhrj-v574",
+   "source": {
+    "name": "github-language-javascript",
+    "url": "https://github.com/advisories/GHSA-4xc9-xhrj-v574"
+   },
+   "references": [
+    {
+     "id": "GHSA-4xc9-xhrj-v574",
+     "source": {
+      "name": "github-language-javascript",
+      "url": "https://github.com/advisories/GHSA-4xc9-xhrj-v574"
+     }
+    }
+   ],
+   "ratings": [
+    {
+     "severity": "high",
+     "method": "other"
+    },
+    {
+     "source": {
+      "name": "FIRST",
+      "url": "https://www.first.org/epss/"
+     },
+     "score": 0.0137,
+     "method": "other"
+    }
+   ],
+   "description": "Prototype Pollution in lodash",
+   "advisories": [
+    {
+     "url": "https://nvd.nist.gov/vuln/detail/CVE-2018-16487"
+    },
+    {
+     "url": "https://hackerone.com/reports/380873"
+    }
+   ],
+   "affects": [
+    {
+     "ref": "pkg:npm/lodash@4.17.4?package-id=c220f909d77ca685",
+     "versions": [
+      {
+       "version": "4.17.4",
+       "status": "affected"
+      },
+      {
+       "range": "vers:npm/>=4.17.11",
+       "status": "unaffected"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "bom-ref": "urn:uuid:acdc9caa-90c1-4e31-aa0b-0b12de917dd5",
+   "id": "GHSA-xxjr-mmjv-4gpg",
+   "source": {
+    "name": "github-language-javascript",
+    "url": "https://github.com/advisories/GHSA-xxjr-mmjv-4gpg"
+   },
+   "references": [
+    {
+     "id": "GHSA-xxjr-mmjv-4gpg",
+     "source": {
+      "name": "github-language-javascript",
+      "url": "https://github.com/advisories/GHSA-xxjr-mmjv-4gpg"
+     }
+    }
+   ],
+   "ratings": [
+    {
+     "score": 6.5,
+     "severity": "medium",
+     "method": "CVSSv31",
+     "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:L/A:L"
+    },
+    {
+     "score": 6.9,
+     "severity": "medium",
+     "method": "other",
+     "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:L/VA:L/SC:H/SI:H/SA:H/E:P"
+    },
+    {
+     "source": {
+      "name": "FIRST",
+      "url": "https://www.first.org/epss/"
+     },
+     "score": 0.00807,
+     "method": "other"
+    }
+   ],
+   "description": "Lodash has Prototype Pollution Vulnerability in `_.unset`, `_.omit`, and `_.pullAt` functions",
+   "advisories": [
+    {
+     "url": "https://github.com/lodash/lodash/security/advisories/GHSA-xxjr-mmjv-4gpg"
+    },
+    {
+     "url": "https://nvd.nist.gov/vuln/detail/CVE-2025-13465"
+    }
+   ],
+   "affects": [
+    {
+     "ref": "pkg:npm/lodash@4.17.4?package-id=c220f909d77ca685",
+     "versions": [
+      {
+       "version": "4.17.4",
+       "status": "affected"
+      },
+      {
+       "range": "vers:npm/>=4.17.23",
+       "status": "unaffected"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

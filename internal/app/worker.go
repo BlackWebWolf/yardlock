@@ -20,14 +20,12 @@ import (
 
 	"github.com/BlackWebWolf/yardlock/internal/approval"
 	"github.com/BlackWebWolf/yardlock/internal/catalog"
+	"github.com/BlackWebWolf/yardlock/internal/check"
 	"github.com/BlackWebWolf/yardlock/internal/config"
 	"github.com/BlackWebWolf/yardlock/internal/core"
 	"github.com/BlackWebWolf/yardlock/internal/notify"
 	"github.com/BlackWebWolf/yardlock/internal/queue"
 	"github.com/BlackWebWolf/yardlock/internal/scan/integrity"
-	"github.com/BlackWebWolf/yardlock/internal/scan/noop"
-	"github.com/BlackWebWolf/yardlock/internal/scan/npmheur"
-	"github.com/BlackWebWolf/yardlock/internal/scan/vuln"
 	"github.com/BlackWebWolf/yardlock/internal/schedule"
 )
 
@@ -110,37 +108,13 @@ func NewWorker(ctx context.Context, cfg config.Config, log *slog.Logger, role co
 	return w, nil
 }
 
+// buildScanners constructs the configured checks from the registry.
 func buildScanners(cfg config.Config, src integrity.Source) ([]core.Scanner, error) {
-	var out []core.Scanner
-	for _, name := range cfg.Scanners {
-		switch name {
-		case "noop":
-			out = append(out, noop.Scanner{})
-		case "integrity":
-			out = append(out, integrity.New(integrity.Config{Source: src}))
-		case "npm-heuristics":
-			out = append(out, npmheur.New(npmheur.Config{}))
-		case "trivy", "osv":
-			vc := vuln.Config{Binary: cfg.TrivyBinary, CacheDir: cfg.VulnCacheDir}
-			if name == "osv" {
-				vc.Binary = cfg.OSVBinary
-				s, err := vuln.NewOSV(vc)
-				if err != nil {
-					return nil, fmt.Errorf("osv: %w", err)
-				}
-				out = append(out, s)
-				continue
-			}
-			s, err := vuln.NewTrivy(vc)
-			if err != nil {
-				return nil, fmt.Errorf("trivy: %w", err)
-			}
-			out = append(out, s)
-		default:
-			return nil, fmt.Errorf("unknown scanner %q", name)
-		}
+	var prov any
+	if src != nil {
+		prov = src
 	}
-	return out, nil
+	return cfg.Registry().Build(cfg.Scanners, check.Deps{Setting: cfg.Setting, Provenance: prov, Getenv: os.Getenv})
 }
 
 func (w *Worker) buildJobs(workers *river.Workers, o WorkerOptions) error {

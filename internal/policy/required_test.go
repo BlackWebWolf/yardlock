@@ -62,7 +62,7 @@ func TestRequiredScanners(t *testing.T) {
 			t.Fatalf("got %s %v", o.Kind, o.RuleIDs)
 		}
 		r := strings.Join(o.Reasons, "\n")
-		for _, want := range []string{"checked: integrity=pass; required: integrity, trivy; missing: trivy; no vulnerability scan",
+		for _, want := range []string{"checked: integrity=pass; required: integrity (by integrity), trivy; missing: trivy; no vulnerability scan",
 			"required scanners missing: trivy"} {
 			if !strings.Contains(r, want) {
 				t.Fatalf("reasons %q lack %q", r, want)
@@ -109,10 +109,10 @@ func TestRequiredScanners(t *testing.T) {
 		}
 	})
 	t.Run("feed override", func(t *testing.T) {
-		if got := eng.RequiredScanners(core.FormatRaw, "staging"); !slices.Equal(got, []string{"integrity"}) {
+		if got := fmt.Sprint(eng.Requirements(core.FormatRaw, "staging")); got != "[integrity]" {
 			t.Fatal(got)
 		}
-		if got := eng.RequiredScanners(core.FormatOCI, "staging"); !slices.Equal(got, []string{"integrity", "trivy"}) {
+		if got := fmt.Sprint(eng.Requirements(core.FormatOCI, "staging")); got != "[integrity trivy]" {
 			t.Fatal(got)
 		}
 	})
@@ -124,9 +124,9 @@ func TestRequiredScannersValidation(t *testing.T) {
 		return fmt.Sprintf("required_scanners: {oci: %s, npm: [integrity], terraform: [integrity], raw: [integrity]}\n", oci) + base
 	}
 	cases := []struct{ name, doc, want string }{
-		{"unknown scanner", full("[integrity, clamav]"), `unknown scanner "clamav"`},
+		{"unknown scanner", full("[integrity, clamav]"), `unknown check or kind "clamav"`},
 		{"noop", full("[noop]"), "noop never satisfies"},
-		{"not applicable", full("[osv]"), `scanner "osv" does not scan oci`},
+		{"not applicable", full("[osv]"), `check "osv" does not scan oci`},
 		{"empty list", full("[]"), "empty list"},
 		{"format missing", "required_scanners: {npm: [integrity]}\n" + base, "required_scanners.oci"},
 		{"section missing", base, "required_scanners.terraform"},

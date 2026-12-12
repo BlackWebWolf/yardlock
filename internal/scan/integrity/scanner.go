@@ -13,10 +13,23 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BlackWebWolf/yardlock/internal/check"
 	"github.com/BlackWebWolf/yardlock/internal/core"
 )
 
 const Name = "integrity"
+
+// Check re-verifies digests, checksums and signatures from stored material; Deps.Provenance is its Source.
+var Check = check.Descriptor{
+	Name:    Name,
+	Kinds:   []check.Kind{check.KindIntegrity},
+	Formats: []core.Format{core.FormatTerraform, core.FormatNPM, core.FormatOCI, core.FormatRaw},
+	Doc:     "pinned digests, stored checksums and signatures, pinned keys; no network",
+	New: func(d check.Deps) (core.Scanner, error) {
+		src, _ := d.Provenance.(Source)
+		return New(Config{Source: src}), nil
+	},
+}
 
 const (
 	RuleDigest   = "integrity-digest-mismatch"

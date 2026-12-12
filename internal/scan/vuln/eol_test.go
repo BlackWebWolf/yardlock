@@ -17,7 +17,7 @@ func TestTrivyEOL(t *testing.T) {
 		fs[0].Severity != core.SeverityHigh {
 		t.Fatalf("findings %+v", fs)
 	}
-	v := finish("trivy", Config{Thresholds: Thresholds{Warn: core.SeverityCritical, Fail: core.SeverityCritical}}, time.Now(), fs)
+	v := Finish("trivy", Config{Thresholds: Thresholds{Warn: core.SeverityCritical, Fail: core.SeverityCritical}}, time.Now(), fs)
 	if v.Status != core.VerdictWarn || !strings.Contains(v.Summary, "debian 10.13 is end of life") {
 		t.Fatalf("end of life must warn at least: %s %q", v.Status, v.Summary)
 	}

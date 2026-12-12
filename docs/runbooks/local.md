@@ -161,15 +161,17 @@ stack follow `YARDLOCK_LOCAL_TAG` (default `local`).
 sandbox-approvers), `staging` and `prod` (7-day minimum release age, protected refs required). Edit it and restart the
 gateway (`bash -c '. deploy/local/lib.sh && dc restart gateway'`) to apply; changes are audited as `feed.update`.
 The policy is `examples/policy/standard.yaml`: sandbox versions are auto-approved only when every required scanner
-(`required_scanners`: oci needs integrity + trivy, npm integrity + osv + npm-heuristics, terraform and raw integrity)
-passed; end-of-life OS or runtime (`eol.*` findings) goes to review, and prod rejects it. Everything else goes to
-review. Each item's outcome reasons say what ran, e.g. `checked: integrity=pass; required: integrity, trivy; missing:
-trivy; no vulnerability scan`.
+(`required_scanners` by kind: oci needs integrity + vulnerability + eol, npm integrity + vulnerability + malware,
+terraform and raw integrity; docs/checks.md) passed; end-of-life OS or runtime (`eol.*` findings) goes to review, and
+prod rejects it. Everything else goes to review. Each item's outcome reasons say what ran, e.g. `checked:
+integrity=pass; required: integrity (by integrity), vulnerability, eol; missing: vulnerability, eol; no vulnerability
+scan`.
 
-Scanners are `integrity,npm-heuristics,trivy,osv` (`YARDLOCK_LOCAL_SCANNERS` overrides; dropping trivy or osv means
-oci or npm versions always go to review). trivy and osv scan offline: `make local-up` downloads their databases into
-the `scan_tmp` volume (`/tmp/vuln`, about 2.2 GB on disk) with `yardlock vuln-db update`, at most once a day
-(`YARDLOCK_VULN_DB_REFRESH=1` forces a refresh).
+Checks are `integrity,npm-heuristics,eol,trivy,osv` (`YARDLOCK_LOCAL_SCANNERS` overrides, e.g.
+`integrity,npm-heuristics,eol,grype,osv` swaps trivy for grype; without any vulnerability check oci or npm versions
+always go to review). Vulnerability checks scan offline: `make local-up` downloads the databases of the configured
+checks into the `scan_tmp` volume (`/tmp/vuln`; trivy + osv about 2.2 GB, grype about 3.5 GB more) with `yardlock
+vuln-db update`, at most once a day per check set (`YARDLOCK_VULN_DB_REFRESH=1` forces a refresh).
 
 ## Using the clients
 

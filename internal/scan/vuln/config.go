@@ -4,8 +4,48 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/BlackWebWolf/yardlock/internal/check"
 	"github.com/BlackWebWolf/yardlock/internal/core"
 )
+
+// SettingCacheDir is the offline database root shared by the CLI checks; each keeps its own layout under it.
+const SettingCacheDir = "VULN_CACHE_DIR"
+
+// Settings declares the binary, cache and threshold settings of a CLI check: <PREFIX>_BINARY,
+// <PREFIX>_FAIL_SEVERITY and <PREFIX>_WARN_SEVERITY (critical, high, medium, low, info or none).
+func Settings(prefix, bin string) []check.Setting {
+	return []check.Setting{
+		{Key: prefix + "_BINARY", Default: bin, Doc: "path or PATH name of the " + bin + " binary"},
+		{Key: SettingCacheDir, Doc: "offline vulnerability database root (required)"},
+		{Key: prefix + "_FAIL_SEVERITY", Default: "critical", Doc: "lowest finding severity that fails the verdict; none disables"},
+		{Key: prefix + "_WARN_SEVERITY", Default: "high", Doc: "lowest finding severity that warns; none disables"},
+	}
+}
+
+// ParseThreshold reads a threshold setting; "none" disables it.
+func ParseThreshold(s string) (core.Severity, error) {
+	if s == "none" {
+		return core.SeverityCritical + 1, nil
+	}
+	v, err := core.ParseSeverity(s)
+	if err != nil || v == core.SeverityUnknown {
+		return 0, fmt.Errorf("%w: severity threshold %q: want critical, high, medium, low, info or none", core.ErrInvalid, s)
+	}
+	return v, nil
+}
+
+// ConfigFrom builds a Config from the settings declared by Settings(prefix, ...).
+func ConfigFrom(d check.Deps, prefix string) (Config, error) {
+	fail, err := ParseThreshold(d.Setting(prefix + "_FAIL_SEVERITY"))
+	if err != nil {
+		return Config{}, err
+	}
+	warn, err := ParseThreshold(d.Setting(prefix + "_WARN_SEVERITY"))
+	if err != nil {
+		return Config{}, err
+	}
+	return Config{Binary: d.Setting(prefix + "_BINARY"), CacheDir: d.Setting(SettingCacheDir), Thresholds: Thresholds{Fail: fail, Warn: warn}}, nil
+}
 
 const (
 	DefaultTimeout        = 4 * time.Minute
@@ -21,7 +61,7 @@ type Thresholds struct {
 	Warn core.Severity
 }
 
-func (t Thresholds) withDefaults() Thresholds {
+func (t Thresholds) WithDefaults() Thresholds {
 	if t.Fail == core.SeverityUnknown {
 		t.Fail = core.SeverityCritical
 	}
@@ -33,7 +73,7 @@ func (t Thresholds) withDefaults() Thresholds {
 
 // Status returns the verdict for the findings; unknown severities were already raised to high.
 func (t Thresholds) Status(fs []core.Finding) core.VerdictStatus {
-	t = t.withDefaults()
+	t = t.WithDefaults()
 	top := core.SeverityUnknown
 	for _, f := range fs {
 		top = max(top, f.Severity)
@@ -65,7 +105,7 @@ type Config struct {
 	Thresholds Thresholds
 }
 
-func (c Config) withDefaults(bin string) (Config, error) {
+func (c Config) WithDefaults(bin string) (Config, error) {
 	if c.Binary == "" {
 		c.Binary = bin
 	}
@@ -81,11 +121,11 @@ func (c Config) withDefaults(bin string) (Config, error) {
 	if c.MaxUnpackBytes <= 0 {
 		c.MaxUnpackBytes = DefaultMaxUnpackBytes
 	}
-	c.Thresholds = c.Thresholds.withDefaults()
+	c.Thresholds = c.Thresholds.WithDefaults()
 	return c, nil
 }
 
-func normalizeSeverity(s core.Severity) core.Severity {
+func NormalizeSeverity(s core.Severity) core.Severity {
 	if s == core.SeverityUnknown {
 		return core.SeverityHigh
 	}

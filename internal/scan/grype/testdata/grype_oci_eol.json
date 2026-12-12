@@ -1,0 +1,619 @@
+{
+ "matches": [
+  {
+   "vulnerability": {
+    "id": "CVE-2026-111497",
+    "dataSource": "https://nvd.nist.gov/vuln/detail/CVE-2026-111497",
+    "namespace": "nvd:cpe",
+    "severity": "Critical",
+    "urls": [
+     "https://github.com/andybalholm/brotli/releases/tag/v1.2.7",
+     "https://nodejs.org/en/blog/vulnerability/october-2026-security-releases#nodejs-brotli-decoder-out-of-bounds-write-permits-remote-code-execution-cve-2026-111497---high"
+    ],
+    "description": "A buffer overflow vulnerability in the Brotli decoder (c/dec/decode.c) in Google Brotli versions 1.0.3 through 1.2.0 on all platforms allows a remote unauthenticated attacker to corrupt adjacent decoder state memory, disclose sensitive memory contents, cause a denial of service, or potentially execute arbitrary code using a crafted Brotli-compressed stream.\n\n\n\n\n\nUsers need to update any Brotli libraries or binaries between 1.0.3 through 1.2.0 to the latest available version: 1.0.10 or 1.1.1 or 1.2.1.",
+    "cvss": [
+     {
+      "source": "nvd@nist.gov",
+      "type": "Primary",
+      "version": "3.1",
+      "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+      "metrics": {
+       "baseScore": 9.8,
+       "exploitabilityScore": 3.9,
+       "impactScore": 5.9
+      },
+      "vendorMetadata": {}
+     },
+     {
+      "source": "cve-coordination@google.com",
+      "type": "Secondary",
+      "version": "4.0",
+      "vector": "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:X/AU:X/R:X/V:X/RE:X/U:X",
+      "metrics": {
+       "baseScore": 9.2
+      },
+      "vendorMetadata": {}
+     }
+    ],
+    "knownExploited": [
+     {
+      "cve": "CVE-2026-111497",
+      "vendorProject": "Google",
+      "product": "Brotli",
+      "dateAdded": "2026-10-27",
+      "requiredAction": "Apply mitigations in accordance with vendor instructions, ensuring compliance with CISA\u2019s BOD 26-04 Prioritizing Security Updates Based on Risk (see URL in Notes) guidance and CISA\u2019s \u201cForensics Triage Requirements\u201d (see URL in Notes). Follow applicable BOD 26-04 guidance for cloud services or discontinue use of the product if mitigations are unavailable. Stakeholders are responsible for evaluating each asset's internet exposure and ensuring adherence to BOD 26-04 patching guidelines.",
+      "dueDate": "2026-11-10",
+      "knownRansomwareCampaignUse": "unknown",
+      "notes": "This vulnerability affects an open-source component, third-party library, protocol, or proprietary implementation that could be used by different products. For more information, please see: https://github.com/google/brotli/releases/tag/v1.2.1; BOD 26-04: https://www.cisa.gov/news-events/directives/bod-26-04-prioritizing-security-updates-based-risk; Forensics Triage Requirements: https://www.cisa.gov/news-events/directives/bod-26-04-implementation-guidance-prioritizing-security-updates-based-risk",
+      "urls": [
+       "https://nvd.nist.gov/vuln/detail/CVE-2026-111497"
+      ],
+      "cwes": [
+       "CWE-252",
+       "CWE-787"
+      ]
+     }
+    ],
+    "cwes": [
+     {
+      "cve": "CVE-2026-111497",
+      "cwe": "CWE-252",
+      "source": "cve-coordination@google.com",
+      "type": "Secondary"
+     },
+     {
+      "cve": "CVE-2026-111497",
+      "cwe": "CWE-787",
+      "source": "cve-coordination@google.com",
+      "type": "Secondary"
+     }
+    ],
+    "fix": {
+     "versions": [
+      "11.0.0",
+      "22.23.4",
+      "24.22.1",
+      "26.12.1"
+     ],
+     "state": "fixed",
+     "available": [
+      {
+       "version": "11.0.0",
+       "date": "2026-10-29",
+       "kind": "first-observed"
+      },
+      {
+       "version": "22.23.4",
+       "date": "2026-10-29",
+       "kind": "first-observed"
+      },
+      {
+       "version": "24.22.1",
+       "date": "2026-10-29",
+       "kind": "first-observed"
+      },
+      {
+       "version": "26.12.1",
+       "date": "2026-10-29",
+       "kind": "first-observed"
+      }
+     ]
+    },
+    "risk": 97.125
+   },
+   "relatedVulnerabilities": [],
+   "matchDetails": [
+    {
+     "type": "cpe-match",
+     "matcher": "stock-matcher",
+     "searchedBy": {
+      "namespace": "nvd:cpe",
+      "cpes": [
+       "cpe:2.3:a:nodejs:node.js:14.21.3:*:*:*:*:*:*:*"
+      ],
+      "package": {
+       "name": "node",
+       "version": "14.21.3"
+      }
+     },
+     "found": {
+      "vulnerabilityID": "CVE-2026-111497",
+      "versionConstraint": ">= 10.16.0, < 11.0.0||>= 11.7.0, < 22.23.4||>= 23.0.0, < 24.22.1||>= 25.0.0, < 26.12.1 (unknown)",
+      "cpes": [
+       "cpe:2.3:a:nodejs:node.js:*:*:*:*:*:*:*:*"
+      ]
+     },
+     "fix": {
+      "suggestedVersion": "22.23.4"
+     }
+    }
+   ],
+   "artifact": {
+    "id": "65acdfb0cf1ff267",
+    "name": "node",
+    "version": "14.21.3",
+    "type": "binary",
+    "locations": [
+     {
+      "path": "/usr/local/bin/node",
+      "layerID": "sha256:92a6bff90f79b0038c236e530dfe1c6621a66080b4bb0db7d0f844ad6b22c06a",
+      "accessPath": "/usr/local/bin/node",
+      "annotations": {
+       "evidence": "primary"
+      }
+     }
+    ],
+    "language": "",
+    "licenses": [],
+    "purl": "pkg:generic/node@14.21.3",
+    "upstreams": []
+   }
+  },
+  {
+   "vulnerability": {
+    "id": "CVE-2023-44487",
+    "dataSource": "https://nvd.nist.gov/vuln/detail/CVE-2023-44487",
+    "namespace": "nvd:cpe",
+    "severity": "High",
+    "urls": [
+     "http://www.openwall.com/lists/oss-security/2023/10/10/6",
+     "http://www.openwall.com/lists/oss-security/2023/10/10/7"
+    ],
+    "description": "The HTTP/2 protocol allows a denial of service (server resource consumption) because request cancellation can reset many streams quickly, as exploited in the wild in August through October 2023.",
+    "cvss": [
+     {
+      "source": "nvd@nist.gov",
+      "type": "Primary",
+      "version": "3.1",
+      "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+      "metrics": {
+       "baseScore": 7.5,
+       "exploitabilityScore": 3.9,
+       "impactScore": 3.6
+      },
+      "vendorMetadata": {}
+     },
+     {
+      "source": "134c704f-9b21-4f2e-91b3-4a467353bcc0",
+      "type": "Secondary",
+      "version": "3.1",
+      "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+      "metrics": {
+       "baseScore": 7.5,
+       "exploitabilityScore": 3.9,
+       "impactScore": 3.6
+      },
+      "vendorMetadata": {}
+     }
+    ],
+    "knownExploited": [
+     {
+      "cve": "CVE-2023-44487",
+      "vendorProject": "IETF",
+      "product": "HTTP/2",
+      "dateAdded": "2023-10-10",
+      "requiredAction": "Apply mitigations per vendor instructions, follow applicable BOD 22-01 guidance for cloud services, or discontinue use of the product if mitigations are unavailable.",
+      "dueDate": "2023-10-31",
+      "knownRansomwareCampaignUse": "unknown",
+      "notes": "This vulnerability affects a common open-source component, third-party library, or protocol used by different products. For more information, please see: HTTP/2 Rapid Reset Vulnerability, CVE-2023-44487 | CISA: https://www.cisa.gov/news-events/alerts/2023/10/10/http2-rapid-reset-vulnerability-cve-2023-44487",
+      "urls": [
+       "https://blog.cloudflare.com/technical-breakdown-http2-rapid-reset-ddos-attack/",
+       "https://nvd.nist.gov/vuln/detail/CVE-2023-44487"
+      ],
+      "cwes": [
+       "CWE-400"
+      ]
+     }
+    ],
+    "cwes": [
+     {
+      "cve": "CVE-2023-44487",
+      "cwe": "CWE-400",
+      "source": "134c704f-9b21-4f2e-91b3-4a467353bcc0",
+      "type": "Secondary"
+     }
+    ],
+    "fix": {
+     "versions": [
+      "18.18.2",
+      "20.8.1"
+     ],
+     "state": "fixed",
+     "available": [
+      {
+       "version": "18.18.2",
+       "date": "2025-09-04",
+       "kind": "first-observed"
+      },
+      {
+       "version": "20.8.1",
+       "date": "2025-09-04",
+       "kind": "first-observed"
+      }
+     ]
+    },
+    "risk": 78.75000000000001
+   },
+   "relatedVulnerabilities": [],
+   "matchDetails": [
+    {
+     "type": "cpe-match",
+     "matcher": "stock-matcher",
+     "searchedBy": {
+      "namespace": "nvd:cpe",
+      "cpes": [
+       "cpe:2.3:a:nodejs:node.js:14.21.3:*:*:*:*:*:*:*"
+      ],
+      "package": {
+       "name": "node",
+       "version": "14.21.3"
+      }
+     },
+     "found": {
+      "vulnerabilityID": "CVE-2023-44487",
+      "versionConstraint": "< 18.18.2||>= 19, < 20.8.1 (unknown)",
+      "cpes": [
+       "cpe:2.3:a:nodejs:node.js:*:*:*:*:*:*:*:*"
+      ]
+     },
+     "fix": {
+      "suggestedVersion": "18.18.2"
+     }
+    }
+   ],
+   "artifact": {
+    "id": "65acdfb0cf1ff267",
+    "name": "node",
+    "version": "14.21.3",
+    "type": "binary",
+    "locations": [
+     {
+      "path": "/usr/local/bin/node",
+      "layerID": "sha256:92a6bff90f79b0038c236e530dfe1c6621a66080b4bb0db7d0f844ad6b22c06a",
+      "accessPath": "/usr/local/bin/node",
+      "annotations": {
+       "evidence": "primary"
+      }
+     }
+    ],
+    "language": "",
+    "licenses": [],
+    "purl": "pkg:generic/node@14.21.3",
+    "upstreams": []
+   }
+  },
+  {
+   "vulnerability": {
+    "id": "CVE-2023-2650",
+    "dataSource": "https://security.alpinelinux.org/vuln/CVE-2023-2650",
+    "namespace": "alpine:distro:alpine:3.17",
+    "severity": "Medium",
+    "urls": [],
+    "cvss": [
+     {
+      "source": "nvd@nist.gov",
+      "type": "Primary",
+      "version": "3.1",
+      "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:N/I:N/A:H",
+      "metrics": {
+       "baseScore": 6.5,
+       "exploitabilityScore": 2.9,
+       "impactScore": 3.6
+      },
+      "vendorMetadata": {}
+     }
+    ],
+    "cwes": [
+     {
+      "cve": "CVE-2023-2650",
+      "cwe": "CWE-770",
+      "source": "nvd@nist.gov",
+      "type": "Primary"
+     },
+     {
+      "cve": "CVE-2023-2650",
+      "cwe": "CWE-770",
+      "source": "134c704f-9b21-4f2e-91b3-4a467353bcc0",
+      "type": "Secondary"
+     }
+    ],
+    "fix": {
+     "versions": [
+      "3.0.9-r0"
+     ],
+     "state": "fixed",
+     "available": [
+      {
+       "version": "3.0.9-r0",
+       "date": "2026-02-27",
+       "kind": "first-observed"
+      }
+     ]
+    },
+    "risk": 33.02225
+   },
+   "relatedVulnerabilities": [
+    {
+     "id": "CVE-2023-2650",
+     "dataSource": "https://nvd.nist.gov/vuln/detail/CVE-2023-2650",
+     "namespace": "nvd:cpe",
+     "severity": "Medium",
+     "urls": [
+      "http://www.openwall.com/lists/oss-security/2023/05/30/1",
+      "https://git.openssl.org/gitweb/?p=openssl.git;a=commitdiff;h=423a2bc737a908ad0c77bda470b2b59dc879936b"
+     ],
+     "description": "Issue summary: Processing some specially crafted ASN.1 object identifiers or\ndata containing them may be very slow.\n\nImpact summary: Applications that use OBJ_obj2txt() directly, or use any of\nthe OpenSSL subsystems OCSP, PKCS7/SMIME, CMS, CMP/CRMF or TS with no message\nsize limit may experience notable to very long delays when processing those\nmessages, which may lead to a Denial of Service.\n\nAn OBJECT IDENTIFIER is composed of a series of numbers - sub-identifiers -\nmost of which have no size limit.  OBJ_obj2txt() may be used to translate\nan ASN.1 OBJECT IDENTIFIER given in DER encoding form (using the OpenSSL\ntype ASN1_OBJECT) to its canonical numeric text form, which are the\nsub-identifiers of the OBJECT IDENTIFIER in decimal form, separated by\nperiods.\n\nWhen one of the sub-identifiers in the OBJECT IDENTIFIER is very large\n(these are sizes that are seen as absurdly large, taking up tens or hundreds\nof KiBs), the translation to a decimal number in text may take a very long\ntime.  The time complexity is O(n^2) with 'n' being the size of the\nsub-identifiers in bytes (*).\n\nWith OpenSSL 3.0, support to fetch cryptographic algorithms using names /\nidentifiers in string form was introduced.  This includes using OBJECT\nIDENTIFIERs in canonical numeric text form as identifiers for fetching\nalgorithms.\n\nSuch OBJECT IDENTIFIERs may be received through the ASN.1 structure\nAlgorithmIdentifier, which is commonly used in multiple protocols to specify\nwhat cryptographic algorithm should be used to sign or verify, encrypt or\ndecrypt, or digest passed data.\n\nApplications that call OBJ_obj2txt() directly with untrusted data are\naffected, with any version of OpenSSL.  If the use is for the mere purpose\nof display, the severity is considered low.\n\nIn OpenSSL 3.0 and newer, this affects the subsystems OCSP, PKCS7/SMIME,\nCMS, CMP/CRMF or TS.  It also impacts anything that processes X.509\ncertificates, including simple things like verifying its signature.\n\nThe impact on TLS is relatively low, because all versions of OpenSSL have a\n100KiB limit on the peer's certificate chain.  Additionally, this only\nimpacts clients, or servers that have explicitly enabled client\nauthentication.\n\nIn OpenSSL 1.1.1 and 1.0.2, this only affects displaying diverse objects,\nsuch as X.509 certificates.  This is assumed to not happen in such a way\nthat it would cause a Denial of Service, so these versions are considered\nnot affected by this issue in such a way that it would be cause for concern,\nand the severity is therefore considered low.",
+     "cvss": [
+      {
+       "source": "nvd@nist.gov",
+       "type": "Primary",
+       "version": "3.1",
+       "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:N/I:N/A:H",
+       "metrics": {
+        "baseScore": 6.5,
+        "exploitabilityScore": 2.9,
+        "impactScore": 3.6
+       },
+       "vendorMetadata": {}
+      },
+      {
+       "source": "134c704f-9b21-4f2e-91b3-4a467353bcc0",
+       "type": "Secondary",
+       "version": "3.1",
+       "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:N/I:N/A:H",
+       "metrics": {
+        "baseScore": 6.5,
+        "exploitabilityScore": 2.9,
+        "impactScore": 3.6
+       },
+       "vendorMetadata": {}
+      }
+     ],
+     "epss": [
+      {
+       "cve": "CVE-2023-2650",
+       "epss": 0.5743,
+       "percentile": 0.99135,
+       "date": "2026-12-11"
+      }
+     ],
+     "cwes": [
+      {
+       "cve": "CVE-2023-2650",
+       "cwe": "CWE-770",
+       "source": "nvd@nist.gov",
+       "type": "Primary"
+      },
+      {
+       "cve": "CVE-2023-2650",
+       "cwe": "CWE-770",
+       "source": "134c704f-9b21-4f2e-91b3-4a467353bcc0",
+       "type": "Secondary"
+      }
+     ]
+    }
+   ],
+   "matchDetails": [
+    {
+     "type": "exact-indirect-match",
+     "matcher": "apk-matcher",
+     "searchedBy": {
+      "distro": {
+       "type": "alpine",
+       "version": "3.17.3"
+      },
+      "package": {
+       "name": "openssl",
+       "version": "3.0.8-r3"
+      },
+      "namespace": "alpine:distro:alpine:3.17"
+     },
+     "found": {
+      "vulnerabilityID": "CVE-2023-2650",
+      "versionConstraint": "< 3.0.9-r0 (apk)"
+     },
+     "fix": {
+      "suggestedVersion": "3.0.9-r0"
+     }
+    }
+   ],
+   "artifact": {
+    "id": "a70e13e76641cc83",
+    "name": "libcrypto3",
+    "version": "3.0.8-r3",
+    "type": "apk",
+    "locations": [
+     {
+      "path": "/lib/apk/db/installed",
+      "layerID": "sha256:df8e43203da902781f1c166542222b886d19d02cf150aa6f6d89c2f99a1b6798",
+      "accessPath": "/lib/apk/db/installed",
+      "annotations": {
+       "evidence": "primary"
+      }
+     }
+    ],
+    "language": "",
+    "licenses": [
+     "Apache-2.0"
+    ],
+    "purl": "pkg:apk/alpine/libcrypto3@3.0.8-r3?arch=aarch64&distro=alpine-3.17.3&upstream=openssl",
+    "upstreams": [
+     {
+      "name": "openssl"
+     }
+    ],
+    "metadataType": "ApkMetadata",
+    "metadata": {
+     "files": [
+      {
+       "path": "/etc"
+      },
+      {
+       "path": "/etc/ssl"
+      },
+      {
+       "path": "/etc/ssl/ct_log_list.cnf"
+      },
+      {
+       "path": "/etc/ssl/ct_log_list.cnf.dist"
+      },
+      {
+       "path": "/etc/ssl/openssl.cnf"
+      },
+      {
+       "path": "/etc/ssl/openssl.cnf.dist"
+      },
+      {
+       "path": "/etc/ssl/certs"
+      },
+      {
+       "path": "/etc/ssl/misc"
+      },
+      {
+       "path": "/etc/ssl/misc/CA.pl"
+      },
+      {
+       "path": "/etc/ssl/misc/tsget"
+      },
+      {
+       "path": "/etc/ssl/misc/tsget.pl"
+      },
+      {
+       "path": "/etc/ssl/private"
+      },
+      {
+       "path": "/lib"
+      },
+      {
+       "path": "/lib/libcrypto.so.3"
+      },
+      {
+       "path": "/usr"
+      },
+      {
+       "path": "/usr/lib"
+      },
+      {
+       "path": "/usr/lib/libcrypto.so.3"
+      },
+      {
+       "path": "/usr/lib/engines-3"
+      },
+      {
+       "path": "/usr/lib/engines-3/afalg.so"
+      },
+      {
+       "path": "/usr/lib/engines-3/capi.so"
+      },
+      {
+       "path": "/usr/lib/engines-3/loader_attic.so"
+      },
+      {
+       "path": "/usr/lib/engines-3/padlock.so"
+      },
+      {
+       "path": "/usr/lib/ossl-modules"
+      },
+      {
+       "path": "/usr/lib/ossl-modules/legacy.so"
+      }
+     ],
+     "Arch": "aarch64"
+    }
+   }
+  }
+ ],
+ "alertsByPackage": [
+  {
+   "package": {
+    "id": "005edd1922700522",
+    "name": "is-symbol",
+    "version": "1.0.2",
+    "type": "npm",
+    "locations": [
+     {
+      "path": "/usr/local/lib/node_modules/npm/node_modules/is-symbol/package.json",
+      "layerID": "sha256:92a6bff90f79b0038c236e530dfe1c6621a66080b4bb0db7d0f844ad6b22c06a",
+      "accessPath": "/usr/local/lib/node_modules/npm/node_modules/is-symbol/package.json",
+      "annotations": {
+       "evidence": "primary"
+      }
+     }
+    ],
+    "language": "javascript",
+    "licenses": [
+     "MIT"
+    ],
+    "purl": "pkg:npm/is-symbol@1.0.2",
+    "upstreams": []
+   },
+   "alerts": [
+    {
+     "type": "distro-eol",
+     "message": "Package is from end-of-life distro: alpine 3.17.3",
+     "metadata": {
+      "name": "alpine",
+      "version": "3.17.3"
+     }
+    }
+   ]
+  },
+  {
+   "package": {
+    "id": "00dd6e80448f4756",
+    "name": "delegates",
+    "version": "1.0.0",
+    "type": "npm",
+    "locations": [
+     {
+      "path": "/usr/local/lib/node_modules/npm/node_modules/delegates/package.json",
+      "layerID": "sha256:92a6bff90f79b0038c236e530dfe1c6621a66080b4bb0db7d0f844ad6b22c06a",
+      "accessPath": "/usr/local/lib/node_modules/npm/node_modules/delegates/package.json",
+      "annotations": {
+       "evidence": "primary"
+      }
+     }
+    ],
+    "language": "javascript",
+    "licenses": [
+     "MIT"
+    ],
+    "purl": "pkg:npm/delegates@1.0.0",
+    "upstreams": []
+   },
+   "alerts": [
+    {
+     "type": "distro-eol",
+     "message": "Package is from end-of-life distro: alpine 3.17.3",
+     "metadata": {
+      "name": "alpine",
+      "version": "3.17.3"
+     }
+    }
+   ]
+  }
+ ],
+ "source": {
+  "type": "image",
+  "target": {
+   "userInput": "node14",
+   "imageID": "sha256:d561716d42b6a03639723c382c62977347ed62f13925e836614583253308e6c3",
+   "manifestDigest": "sha256:0fb716d64909927468787a445895b8ef620e57bdc313c01bf14f99adb2918661",
+   "mediaType": "application/vnd.oci.image.manifest.v1+json",
+   "tags": [],
+   "imageSize": 118702381,
+   "architecture": "arm64",
+   "architectureVariant": "v8",
+   "os": "linux"
+  }
+ },
+ "distro": {
+  "name": "alpine",
+  "version": "3.17.3",
+  "idLike": []
+ },
+ "descriptor": {
+  "name": "grype",
+  "version": "0.122.1"
+ }
+}

@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/BlackWebWolf/yardlock/internal/check"
 	"github.com/BlackWebWolf/yardlock/internal/core"
 )
 
@@ -33,6 +34,8 @@ type Options struct {
 	// (ADR 0006). When set, a verdict that fails it, or is not bound to the evaluated version's
 	// id and pinned digest, is evaluated as VerdictError. Production wiring must set it.
 	VerifyScan func(core.ScanVerdict) bool
+	// Checks validates required_scanners and maps check names to kinds; nil = built-in checks.
+	Checks *check.Registry
 }
 
 // Engine evaluates the currently loaded rule set; Reload swaps it atomically.
@@ -43,7 +46,10 @@ type Engine struct {
 	sum   atomic.Pointer[[32]byte]
 }
 
-var _ core.PolicyEngine = (*Engine)(nil)
+var (
+	_ core.PolicyEngine     = (*Engine)(nil)
+	_ core.ScanRequirements = (*Engine)(nil)
+)
 
 // NewEngine builds an engine over a fixed rule set (no file, no reload).
 func NewEngine(rs *RuleSet, o Options) *Engine {
@@ -64,7 +70,7 @@ func Open(path string, o Options) (*Engine, error) {
 	return e, nil
 }
 
-// Validate loads path and returns every problem found; nil means the file is usable.
+// Validate loads path and returns every problem found against the built-in checks; nil means the file is usable.
 func Validate(path string) []error {
 	data, err := os.ReadFile(path) //nolint:gosec // operator-supplied path
 	if err != nil {
@@ -89,7 +95,7 @@ func (e *Engine) reload() error {
 		return fmt.Errorf("policy: %w", err)
 	}
 	sum := sha256.Sum256(data)
-	rs, errs := CompileFile(data)
+	rs, errs := CompileFileWith(data, e.opts.Checks)
 	if len(errs) > 0 {
 		e.sum.Store(&sum)
 		return fmt.Errorf("policy %s: %w", e.path, errors.Join(errs...))
@@ -165,12 +171,27 @@ func (e *Engine) Evaluate(ctx context.Context, in core.PolicyInput) (core.Outcom
 		o = core.Outcome{Kind: core.OutcomeReject, Reasons: append(o.Reasons, "end of life: "+strings.Join(eol, "; ")),
 			RuleIDs: append(o.RuleIDs, RuleEOL)}
 	}
-	return checkRequired(o, in, rs.RequiredScanners(in.Version.Ref.Format, in.Feed.Name)), nil
+	return checkRequired(o, in, rs.Requirements(in.Version.Ref.Format, in.Feed.Name), rs.checks), nil
 }
 
-// RequiredScanners implements core.ScanRequirements for the loaded rule set.
-func (e *Engine) RequiredScanners(f core.Format, feed string) []string {
-	return e.rules.Load().RequiredScanners(f, feed)
+// Requirements are the loaded rule set's required checks for format f and feed.
+func (e *Engine) Requirements(f core.Format, feed string) []Requirement {
+	return e.rules.Load().Requirements(f, feed)
+}
+
+// Checks is the registry the loaded rule set was validated against.
+func (e *Engine) Checks() *check.Registry { return e.rules.Load().checks }
+
+// UnmetRequirements implements core.ScanRequirements for the loaded rule set.
+func (e *Engine) UnmetRequirements(f core.Format, feed string, ran map[string]core.VerdictStatus) []string {
+	rs := e.rules.Load()
+	var out []string
+	for _, q := range rs.Requirements(f, feed) {
+		if !q.met(q.SatisfiedBy(rs.checks, ran)) {
+			out = append(out, q.String())
+		}
+	}
+	return out
 }
 
 const (
@@ -179,22 +200,24 @@ const (
 	InvariantScanFail    = "invariant:scan-fail"
 	InvariantScanWarn    = "invariant:scan-warn"
 	InvariantScanError   = "invariant:scan-error"
-	// RuleRequiredMissing: a scanner the policy requires for the format and feed has no verdict (F11).
+	// RuleRequiredMissing: a check or kind the policy requires for the format and feed has no verdict (F11).
 	RuleRequiredMissing = core.RuleRequiredMissing
 	// RuleEOL: the feed rejects end-of-life findings (eol: fail).
 	RuleEOL = "scan.eol"
 )
 
-var vulnScanners = []string{"trivy", "osv"}
-
-// checkRequired blocks auto-approval while a required scanner has no verdict and records what was checked.
-func checkRequired(o core.Outcome, in core.PolicyInput, required []string) core.Outcome {
+// checkRequired blocks auto-approval while a requirement has no trusted verdict and records which check met each.
+func checkRequired(o core.Outcome, in core.PolicyInput, reqs []Requirement, reg *check.Registry) core.Outcome {
 	ran := core.ScannerStatuses(in.Scans)
-	var missing, done []string
-	for _, s := range required {
-		if _, ok := ran[s]; !ok {
-			missing = append(missing, s)
+	var missing, required, done []string
+	for _, q := range reqs {
+		by := q.SatisfiedBy(reg, ran)
+		if !q.met(by) {
+			missing = append(missing, q.String())
+			required = append(required, q.String())
+			continue
 		}
+		required = append(required, q.String()+" (by "+strings.Join(by, ", ")+")")
 	}
 	for _, n := range slices.Sorted(maps.Keys(ran)) {
 		done = append(done, n+"="+string(ran[n]))
@@ -203,7 +226,7 @@ func checkRequired(o core.Outcome, in core.PolicyInput, required []string) core.
 	if len(missing) > 0 {
 		checked += "; missing: " + strings.Join(missing, ", ")
 	}
-	if !slices.ContainsFunc(vulnScanners, func(s string) bool { _, ok := ran[s]; return ok }) {
+	if !slices.ContainsFunc(slices.Collect(maps.Keys(ran)), func(n string) bool { return reg.HasKind(n, check.KindVulnerability) }) {
 		checked += "; no vulnerability scan"
 	}
 	o.Reasons = append(o.Reasons, checked)
@@ -222,15 +245,19 @@ func orNone(s []string) string {
 	return strings.Join(s, ", ")
 }
 
-// eolFindings lists the end-of-life findings ("eol.*") of trusted verdicts.
+// eolFindings lists the end-of-life findings ("eol.*") of trusted verdicts, one per finding id and location, so the
+// eol check and a vulnerability check reporting the same distro count once.
 func eolFindings(in core.PolicyInput, verify func(core.ScanVerdict) bool) []string {
 	var out []string
+	seen := map[[2]string]bool{}
 	for _, v := range in.Scans {
 		if !trusted(in, v, verify) {
 			continue
 		}
 		for _, f := range v.Findings {
-			if strings.HasPrefix(f.ID, "eol.") && !slices.Contains(out, f.Title) {
+			key := [2]string{f.ID, f.Location}
+			if strings.HasPrefix(f.ID, "eol.") && !seen[key] {
+				seen[key] = true
 				out = append(out, f.Title)
 			}
 		}

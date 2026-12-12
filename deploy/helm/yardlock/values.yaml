@@ -97,9 +97,10 @@ config:
                           # docker.io, ghcr.io, quay.io, registry.k8s.io, gcr.io, public.ecr.aws, mcr.microsoft.com ("host=host" admits one)
     platforms: []         # os/arch[/variant] allow-list for image indexes
   scan:
-    # Must include every scanner the policy's required_scanners names (F11), or nothing of that format auto-approves.
+    # Checks the scan worker runs (docs/checks.md): must satisfy the policy's required_scanners (names or kinds, F11),
+    # or nothing of that format auto-approves. grype can replace or join trivy (its DB adds ~3.5 GB under vulnDbUpdate).
     # noop is refused by the chart: it never satisfies a requirement.
-    scanners: [integrity, npm-heuristics, trivy, osv]
+    scanners: [integrity, npm-heuristics, eol, trivy, osv]
     trustedKeys: []       # hex Ed25519 public keys of scan workers the gateway trusts
     timeout: 5m
     concurrency: 2
@@ -273,7 +274,7 @@ vulnDbUpdate:
   seedOnInstall: true
   activeDeadlineSeconds: 1800
   persistence:
-    size: 5Gi              # trivy + osv npm DB ~2.2 GB, plus room for a refresh
+    size: 5Gi              # trivy + osv npm DB ~2.2 GB, plus room for a refresh; grype needs ~3.5 GB more
     storageClassName: ""   # "" = cluster default (local-path on k3s)
   resources:
     requests: {cpu: 100m, memory: 256Mi, ephemeral-storage: 512Mi}

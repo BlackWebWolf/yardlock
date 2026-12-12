@@ -56,9 +56,19 @@ func withRequired(e *Engine, f core.Format, feed string, scans []core.ScanVerdic
 		return scans
 	}
 	out := slices.Clone(scans)
-	for _, s := range e.RequiredScanners(f, feed) {
-		if !slices.ContainsFunc(out, func(v core.ScanVerdict) bool { return v.Scanner == s }) {
-			out = append(out, pass(s))
+	for _, q := range e.Requirements(f, feed) {
+		ran := core.ScannerStatuses(out)
+		if q.met(q.SatisfiedBy(e.Checks(), ran)) {
+			continue
+		}
+		names := []string{q.Name}
+		if q.Name == "" {
+			names = e.Checks().Providers(q.Kind, f)[:q.Min]
+		}
+		for _, s := range names {
+			if _, ok := ran[s]; !ok {
+				out = append(out, pass(s))
+			}
 		}
 	}
 	return out

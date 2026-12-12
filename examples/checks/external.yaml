@@ -1,0 +1,35 @@
+# External checks for YARDLOCK_CHECKS_FILE (docs/checks.md). Load it on the gateway, jobs and scan workers alike: the
+# policy may then name these checks, and their kinds count toward kind requirements. Whoever edits this file decides
+# what runs inside the scan worker, so treat it like the worker image.
+#
+# Both entries run the grype binary of the scanner image through the generic adapter; they produce the same findings
+# as the built-in `grype` check (internal/scan/external TestEquivalenceWithGrype).
+checks:
+  - name: grype-vex
+    kinds: [vulnerability]
+    formats: [npm, oci]
+    command: /usr/local/bin/grype
+    # {dir} is the unpacked npm package (pkg/ + self/package-lock.json) or the OCI image layout; grype detects which.
+    args: ["-o", "cyclonedx-json", "-q", "{dir}"]
+    timeout: 4m
+    set_env:
+      GRYPE_DB_CACHE_DIR: /var/cache/yardlock/vuln/grype
+      GRYPE_DB_AUTO_UPDATE: "false"
+      GRYPE_DB_VALIDATE_BY_HASH_ON_START: "false"
+      GRYPE_CHECK_FOR_APP_UPDATE: "false"
+    output: cyclonedx-vex
+    thresholds: {fail: critical, warn: high}
+
+  - name: grype-sarif
+    kinds: [vulnerability]
+    formats: [npm, oci]
+    command: /usr/local/bin/grype
+    args: ["-o", "sarif", "-q", "{dir}"]
+    set_env:
+      GRYPE_DB_CACHE_DIR: /var/cache/yardlock/vuln/grype
+      GRYPE_DB_AUTO_UPDATE: "false"
+      GRYPE_DB_VALIDATE_BY_HASH_ON_START: "false"
+      GRYPE_CHECK_FOR_APP_UPDATE: "false"
+    output: sarif
+    # Used when a rule has no security-severity score; grype writes error for critical and high.
+    severity: {error: high, warning: medium, note: low}
