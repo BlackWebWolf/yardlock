@@ -129,6 +129,9 @@ func (g *Gateway) build(ctx context.Context, o GatewayOptions) error {
 			}
 		})
 		r.Group(func(r chi.Router) {
+			if spa != nil {
+				r.Use(uiFirst(spa))
+			}
 			r.Use(routes.Auth.Middleware)
 			for _, f := range []core.Format{core.FormatTerraform, core.FormatNPM, core.FormatRaw} {
 				if ad, ok := g.Adapters[f]; ok {

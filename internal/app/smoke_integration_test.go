@@ -176,6 +176,11 @@ func TestSmoke(t *testing.T) {
 	if code, b, h := call("GET", "/requests/new", "", nil); code != 200 || !strings.Contains(string(b), "yardlock") || h.Get("Cache-Control") != "no-cache" {
 		t.Fatalf("spa fallback = %d %q %v", code, b, h)
 	}
+	for _, p := range []string{"/packages/npm/tiny-a", "/packages/oci/docker.io%2Flibrary%2Fnode", "/requests/10", "/approvals", "/admin/users"} {
+		if code, b, h := call("GET", p, "", nil); code != 200 || !strings.Contains(string(b), "yardlock") || !strings.Contains(h.Get("Content-Type"), "text/html") {
+			t.Fatalf("deep link %s = %d %q %v", p, code, b, h)
+		}
+	}
 	if _, _, h := call("GET", "/assets/app-1234.js", "", nil); !strings.Contains(h.Get("Cache-Control"), "immutable") {
 		t.Fatalf("asset cache = %v", h)
 	}
