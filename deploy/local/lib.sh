@@ -33,7 +33,7 @@ RELEASE_REGISTRY="${YARDLOCK_LOCAL_REGISTRY:-ghcr.io/blackwebwolf}"
 RELEASE_VERSION="${YARDLOCK_LOCAL_VERSION:-$(saved version)}"
 RELEASE_VERSION="${RELEASE_VERSION:-$(git -C "$REPO_DIR" describe --tags --abbrev=0 --match 'v*' 2>/dev/null || echo v0.1.0)}"
 case "$PROFILE" in
-full) DEFAULT_SCANNERS=integrity,npm-heuristics,eol,trivy,osv POLICY_FILE="$REPO_DIR/examples/policy/standard.yaml" ;;
+full) DEFAULT_SCANNERS=integrity,npm-heuristics,eol,trivy,osv,trivy-config,helm-images POLICY_FILE="$REPO_DIR/examples/policy/standard.yaml" ;;
 try) DEFAULT_SCANNERS=integrity,npm-heuristics,eol POLICY_FILE="$REPO_DIR/examples/policy/try.yaml" ;;
 *) echo "invalid YARDLOCK_LOCAL_PROFILE: $PROFILE (full or try)" >&2; exit 1 ;;
 esac

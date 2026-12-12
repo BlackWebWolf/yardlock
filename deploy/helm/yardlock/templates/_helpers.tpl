@@ -135,6 +135,13 @@ annotations: {{- toYaml . | nindent 2 }}
 {{- with .Values.config.oci.platforms }}
 - {name: YARDLOCK_OCI_PLATFORMS, value: {{ join "," . | quote }}}
 {{- end }}
+{{- with .Values.config.helm.repositories }}
+- name: YARDLOCK_HELM_REPOSITORIES
+  value: {{ $e := list }}{{ range $k, $v := . }}{{ $e = append $e (printf "%s=%s" $k $v) }}{{ end }}{{ join "," $e | quote }}
+{{- end }}
+{{- if .Values.files.helmKeyring.name }}
+- {name: YARDLOCK_HELM_KEYRING_FILE, value: /etc/yardlock/helm/pubring.gpg}
+{{- end }}
 {{- with .Values.config.scan.trustedKeys }}
 - {name: YARDLOCK_SCAN_TRUSTED_KEYS, value: {{ join "," . | quote }}}
 {{- end }}
@@ -188,6 +195,9 @@ annotations: {{- toYaml . | nindent 2 }}
 {{- if .Values.files.npmKeys.name }}
 - {name: npm-keys, mountPath: /etc/yardlock/npm, readOnly: true}
 {{- end }}
+{{- if .Values.files.helmKeyring.name }}
+- {name: helm-keyring, mountPath: /etc/yardlock/helm, readOnly: true}
+{{- end }}
 {{- if .Values.secrets.notifySinks.name }}
 - {name: notify-sinks, mountPath: /var/run/yardlock/notify, readOnly: true}
 {{- end }}
@@ -230,6 +240,10 @@ annotations: {{- toYaml . | nindent 2 }}
 {{- with .Values.files.npmKeys }}{{ if .name }}
 - name: npm-keys
   configMap: {name: {{ .name }}, items: [{key: {{ .key }}, path: keys.json}]}
+{{- end }}{{ end }}
+{{- with .Values.files.helmKeyring }}{{ if .name }}
+- name: helm-keyring
+  configMap: {name: {{ .name }}, items: [{key: {{ .key }}, path: pubring.gpg}]}
 {{- end }}{{ end }}
 {{- with .Values.secrets.notifySinks }}{{ if .name }}
 - name: notify-sinks

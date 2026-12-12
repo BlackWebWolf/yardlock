@@ -129,7 +129,7 @@ The scan worker never reaches the internet. Pick one:
 
 `config.scan.scanners` names the checks the scan worker runs (docs/checks.md); the policy's
 `required_scanners` must be satisfiable by them. Built-ins: `integrity`, `npm-heuristics`, `eol`, `trivy`, `osv`,
-`grype`. Adding `grype` needs ~3.5 GB more on the vuln-DB PVC (`vulnDbUpdate.enabled` only; the signed artifact
+`grype`, `trivy-config`, `helm-images`. Adding `grype` needs ~3.5 GB more on the vuln-DB PVC (`vulnDbUpdate.enabled` only; the signed artifact
 carries trivy and osv) and egress from the refresh pods to grype's DB host, which is not in the Google ranges.
 
 External checks go in `config.scan.checks`: a list of checks-file entries (docs/checks.md#external-checks-no-code).

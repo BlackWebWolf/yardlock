@@ -7,6 +7,7 @@ config:
   publicUrl: https://yardlock.example.com
   s3: {bucket: yardlock-blobs, endpoint: "https://s3.internal"}
   oci: {endpoints: {docker.io: mirror.internal:5000}, platforms: [linux/amd64]}
+  helm: {repositories: {bitnami: "https://charts.bitnami.com/bitnami", internal: "https://charts.internal/stable"}}
   scan: {trustedKeys: [0000000000000000000000000000000000000000000000000000000000000000]}
   oidc: {issuer: "https://idp.example.com", clientId: yardlock, displayName: Acme SSO}
   authProviders:
@@ -37,6 +38,7 @@ config:
   auditAnchor: {trustedKeys: [1111111111111111111111111111111111111111111111111111111111111111], bucket: yardlock-anchors, retention: 9000h}
 files:
   rawArtifacts: {name: yardlock-raw, key: artifacts.json}
+  helmKeyring: {name: yardlock-helm-keyring, key: pubring.gpg}
   npmKeys: {name: yardlock-npm-keys, key: keys.json}
 secrets:
   apiTokens: {name: yardlock-tokens, key: tokens.json}

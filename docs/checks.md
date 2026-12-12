@@ -15,9 +15,12 @@ Every check is described once in a registry (ADR 0012); nothing outside a check'
 | `trivy` | vulnerability | npm, oci | `trivy` (also reports distro EOL) | yes |
 | `osv` | vulnerability | npm | `osv-scanner` | yes |
 | `grype` | vulnerability | npm, oci | `grype` (also reports distro EOL) | yes |
+| `trivy-config` | misconfiguration | helm | `trivy config` on the chart (embedded checks) | no |
+| `helm-images` | inventory | helm | images referenced by the chart's default values and templates, as info findings | no |
 | `noop` | none | all | nothing; development only, never satisfies a requirement | no |
 
-Kinds: `integrity`, `vulnerability`, `malware`, `eol`, `license`. A check may have several kinds.
+Kinds: `integrity`, `vulnerability`, `malware`, `eol`, `license`, `misconfiguration`, `inventory`. A check may have
+several kinds.
 
 Settings are environment variables `YARDLOCK_<KEY>`; `yardlock env` lists them. Vulnerability checks share
 `YARDLOCK_VULN_CACHE_DIR` (each keeps its database in its own subdirectory) and have `<CHECK>_BINARY`,
@@ -47,6 +50,7 @@ required_scanners:
   npm: [integrity, {vulnerability: {min: 2}}, malware]
   terraform: [integrity]
   raw: [integrity]
+  helm: [integrity, misconfiguration]
 feeds:
   prod:
     required_scanners: {oci: [integrity, trivy, eol]}   # an exact name pins the tool

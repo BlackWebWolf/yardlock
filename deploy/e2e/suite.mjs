@@ -28,7 +28,7 @@ const REJECT = { format: 'terraform', name: 'hashicorp/time', version: '0.12.1' 
 const PREASSIGN = 'e2e-preassign@yardlock.test';
 const ALL_FEEDS = ['sandbox', 'staging', 'prod'];
 // The deployed policy's required_scanners (check kinds or names), as in examples/policy/standard.yaml.
-const REQUIRED = { oci: ['integrity', 'vulnerability', 'eol'], npm: ['integrity', 'vulnerability', 'malware'], terraform: ['integrity'] };
+const REQUIRED = { oci: ['integrity', 'vulnerability', 'eol'], npm: ['integrity', 'vulnerability', 'malware'], terraform: ['integrity'], helm: ['integrity', 'misconfiguration'] };
 
 const readKV = (f, sep) => Object.fromEntries(fs.readFileSync(path.join(CREDS, f), 'utf8').split('\n').filter(Boolean)
   .map((l) => { const i = l.indexOf(sep); return [l.slice(0, i).replace(/_TOKEN$/, '').toLowerCase(), l.slice(i + 1).trim()]; }));
