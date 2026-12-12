@@ -5,15 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"path"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/BlackWebWolf/yardlock/internal/auth"
+	"github.com/BlackWebWolf/yardlock/internal/blob"
 	"github.com/BlackWebWolf/yardlock/internal/core"
 	"github.com/BlackWebWolf/yardlock/internal/formats/blocked"
 	"github.com/BlackWebWolf/yardlock/internal/pinning"
@@ -292,11 +291,7 @@ func (a *Adapter) serveTarball(w http.ResponseWriter, r *http.Request) {
 	defer func() { _ = rc.Close() }()
 	_ = a.deps.Catalog.LogPull(ctx, rec)
 	w.Header().Set("Content-Type", tarballType)
-	w.Header().Set("Content-Length", strconv.FormatInt(info.Size, 10))
-	if r.Method == http.MethodHead {
-		return
-	}
-	_, _ = io.Copy(w, rc)
+	blob.Serve(w, r, rc, info.Size)
 }
 
 // serveShadow fetches an unapproved version through the pinning path (signature and integrity checks
@@ -348,9 +343,5 @@ func (a *Adapter) serveShadow(w http.ResponseWriter, r *http.Request, feed strin
 	_ = a.deps.Catalog.LogPull(ctx, rec)
 	blocked.Log(ctx, a.deps.Catalog, a.log, a.deps.Now(), feed, k, true)
 	w.Header().Set("Content-Type", tarballType)
-	w.Header().Set("Content-Length", strconv.FormatInt(info.Size, 10))
-	if r.Method == http.MethodHead {
-		return
-	}
-	_, _ = io.Copy(w, rc)
+	blob.Serve(w, r, rc, info.Size)
 }

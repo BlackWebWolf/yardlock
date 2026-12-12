@@ -67,7 +67,72 @@ func (s *Store) Get(ctx context.Context, z core.Zone, d core.Digest) (io.ReadClo
 	if err != nil {
 		return nil, core.BlobInfo{}, notFound(err)
 	}
-	return out.Body, core.BlobInfo{Digest: d, Size: aws.ToInt64(out.ContentLength), Zone: z}, nil
+	size := aws.ToInt64(out.ContentLength)
+	obj := &object{ctx: ctx, s: s, key: key, size: size, body: out.Body}
+	return obj, core.BlobInfo{Digest: d, Size: size, Zone: z}, nil
+}
+
+// object reads an S3 object and seeks by reopening it with a Range request from the new offset.
+type object struct {
+	ctx    context.Context
+	s      *Store
+	key    string
+	size   int64
+	pos    int64
+	body   io.ReadCloser
+	bodyAt int64
+}
+
+func (o *object) Read(p []byte) (int, error) {
+	if o.body != nil && o.bodyAt != o.pos {
+		_ = o.body.Close()
+		o.body = nil
+	}
+	if o.pos >= o.size {
+		return 0, io.EOF
+	}
+	if o.body == nil {
+		out, err := o.s.client.GetObject(o.ctx, &awss3.GetObjectInput{
+			Bucket: &o.s.bucket, Key: &o.key, Range: aws.String(fmt.Sprintf("bytes=%d-", o.pos)),
+		})
+		if err != nil {
+			return 0, notFound(err)
+		}
+		o.body, o.bodyAt = out.Body, o.pos
+	}
+	n, err := o.body.Read(p)
+	o.pos += int64(n)
+	o.bodyAt = o.pos
+	if errors.Is(err, io.EOF) && o.pos < o.size {
+		err = io.ErrUnexpectedEOF
+	}
+	return n, err
+}
+
+func (o *object) Seek(offset int64, whence int) (int64, error) {
+	switch whence {
+	case io.SeekStart:
+	case io.SeekCurrent:
+		offset += o.pos
+	case io.SeekEnd:
+		offset += o.size
+	default:
+		return 0, fmt.Errorf("seek: invalid whence %d", whence)
+	}
+	if offset < 0 {
+		return 0, fmt.Errorf("seek: negative position %d", offset)
+	}
+	o.pos = offset
+	return offset, nil
+}
+
+func (o *object) Close() error {
+	if o.body == nil {
+		return nil
+	}
+	err := o.body.Close()
+	o.body = nil
+	return err
 }
 
 func (s *Store) head(ctx context.Context, z core.Zone, d core.Digest) (core.BlobInfo, error) {
