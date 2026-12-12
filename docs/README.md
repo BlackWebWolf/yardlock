@@ -18,7 +18,7 @@ Docs describe the target behaviour of the code in this repo. Current gaps, marke
 ## CI
 
 - `ci.yml`: lint, licences, unit tests. `ui.yml` / `image.yml`: web and image builds.
-- `linux-ci.yml` (ubuntu-24.04, actions pinned by SHA): `integration` (`go test -tags integration -race ./...`, testcontainers via the runner's Docker), `e2e` (`-tags "integration e2e scanners"` with terraform, Node 22, trivy and osv-scanner), `govulncheck`. `e2e` and `govulncheck` also run nightly (03:17 UTC).
+- `linux-ci.yml` (ubuntu-24.04, actions pinned by SHA): `integration` (`go test -tags integration -race ./...`, testcontainers via the runner's Docker), `e2e` (`-tags "integration e2e scanners"` with terraform, Node 26, trivy and osv-scanner), `govulncheck`. `e2e` and `govulncheck` also run nightly (03:17 UTC).
 - Tool pins live in `hack/tools.env` (versions, sha256, HashiCorp key fingerprint). Downloads go through `hack/fetch-tools.sh` (trivy: cosign bundle; osv-scanner: SLSA provenance) and `hack/fetch-terraform.sh` (GPG-verified SHA256SUMS); all fail closed. `make verify-tools` re-runs them. To bump, change version and checksums together, see [tool provenance](runbooks/tool-provenance.md).
 - The terraform `init` e2e test skips on macOS (Go ignores `SSL_CERT_FILE`), so Linux CI is the only place it runs.
 - `make ci-local` runs lint, licences, unit tests, integration (if Docker/colima is up), e2e/scanner tests (skipping missing tools) and govulncheck.
