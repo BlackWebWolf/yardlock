@@ -90,7 +90,8 @@ func (g *Gateway) build(ctx context.Context, o GatewayOptions) error {
 	if err != nil {
 		return fmt.Errorf("auth: %w", err)
 	}
-	ociAuth := &oci.AuthConfig{Verifier: routes.Auth, Key: cfg.OCITokenKey, BaseURL: cfg.PublicURL, AllowAnonymous: cfg.OCIAnonymousPull}
+	ociAuth := &oci.AuthConfig{Verifier: routes.Auth, Key: cfg.OCITokenKey, BaseURL: cfg.PublicURL, AllowAnonymous: cfg.OCIAnonymousPull,
+		AnonymousCIDRs: cfg.OCIAnonymousPullCIDRs, AnonymousFeeds: cfg.OCIAnonymousPullFeeds, TrustedProxies: cfg.TrustedProxies}
 	if cfg.OCITokenKey == nil {
 		// Anonymous-only: the token endpoint still needs a signing key, so use an ephemeral one.
 		ociAuth.Key = ephemeralKey()

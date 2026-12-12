@@ -37,9 +37,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `yardlock feeds apply` and picked up by running gateways within `YARDLOCK_FEED_WATCH_INTERVAL`; the change is
   audited as `feed.update` (`mode` before/after). Stored mode wins over `YARDLOCK_FEED_MODES`, which still covers
   feeds whose file sets no mode. `yardlock feeds show` prints the mode.
+- Anonymous OCI pull scoped to networks: `YARDLOCK_OCI_ANONYMOUS_PULL_CIDRS` (Helm `config.oci.anonymousPullCIDRs`)
+  gives clients from the node subnets pull tokens without credentials, valid only from that network, so containerd
+  `hosts.toml` mirrors work without an imagePullSecret per namespace; `YARDLOCK_OCI_ANONYMOUS_PULL_FEEDS` limits
+  anonymous pulls (either kind) to some feeds. The client address honours `X-Forwarded-For` only from
+  `YARDLOCK_TRUSTED_PROXIES`; forwarded requests from other peers are never anonymous. Off by default.
 
 ### Fixed
 
+- OCI pulls with a token are logged with the token's subject (`yardlock where-used`, the package "Used by" card);
+  they were recorded without a client. Network-scoped anonymous pulls are logged as `anonymous:<cidr>`.
 - A gateway no longer refuses to start when the database holds a feed its `YARDLOCK_FEEDS_FILE` does not list (for
   example one added with `yardlock feeds apply`): the feed is kept and a warning logged. `feeds apply` still needs
   `--prune` to remove feeds.

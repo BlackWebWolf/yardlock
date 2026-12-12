@@ -28,7 +28,7 @@ The Helm chart sets these from `values.yaml` (`config.*`, `secrets.*`); see [Kub
 | `YARDLOCK_WEB_DIR` | | | serve | Directory of the built web UI to serve; unset serves no UI. |
 | `YARDLOCK_REQUEST_TIMEOUT` | `60s` | | serve | Bound on API and manifest requests; a blob download is cut only when no bytes flow for this long. |
 | `YARDLOCK_SHUTDOWN_TIMEOUT` | `30s` | | serve | Grace period for in-flight requests on shutdown. |
-| `YARDLOCK_TRUSTED_PROXIES` | | behind a proxy | serve | CIDRs or addresses whose `X-Forwarded-For` names the client for per-IP sign-in limits. |
+| `YARDLOCK_TRUSTED_PROXIES` | | behind a proxy | serve | CIDRs or addresses whose `X-Forwarded-For` names the client for per-IP sign-in limits and for `YARDLOCK_OCI_ANONYMOUS_PULL_CIDRS`. |
 | `YARDLOCK_FORMATS` | `terraform,npm,oci,raw` | | serve, jobs | Package formats to enable, out of `terraform`, `npm`, `oci`, `raw`, `go`, `terraform-module`, `helm`. The policy needs a `required_scanners` entry for every enabled format (docs/checks.md), so add it before enabling `go`, `terraform-module` or `helm`. |
 
 ## Database
@@ -98,7 +98,9 @@ The `_FILE` forms are `YARDLOCK_DATABASE_DSN_FILE`, `YARDLOCK_DATABASE_DSN_MIGRA
 | `YARDLOCK_NPM_KEYS_FILE` | | pinned registry keys | serve, jobs | `/-/npm/v1/keys` document whose keys verify npm registry signatures. |
 | `YARDLOCK_NPM_ALLOW_UNSIGNED` | `false` | | serve, jobs | Accept npm versions without a registry signature (integrity is still enforced). |
 | `YARDLOCK_OCI_TOKEN_KEY` | | serve with `oci`, unless anonymous pull | serve | *secret*. Base64 key, at least 32 bytes, that signs registry bearer tokens (`YARDLOCK_OCI_TOKEN_KEY_FILE`). |
-| `YARDLOCK_OCI_ANONYMOUS_PULL` | `false` | | serve | Allow OCI pulls without a token. |
+| `YARDLOCK_OCI_ANONYMOUS_PULL` | `false` | | serve | Allow OCI pulls without a token, from anywhere. Prefer `YARDLOCK_OCI_ANONYMOUS_PULL_CIDRS`. |
+| `YARDLOCK_OCI_ANONYMOUS_PULL_CIDRS` | (off) | | serve | CIDRs (e.g. the node subnets) that get anonymous pull tokens, for containerd and dockerd, which cannot send credentials to a mirror. The client address is the TCP peer, or the `X-Forwarded-For` hop behind `YARDLOCK_TRUSTED_PROXIES`; a forwarded request from any other peer is never anonymous. Tokens work only from the network they were issued to; pulls are logged as `anonymous:<cidr>`. Refused: `/0`, overlap with a trusted proxy, combination with `YARDLOCK_OCI_ANONYMOUS_PULL`. Other clients still need `YARDLOCK_OCI_TOKEN_KEY` tokens. See [securing your environment](securing-your-environment.md#3-kubernetes-nodes-and-admission). |
+| `YARDLOCK_OCI_ANONYMOUS_PULL_FEEDS` | (all feeds) | | serve | Feeds anonymous pulls (either variable above) may read; must exist. With a default feed, names that are not a feed count as that feed. |
 | `YARDLOCK_OCI_ENDPOINTS` | | private registries | serve, jobs | `host=endpoint,...`: maps a registry host in image names to the host dialled; every key is an allowed registry. |
 | `YARDLOCK_OCI_PLATFORMS` | (all) | | serve, jobs | Allow-list of `os/arch[/variant]` kept from image indexes. |
 | `YARDLOCK_OCI_DEFAULT_FEED` | (off) | | serve | Feed that serves OCI names whose first element is not a known feed, as Docker Hub names, so the gateway can act as a `registry-mirrors` entry; must name an existing feed. |

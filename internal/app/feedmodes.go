@@ -62,7 +62,7 @@ func (a *feedModeAdapter) Mount(r core.Router) {
 	}
 }
 
-// checkFeedModes fails when FEED_MODES or OCI_DEFAULT_FEED names a feed that does not exist.
+// checkFeedModes fails when FEED_MODES, OCI_DEFAULT_FEED or OCI_ANONYMOUS_PULL_FEEDS names a feed that does not exist.
 func (d *Deps) checkFeedModes(ctx context.Context) error {
 	ociDefault := d.Config.OCIDefaultFeed
 	if !d.Config.HasFormat("oci") {
@@ -72,7 +72,11 @@ func (d *Deps) checkFeedModes(ctx context.Context) error {
 	if !d.Config.HasFormat(string(core.FormatTerraformModule)) {
 		moduleDefault = ""
 	}
-	if len(d.Config.FeedModes) == 0 && ociDefault == "" && moduleDefault == "" {
+	anonFeeds := d.Config.OCIAnonymousPullFeeds
+	if !d.Config.HasFormat("oci") {
+		anonFeeds = nil
+	}
+	if len(d.Config.FeedModes) == 0 && ociDefault == "" && moduleDefault == "" && len(anonFeeds) == 0 {
 		return nil
 	}
 	feeds, err := d.Catalog.ListFeeds(ctx)
@@ -86,6 +90,11 @@ func (d *Deps) checkFeedModes(ctx context.Context) error {
 	for name := range d.Config.FeedModes {
 		if !slices.Contains(known, name) {
 			return fmt.Errorf("YARDLOCK_FEED_MODES: unknown feed %q (feeds: %v)", name, known)
+		}
+	}
+	for _, name := range anonFeeds {
+		if !slices.Contains(known, name) {
+			return fmt.Errorf("YARDLOCK_OCI_ANONYMOUS_PULL_FEEDS: unknown feed %q (feeds: %v)", name, known)
 		}
 	}
 	if ociDefault != "" && !slices.Contains(known, ociDefault) {

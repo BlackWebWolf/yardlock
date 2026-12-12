@@ -22,6 +22,11 @@ func PrincipalFrom(ctx context.Context) (core.Principal, bool) {
 	return p, ok
 }
 
+// WithPrincipal attaches p, for handlers that authenticate requests themselves (the OCI registry's bearer tokens).
+func WithPrincipal(ctx context.Context, p core.Principal) context.Context {
+	return context.WithValue(ctx, principalKey, p)
+}
+
 func PipelineFrom(ctx context.Context) (PipelineInfo, bool) {
 	p, ok := ctx.Value(pipelineKey).(PipelineInfo)
 	return p, ok

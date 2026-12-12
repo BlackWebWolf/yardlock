@@ -60,6 +60,7 @@ Every pull through a feed is logged with the identity that made it:
 |---|---|
 | GitLab CI with a job token | the project path, for example `payments/api` |
 | CLI, Docker or npm with an API token | the token's owner |
+| Node pulls with a network-scoped anonymous token (`YARDLOCK_OCI_ANONYMOUS_PULL_CIDRS`) | `anonymous:<cidr>`, for example `anonymous:10.20.0.0/19` |
 | Anonymous image pulls (`YARDLOCK_OCI_ANONYMOUS_PULL`) | counted, without a name |
 
 ```sh

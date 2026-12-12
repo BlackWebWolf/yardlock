@@ -68,7 +68,7 @@ config:
     ttl: 12h              # absolute lifetime, at most 24h
     idleTimeout: 1h       # at most ttl
     groupRecheck: 5m      # IdP group re-check interval, at most idleTimeout
-  trustedProxies: []      # CIDRs of the ingress/load balancer whose X-Forwarded-For names the client (per-IP sign-in limit)
+  trustedProxies: []      # CIDRs of the ingress/load balancer whose X-Forwarded-For names the client (per-IP sign-in limit, oci.anonymousPullCIDRs)
   adminGroups: []         # may end sessions and assign any group, admin included (/api/v1/admin/...); empty = nobody
   memberGroups: []        # basic access only (sign in, read, request); assignable, so require_group providers can admit people
   ciJwt:
@@ -107,6 +107,11 @@ config:
     sumdb: "sum.golang.org+033de0ae+Ac4zctda0e5eza+HJyk9SxEdh+s3Ux18htTTAD8OuAn8 https://sum.golang.org"
   oci:
     anonymousPull: false  # true serves pulls without credentials (explicit opt-out of auth)
+    # Anonymous pull for cluster nodes only (containerd hosts.toml cannot carry credentials): CIDRs of the node
+    # subnets get pull tokens valid from their network, logged as anonymous:<cidr>. No source NAT may sit in front
+    # of the gateway and every proxy must be in trustedProxies (docs/securing-your-environment.md). Not with anonymousPull.
+    anonymousPullCIDRs: []
+    anonymousPullFeeds: []  # feeds anonymous pulls may read; [] = all
     endpoints: {}         # logical registry host -> dialled host (mirrors); keys are also the registries allowed besides
                           # docker.io, ghcr.io, quay.io, registry.k8s.io, gcr.io, public.ecr.aws, mcr.microsoft.com ("host=host" admits one)
     platforms: []         # os/arch[/variant] allow-list for image indexes

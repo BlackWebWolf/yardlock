@@ -234,13 +234,13 @@ func (a *Adapter) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if rest == "" {
-		if a.authorize(w, r, "", false) {
+		if _, ok := a.authorize(w, r, "", false); ok {
 			writeJSON(w, map[string]any{})
 		}
 		return
 	}
 	if rest == "_catalog" {
-		if a.authorize(w, r, "", true) {
+		if r, ok := a.authorize(w, r, "", true); ok {
 			a.catalog(w, r)
 		}
 		return
@@ -250,7 +250,8 @@ func (a *Adapter) serve(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "NAME_UNKNOWN", "unsupported path", "")
 		return
 	}
-	if !a.authorize(w, r, full, false) {
+	r, ok = a.authorize(w, r, full, false)
+	if !ok {
 		return
 	}
 	feed, name, err := a.resolveFeed(r.Context(), full)
