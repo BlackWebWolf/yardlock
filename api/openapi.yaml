@@ -7,7 +7,7 @@ info:
     identifier: Apache-2.0
   description: |
     Management API for packages, approval requests, feeds and audit. Format protocols
-    (npm, Terraform network mirror, OCI distribution, raw) are served under /feeds/{feed}/{format}
+    (npm, Terraform network mirror, OCI distribution, raw, GOPROXY) are served under /feeds/{feed}/{format}
     and are not described here.
 servers:
   - url: /api/v1
@@ -623,7 +623,7 @@ paths:
       operationId: parseLockfile
       description: >-
         Parses a dependency manifest (package-lock.json, npm-shrinkwrap.json, .terraform.lock.hcl,
-        yardlock-tools.yaml, Dockerfile or image YAML) with the same parser as the CLI and returns the
+        go.sum, go.mod, yardlock-tools.yaml, Dockerfile or image YAML) with the same parser as the CLI and returns the
         distinct items and parser warnings. Nothing is created; submit the items with createRequest
         (at most 500 per request). The file is at most 5 MiB (413 above). Send multipart/form-data with a
         `file` part (its filename selects the format), or the raw bytes with `filename` in the query.
@@ -1178,7 +1178,7 @@ components:
 
     Format:
       type: string
-      enum: [terraform, npm, oci, raw]
+      enum: [terraform, npm, oci, raw, go]
     VersionState:
       type: string
       enum: [discovered, requested, quarantined, needs_review, approved, rejected, expired, revoked]

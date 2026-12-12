@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/Masterminds/semver/v3"
+	"golang.org/x/mod/module"
+	gosemver "golang.org/x/mod/semver"
 
 	"github.com/BlackWebWolf/yardlock/internal/core"
 	"github.com/BlackWebWolf/yardlock/internal/lockfile"
@@ -220,6 +222,13 @@ func entryWarnings(it lockfile.Item) []string {
 		}
 	case core.FormatNPM, core.FormatTerraform:
 		if v, err := semver.NewVersion(it.Version); err == nil && v.Prerelease() != "" {
+			w = append(w, "pre-release version")
+		}
+	case core.FormatGo:
+		switch {
+		case module.IsPseudoVersion(it.Version):
+			w = append(w, "pseudo-version (untagged commit)")
+		case gosemver.Prerelease(it.Version) != "":
 			w = append(w, "pre-release version")
 		}
 	}

@@ -168,7 +168,7 @@ func TestMalformed(t *testing.T) {
 			t.Errorf("%s: want ErrInvalid, got %v", name, err)
 		}
 	}
-	if _, _, err := Parse("go.mod", strings.NewReader("")); !errors.Is(err, ErrUnsupported) {
+	if _, _, err := Parse("Gemfile.lock", strings.NewReader("")); !errors.Is(err, ErrUnsupported) {
 		t.Errorf("want ErrUnsupported, got %v", err)
 	}
 }
