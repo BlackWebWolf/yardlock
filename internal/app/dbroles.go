@@ -23,6 +23,7 @@ import (
 	"github.com/BlackWebWolf/yardlock/internal/provenance"
 	"github.com/BlackWebWolf/yardlock/internal/queue"
 	"github.com/BlackWebWolf/yardlock/internal/scan"
+	"github.com/BlackWebWolf/yardlock/internal/scan/npmheur"
 )
 
 // openPool connects with role's DSN. Gateway and jobs warn when they own the audit log (F14).
@@ -113,7 +114,8 @@ func (w *Worker) buildScan(ctx context.Context, cfg config.Config, log *slog.Log
 	d.Blobs = blob.QuarantineOnly(d.Blobs)
 	w.Deps = d
 	store := catalog.NewScanStore(pool)
-	scanners, err := buildScanners(cfg, provenance.New(scanProvenance{store}, d.Blobs))
+	scanners, err := buildScanners(cfg, provenance.New(scanProvenance{store}, d.Blobs),
+		npmheur.CatalogPrevious{Versions: store, Blobs: d.Blobs})
 	if err != nil {
 		return fail(err)
 	}

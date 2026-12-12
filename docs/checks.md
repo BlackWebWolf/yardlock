@@ -10,7 +10,7 @@ Every check is described once in a registry (ADR 0012); nothing outside a check'
 | Name | Kinds | Formats | Binary / data | Offline DB |
 |---|---|---|---|---|
 | `integrity` | integrity | all | digests, signatures, provenance | no |
-| `npm-heuristics` | malware | npm | install scripts, obfuscation heuristics | no |
+| `npm-heuristics` | malware | npm | install scripts, code and name heuristics, compared with the previous approved version | no |
 | `eol` | eol | oci | os-release from the image layers + image env, pinned table `internal/scan/eol/data.json` | no |
 | `trivy` | vulnerability | npm, oci | `trivy` (also reports distro EOL) | yes |
 | `osv` | vulnerability | npm, go | `osv-scanner` | yes |
@@ -41,6 +41,36 @@ finding IDs); the policy deduplicates by ID and location. `feeds.<feed>.eol: fai
 
 Refresh the table by hand: take the cycles from `https://endoflife.date/api/<product>.json`, update `data.json` and
 its `retrieved` date, and run `go test ./internal/scan/eol`.
+
+## npm heuristics
+
+`npm-heuristics` reads the npm tarball without running it (bounded size, entry count and per-file size) and reports
+findings with these IDs (`npm-<rule>`). Any finding at high or above makes the verdict `warn` (review).
+
+| Rule | Default | What |
+|---|---|---|
+| `install-script` / `-new` / `-existing` | medium / high / low | `preinstall`, `install`, `postinstall`, `prepare` script; no baseline / added or changed / unchanged |
+| `child-process`, `eval`, `network`, `env-bulk` | medium | loads `child_process`; `eval` or `new Function`; loads `http(s)`, `net`, `dns`, `tls`, `dgram` or fetches a URL; reads the whole `process.env` |
+| `sensitive-file` | high | mentions `.npmrc`, `.ssh`, `id_rsa`, `.aws/credentials`, `.env` |
+| `base64-exec` | high | base64 decoding within 10 lines of `eval`, `Function(` or `vm.run*`, or of `exec`/`spawn` in a file that mentions `child_process` or `cross-spawn`; on a minified line (1000+ bytes) within 256 bytes |
+| `obfuscated` | medium | a 1000+ byte high-entropy line outside `dist`, `build`, `umd`, `esm`, `cjs` |
+| `typosquat` / `typosquat-near` | high / medium | name is a homoglyph, separator variant or one edit away from a popular package / two edits away, or `@scope/<popular>` |
+| `maintainer-change`, `recent-publish`, `version-jump` | high, medium, medium | maintainers changed (needs a packument source), published under 24h ago, major version more than 5 above the previous approved version |
+| `unsafe-path` | critical | tarball entry escapes the package directory |
+
+Code rules read `.js`, `.cjs`, `.mjs`, `.jsx`, `.ts`, `.tsx`, `.mts`, `.cts` and `.sh` files, never TypeScript
+declarations (`.d.ts`, `.d.mts`, `.d.cts`), source maps, Markdown, text or licence files, and skip `//` comment
+lines. The popular-package list is `internal/scan/npmheur/top.txt`; a name on it is never a typosquat, and
+`@types/<name>` (DefinitelyTyped) is never scope confusion.
+
+Code rules are compared with the previous approved version of the same package: the highest approved version below the
+scanned one, read from the scan worker's own catalog and quarantine store (no network). A hit on the same line text
+of the same file in that version (on a minified line: the same rule anywhere in the same file) is reported as
+`<rule>-existing` ("present in 1.2.0") at low (`sensitive-file`, `base64-exec`) or info (the rest); only
+behaviour new in this version keeps the rule's severity ("new in this version"). Rejected or unreviewed versions are
+never a baseline. Without a baseline, or when its blob has been collected, every hit keeps its severity. A rebuilt
+minified bundle that adds a call of a rule it already used is therefore not raised again; review new install scripts
+and new files instead.
 
 ## Policy: requiring kinds or names
 

@@ -124,6 +124,7 @@ path-to-regexp
 qs
 iconv-lite
 safe-buffer
+safer-buffer
 inherits
 readable-stream
 string_decoder
@@ -143,10 +144,13 @@ acorn
 esprima
 escodegen
 estraverse
+esquery
+parse5
 uglify-js
 terser
 lodash-es
 object-assign
+object.assign
 @types/node
 @types/react
 @types/jest

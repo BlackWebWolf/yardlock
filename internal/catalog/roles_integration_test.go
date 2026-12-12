@@ -116,6 +116,14 @@ func TestDatabaseRoles(t *testing.T) {
 			t.Fatal("scan role cannot read the version")
 		}
 		must(s.ListFiles(ctx, v.ID))
+		if vs := must(s.ApprovedVersions(ctx, v.PackageID, 10)); len(vs) != 0 {
+			t.Fatalf("unapproved version listed: %v", vs)
+		}
+		must(owner.Exec(ctx, `UPDATE versions SET state = 'approved' WHERE id = $1`, v.ID))
+		if vs := must(s.ApprovedVersions(ctx, v.PackageID, 10)); len(vs) != 1 || vs[0].ID != v.ID {
+			t.Fatalf("approved versions %v", vs)
+		}
+		must(owner.Exec(ctx, `UPDATE versions SET state = 'discovered' WHERE id = $1`, v.ID))
 		must(s.ListProvenance(ctx, v.ID))
 		must(s.SigningKeys(ctx, "hashicorp"))
 		now := time.Now().UTC()

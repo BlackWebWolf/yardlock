@@ -30,7 +30,7 @@ func TestWorkerBuildsChecksFromRegistry(t *testing.T) {
 	fakeBins(t)
 	reg := builtin.Registry()
 	cfg := config.Config{Scanners: reg.Names(), CheckSettings: map[string]string{"VULN_CACHE_DIR": t.TempDir()}}
-	ss, err := buildScanners(cfg, nil)
+	ss, err := buildScanners(cfg, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,17 +49,17 @@ func TestWorkerBuildsChecksFromRegistry(t *testing.T) {
 
 func TestWorkerBuildFailsFast(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	_, err := buildScanners(config.Config{Scanners: []string{"grype"}, CheckSettings: map[string]string{"VULN_CACHE_DIR": "/x"}}, nil)
+	_, err := buildScanners(config.Config{Scanners: []string{"grype"}, CheckSettings: map[string]string{"VULN_CACHE_DIR": "/x"}}, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "GRYPE_BINARY") {
 		t.Fatalf("missing binary: %v", err)
 	}
 	fakeBins(t)
 	_, err = buildScanners(config.Config{Scanners: []string{"grype"}, CheckSettings: map[string]string{"VULN_CACHE_DIR": "/x",
-		"GRYPE_FAIL_SEVERITY": "severe"}}, nil)
+		"GRYPE_FAIL_SEVERITY": "severe"}}, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "severity threshold") {
 		t.Fatalf("bad threshold: %v", err)
 	}
-	if _, err := buildScanners(config.Config{Scanners: []string{"clamav"}}, nil); err == nil {
+	if _, err := buildScanners(config.Config{Scanners: []string{"clamav"}}, nil, nil); err == nil {
 		t.Fatal("unknown check built")
 	}
 }
@@ -77,7 +77,7 @@ func TestWorkerBuildsExternalCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ss, err := buildScanners(cfg, nil)
+	ss, err := buildScanners(cfg, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -13,6 +13,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `critical`). A fail rejects the version and no approver can override it, so operator charts such as cert-manager
   (RBAC on secrets and webhooks) could never be approved. High and critical findings still warn and send the chart to
   review. Set `critical` to restore the old behaviour.
+- `npm-heuristics` no longer sends mainstream packages to review. It compares every code rule with the previous
+  approved version of the package (read from the scan worker's catalog and quarantine store; this comparison was never
+  wired before): behaviour already there is reported as `npm-<rule>-existing` at low or info ("present in 1.2.0"),
+  only new behaviour keeps its severity ("new in this version"). TypeScript declaration files are not scanned,
+  `//` comment lines are skipped, `exec(`/`spawn(` count towards `base64-exec` only in files that mention
+  `child_process` or `cross-spawn` (elsewhere it is mostly `RegExp.exec`), and on minified lines the base64 decode
+  must be within 256 bytes of the call. `@types/<name>` is never scope confusion, and scope confusion on other
+  scopes (`@testing-library/react`) is now `typosquat-near` (medium). `safer-buffer`, `object.assign`, `parse5` and
+  `esquery` joined the popular-package list. Fixes high findings on `@types/*`, `@types/node`, `safer-buffer`,
+  `core-js` and `protobufjs`.
 
 ### Fixed
 

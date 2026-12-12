@@ -20,6 +20,18 @@ func (s *ScanStore) GetVersionByID(ctx context.Context, id core.ID) (core.Versio
 	return s.c.GetVersionByID(ctx, id)
 }
 
+// ApprovedVersions lists up to limit approved, pinned versions of a package, newest first.
+func (s *ScanStore) ApprovedVersions(ctx context.Context, packageID core.ID, limit int) ([]core.Version, error) {
+	rows, err := s.c.pool.Query(ctx, `SELECT `+versionCols+versionFrom+`
+		WHERE v.package_id = $1 AND v.state = $2 AND v.digest IS NOT NULL ORDER BY v.id DESC LIMIT $3`,
+		packageID, string(core.StateApproved), limit)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (core.Version, error) { return scanVersion(r) })
+	return out, mapErr(err)
+}
+
 func (s *ScanStore) ListFiles(ctx context.Context, versionID core.ID) ([]core.VersionFile, error) {
 	return s.c.ListFiles(ctx, versionID)
 }
