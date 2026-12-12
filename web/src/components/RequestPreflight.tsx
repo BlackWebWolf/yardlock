@@ -64,6 +64,8 @@ export function usageHint(format: Format, feed: string, pkg: string, r: NonNulla
       return `curl -fsSLO "${origin}/${feed}/raw/${pkg}/${r.version}/<file>"`
     case 'go':
       return `GOPROXY=${origin}/${feed}/go go get ${pkg}@${r.version}`
+    case 'terraform-module':
+      return `host "registry.terraform.io" { services = { "modules.v1" = "${origin}/${feed}/terraform-module/v1/" } }`
   }
 }
 

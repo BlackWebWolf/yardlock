@@ -36,7 +36,7 @@ export type BlockedStat = Schemas['BlockedStat']
 export type VersionPreflight = Schemas['VersionPreflight']
 export type FeedPreflightState = VersionPreflight['feeds'][number]['state']
 
-export const FORMATS: readonly Format[] = ['terraform', 'npm', 'oci', 'raw', 'go']
+export const FORMATS: readonly Format[] = ['terraform', 'npm', 'oci', 'raw', 'go', 'terraform-module']
 
 export class ApiError extends Error {
   constructor(

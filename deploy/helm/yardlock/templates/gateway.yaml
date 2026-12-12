@@ -86,6 +86,13 @@ spec:
               valueFrom: {secretKeyRef: {name: {{ .Values.secrets.sessionKey.name }}, key: {{ .Values.secrets.sessionKey.key }}, optional: true}}
             - name: YARDLOCK_SESSION_KEYS_PREVIOUS
               valueFrom: {secretKeyRef: {name: {{ .Values.secrets.sessionKeysPrevious.name }}, key: {{ .Values.secrets.sessionKeysPrevious.key }}, optional: true}}
+            {{- if has "terraform-module" .Values.config.formats }}
+            - name: YARDLOCK_TERRAFORM_MODULE_URL_KEY
+              valueFrom: {secretKeyRef: {name: {{ .Values.secrets.terraformModuleUrlKey.name }}, key: {{ .Values.secrets.terraformModuleUrlKey.key }}}}
+            {{- with .Values.config.terraformModule.defaultFeed }}
+            - {name: YARDLOCK_TERRAFORM_MODULE_DEFAULT_FEED, value: {{ . | quote }}}
+            {{- end }}
+            {{- end }}
             {{- if not .Values.config.oci.anonymousPull }}
             - name: YARDLOCK_OCI_TOKEN_KEY
               valueFrom: {secretKeyRef: {name: {{ .Values.secrets.ociTokenKey.name }}, key: {{ .Values.secrets.ociTokenKey.key }}}}

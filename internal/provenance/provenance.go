@@ -229,3 +229,18 @@ func (s *Store) Go(ctx context.Context, v core.Version) (integrity.GoMaterial, e
 	out.Key = string(k)
 	return out, err
 }
+
+// TerraformModule returns the first module source record stored for v; later fetches never replace it.
+func (s *Store) TerraformModule(ctx context.Context, v core.Version) ([]byte, error) {
+	rows, err := s.cat.ListProvenance(ctx, v.ID)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		if r.Kind == core.ProvTFModuleSource {
+			m := &material{s: s, rows: map[key]core.Provenance{{r.Kind, r.Name}: r}}
+			return m.read(ctx, r.Kind, r.Name)
+		}
+	}
+	return nil, fmt.Errorf("%w: no terraform module source for %s@%s", core.ErrNotFound, v.Ref, v.Name)
+}

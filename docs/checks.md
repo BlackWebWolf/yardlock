@@ -48,10 +48,19 @@ required_scanners:
   terraform: [integrity]
   raw: [integrity]
   go: [integrity, vulnerability]
+  terraform-module: [integrity]
 feeds:
   prod:
     required_scanners: {oci: [integrity, trivy, eol]}   # an exact name pins the tool
 ```
+
+Terraform modules are their own format (`terraform-module`), separate from providers (`terraform`), so a policy can
+require different checks for each. For a module, `integrity` re-checks the pinned archive against the source record
+stored at ingest (archive digest and, for GitHub sources, the commit the tarball names). No built-in check scans module
+code: the `trivy` check runs only its offline vulnerability scanner. To gate modules on misconfigurations, declare an
+external check (below) for `terraform-module` and require it by name. External checks receive the module archive as
+`{file}` (`.tar.gz` or `.zip`, not unpacked), so the command is a wrapper that unpacks it and runs e.g. `trivy config`
+or `checkov` with SARIF output.
 
 - A token that is a kind means "a trusted verdict from at least `min` (default 1) checks of that kind"; otherwise it
   must name a check. Kinds win over names, so a check cannot be named like a kind it does not have.

@@ -67,3 +67,72 @@ plan:
 Status: mounted by `yardlock serve` under `/<feed>/terraform/`; every request must authenticate.
 
 A feed in shadow mode serves unapproved versions and only records them; see [shadow mode](../runbooks/shadow-mode.md).
+
+## Modules
+
+Format `terraform-module`, a separate format from providers, so policy can require different checks for each. Package
+names are `<namespace>/<name>/<system>` in lower case, e.g. `terraform-aws-modules/vpc/aws`. Route:
+`https://<host>/<feed>/terraform-module/v1/<namespace>/<name>/<system>/{versions|<version>/download}` (the module
+registry protocol). Upstream is `YARDLOCK_TERRAFORM_MODULE_UPSTREAM` (default `https://registry.terraform.io`; set
+`https://registry.opentofu.org` for OpenTofu's registry).
+
+### Choosing the feed
+
+Keep the public source addresses in your code and point the default registry's module service at a feed with a
+`host` block in the CLI configuration:
+
+```hcl
+host "registry.terraform.io" {      # registry.opentofu.org for tofu
+  services = {
+    "modules.v1" = "https://yardlock.example.com/prod/terraform-module/v1/"
+  }
+}
+
+credentials "registry.terraform.io" {
+  token = "ylk_..."
+}
+```
+
+Terraform sends the credentials of the source's hostname (`registry.terraform.io`), not of Yardlock's. Providers are
+unaffected: they keep using `provider_installation` above.
+
+Alternatively, set `YARDLOCK_TERRAFORM_MODULE_DEFAULT_FEED`: Yardlock then answers `/.well-known/terraform.json` with
+that feed, and sources written as `yardlock.example.com/<namespace>/<name>/<system>` resolve there (with
+`credentials "yardlock.example.com"`). One feed per gateway host; use the `host` block for the others.
+
+### What is served
+
+`versions` lists only versions approved in the feed. `download` answers 204 with `X-Terraform-Get` pointing at a
+Yardlock archive URL, never upstream, plus `//<dir>` for the module's directory in the archive. Terraform sends no
+credentials for that URL, so it is signed (HMAC, valid 10 minutes, bound to feed, version and digest) and approval is
+checked again when it is fetched. Set `YARDLOCK_TERRAFORM_MODULE_URL_KEY` (base64, at least 32 bytes) and share it
+across gateway replicas; without it each process signs with its own random key and a URL from one replica fails on
+another.
+
+### Sources
+
+The upstream registry returns a download location; Yardlock pins the archive it points at:
+
+- HTTPS `.tar.gz`, `.tgz` and `.zip` archives, including `//subdir`, `?archive=` and `?checksum=sha256:`;
+- GitHub git sources (`git::https://github.com/...?ref=`, `github.com/...`, `git@github.com:...`), fetched as the
+  `codeload.github.com` tarball of the ref. The commit SHA from the tarball is recorded.
+
+Any other source (other git hosts, `s3::`, `gcs::`, `hg::`, plain http, local paths) is refused: the request is
+rejected with `unsupported module source`. The gateway and jobs worker need egress to the registry, to
+`codeload.github.com` and to the archive hosts of the modules you use.
+
+Each version keeps a provenance record of the location, archive URL, commit, module directory and archive digest. The
+`integrity` check verifies the pinned archive against it (and the commit for GitHub sources). Modules have no
+vulnerability check: the trivy check scans dependencies, not Terraform configuration; to scan modules add an
+external check (see [checks](../checks.md)) that unpacks the `{file}` archive. When a pinned version is fetched again
+and upstream now points elsewhere (a re-tagged ref, other bytes, a moved location), Yardlock records the audit event
+`version.source_changed` and alerts, and keeps serving the pinned archive.
+
+### Blocked versions
+
+A version that is not approved is not listed, so `terraform init` fails at version selection
+(`There is no available version of module ... which matches the given version constraint`). Download of an
+unapproved version answers 403 with a registry error that Terraform prints, including the request link, and records a
+blocked pull. Run `yardlock why terraform-module <namespace>/<name>/<system> <version> --feed <feed>` to see the state
+and the request link. In a shadow feed all upstream versions are listed and unapproved ones are served from
+quarantine and recorded.

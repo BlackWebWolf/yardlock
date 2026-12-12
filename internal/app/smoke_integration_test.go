@@ -92,7 +92,7 @@ func TestSmoke(t *testing.T) {
 	std, err := os.ReadFile("../../examples/policy/standard.yaml")
 	must(t, err)
 	policyFile := writeFile(t, dir, "policy.yaml", regexp.MustCompile(`(?s)\nrequired_scanners:.*?\n\n`).ReplaceAllString(string(std),
-		"\nrequired_scanners: {oci: [integrity], npm: [integrity], terraform: [integrity], raw: [integrity], go: [integrity]}\n\n"))
+		"\nrequired_scanners: {oci: [integrity], npm: [integrity], terraform: [integrity], raw: [integrity], go: [integrity], terraform-module: [integrity]}\n\n"))
 
 	ts := httptest.NewUnstartedServer(nil)
 	publicURL := "http://" + ts.Listener.Addr().String()

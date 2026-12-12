@@ -282,3 +282,6 @@ func Default() *http.Client { return New(current()) }
 
 // DefaultTransport returns a new guarded transport built from the process-wide options.
 func DefaultTransport() http.RoundTripper { return NewTransport(current()) }
+
+// CheckScheme reports whether Default clients may fetch u: https, or http for an allowed host.
+func CheckScheme(u *url.URL) error { return current().checkScheme(u) }

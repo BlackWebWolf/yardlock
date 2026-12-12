@@ -17,7 +17,7 @@ func TestPromotionNeedsRequiredScanners(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
 	rs, errs := policy.CompileFile([]byte(`
-required_scanners: {npm: [integrity, osv, npm-heuristics], oci: [integrity, trivy], terraform: [integrity], raw: [integrity], go: [integrity]}
+required_scanners: {npm: [integrity, osv, npm-heuristics], oci: [integrity, trivy], terraform: [integrity], raw: [integrity], go: [integrity], terraform-module: [integrity]}
 ` + promotionPolicy))
 	if errs != nil {
 		t.Fatal(errs)

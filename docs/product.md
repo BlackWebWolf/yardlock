@@ -108,9 +108,10 @@ Only approved, unexpired, unrevoked versions appear in a feed's metadata or can 
 | npm | `registry=` in `.npmrc` (or per scope) | npm registry metadata and tarballs; registry signatures verified | available |
 | Terraform / OpenTofu providers | `provider_installation { network_mirror }` | provider network mirror protocol; SHA256SUMS and GPG verified | available |
 | Docker / OCI images | image name `<host>/<feed>/<image>` | OCI Distribution / Docker Registry v2 with token auth | available |
+| Terraform / OpenTofu modules | CLI `host` block pointing `modules.v1` at a feed | module registry protocol; archive pinned by digest, GitHub commit recorded | available |
 | Raw binaries | HTTPS URL with an expected checksum | publisher checksum or signature | available |
 | Go modules | `GOPROXY=https://<host>/<feed>/go` | GOPROXY protocol; zip and go.mod hashes verified against the checksum database | available |
-| Helm charts, Terraform modules | | | planned |
+| Helm charts | | | planned |
 | PyPI, Composer, Maven | | | later |
 
 An optional default OCI feed lets the Docker daemon's `registry-mirrors` setting (and containerd's `hosts.toml`)

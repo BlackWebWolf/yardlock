@@ -62,7 +62,11 @@ func (d *Deps) checkFeedModes(ctx context.Context) error {
 	if !d.Config.HasFormat("oci") {
 		ociDefault = ""
 	}
-	if len(d.Config.FeedModes) == 0 && ociDefault == "" {
+	moduleDefault := d.Config.TerraformModuleDefaultFeed
+	if !d.Config.HasFormat(string(core.FormatTerraformModule)) {
+		moduleDefault = ""
+	}
+	if len(d.Config.FeedModes) == 0 && ociDefault == "" && moduleDefault == "" {
 		return nil
 	}
 	feeds, err := d.Catalog.ListFeeds(ctx)
@@ -80,6 +84,9 @@ func (d *Deps) checkFeedModes(ctx context.Context) error {
 	}
 	if ociDefault != "" && !slices.Contains(known, ociDefault) {
 		return fmt.Errorf("YARDLOCK_OCI_DEFAULT_FEED: unknown feed %q (feeds: %v)", ociDefault, known)
+	}
+	if moduleDefault != "" && !slices.Contains(known, moduleDefault) {
+		return fmt.Errorf("YARDLOCK_TERRAFORM_MODULE_DEFAULT_FEED: unknown feed %q (feeds: %v)", moduleDefault, known)
 	}
 	return nil
 }

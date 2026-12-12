@@ -8,6 +8,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/BlackWebWolf/yardlock/internal/formats/raw"
 	"github.com/BlackWebWolf/yardlock/internal/formats/terraform"
 	"github.com/BlackWebWolf/yardlock/internal/formats/terraform/upstream"
+	"github.com/BlackWebWolf/yardlock/internal/formats/tfmodule"
 	"github.com/BlackWebWolf/yardlock/internal/pinning"
 	"github.com/BlackWebWolf/yardlock/internal/provenance"
 	"github.com/BlackWebWolf/yardlock/internal/upstreamhttp"
@@ -165,8 +167,28 @@ func (d *Deps) buildAdapterSet(reg prometheus.Registerer, ociAuth *oci.AuthConfi
 		}
 		out[core.FormatGo] = a
 	}
+	if cfg.HasFormat(string(core.FormatTerraformModule)) {
+		pc := d.pinningConfig(reg, string(core.FormatTerraformModule))
+		pc.MaxSize = 512 << 20
+		f, err := pinning.New(pc)
+		if err != nil {
+			return nil, fmt.Errorf("terraform-module pinning: %w", err)
+		}
+		key := cfg.TerraformModuleURLKey
+		if key == nil {
+			key = processModuleURLKey()
+		}
+		out[core.FormatTerraformModule] = tfmodule.New(tfmodule.Config{
+			Upstream: tfmodule.NewUpstream(cfg.TerraformModuleUpstream), Fetcher: f, Provenance: d.Provenance, Sources: d.Provenance,
+			Alerter: d.Notifier, BaseURL: cfg.PublicURL, URLKey: key, DefaultFeed: cfg.TerraformModuleDefaultFeed, Mode: mode, Log: d.Log,
+		}, deps)
+	}
 	return out, nil
 }
+
+// processModuleURLKey is the archive URL key when none is configured: shared by the enforce and shadow
+// adapters of this process only.
+var processModuleURLKey = sync.OnceValue(ephemeralKey)
 
 // configureUpstreamHTTP applies the upstream allow/deny lists to every client built afterwards.
 func configureUpstreamHTTP(cfg config.Config) error {

@@ -24,7 +24,7 @@ import (
 var mcpProtocolVersions = []string{"2025-06-18", "2025-03-26", "2024-11-05"}
 
 const mcpInstructions = `Yardlock decides which dependency versions builds may install. Clients (npm, terraform, docker, go) only see approved versions; anything else fails with "not found".
-Before adding or upgrading a dependency, call check_version (search_packages finds names in any format: npm, terraform providers, oci images, raw tools, go modules) (or list_approved_versions to pick a version that is already approved; check_lockfile for a whole lockfile).
+Before adding or upgrading a dependency, call check_version (search_packages finds names in any format: npm, terraform providers and modules, oci images, raw tools, go modules) (or list_approved_versions to pick a version that is already approved; check_lockfile for a whole lockfile).
 If the version is not approved, call request_versions with a concrete reason (what it is for and why this version), then tell the user the request link: a person approves it.
 Do not work around a refusal: no other registry, no vendoring or copying the package, no switching to an unapproved version.`
 
@@ -179,7 +179,7 @@ func (r *runner) mcpErrorText(err error) string {
 	return "error: " + err.Error()
 }
 
-var mcpFormats = []any{"npm", "terraform", "oci", "raw", "go"}
+var mcpFormats = []any{"npm", "terraform", "oci", "raw", "go", "terraform-module"}
 
 func strProp(desc string) map[string]any {
 	return map[string]any{"type": "string", "description": desc}
@@ -190,8 +190,8 @@ func objSchema(props map[string]any, required ...string) map[string]any {
 }
 
 var (
-	propFormat  = map[string]any{"type": "string", "enum": mcpFormats, "description": "Package format: npm, terraform (providers), oci (container images), raw (binaries) or go (modules)."}
-	propName    = strProp("Package name: npm name (lodash, @scope/pkg), terraform provider (hashicorp/aws), image (docker.io/library/alpine), raw package path or Go module path (golang.org/x/text).")
+	propFormat  = map[string]any{"type": "string", "enum": mcpFormats, "description": "Package format: npm, terraform (providers), terraform-module (modules), oci (container images), raw (binaries) or go (modules)."}
+	propName    = strProp("Package name: npm name (lodash, @scope/pkg), terraform provider (hashicorp/aws), terraform module (terraform-aws-modules/vpc/aws), image (docker.io/library/alpine), raw package path or Go module path (golang.org/x/text).")
 	propVersion = strProp("Exact version; for oci a tag or sha256 digest.")
 	propFeed    = strProp("Feed (environment), e.g. sandbox, staging or prod. Defaults to the server's --feed.")
 )
@@ -207,8 +207,8 @@ func mcpTools(readOnly bool) []mcpTool {
 		},
 		{
 			Name: "search_packages", Title: "Search packages known to Yardlock",
-			Description: "Packages in the catalog of every format (npm, terraform providers, oci images, raw tools, go modules), by name substring. " +
-				"A package missing here can still be checked and requested (npm, terraform, oci and go are looked up upstream); " +
+			Description: "Packages in the catalog of every format (npm, terraform providers and modules, oci images, raw tools, go modules), by name substring. " +
+				"A package missing here can still be checked and requested (npm, terraform, oci, terraform-module and go are looked up upstream); " +
 				"raw tools are the exception: only the configured ones listed here can be requested.",
 			InputSchema: objSchema(map[string]any{
 				"query":  strProp("Substring of the package name; empty lists everything."),
@@ -277,7 +277,7 @@ func (r *runner) mcpFeed(feed string) (string, error) {
 
 func checkFormat(f string) error {
 	if !core.Format(f).Valid() {
-		return toolError{fmt.Sprintf("unknown format %q (npm, terraform, oci, raw, go)", f)}
+		return toolError{fmt.Sprintf("unknown format %q (npm, terraform, terraform-module, oci, raw, go)", f)}
 	}
 	return nil
 }

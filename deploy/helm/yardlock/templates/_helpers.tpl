@@ -119,6 +119,7 @@ annotations: {{- toYaml . | nindent 2 }}
 - {name: YARDLOCK_POLICY_FILE, value: /etc/yardlock/policy/policy.yaml}
 - {name: YARDLOCK_TERRAFORM_HOSTNAME, value: {{ .Values.config.terraform.hostname | quote }}}
 - {name: YARDLOCK_TERRAFORM_UPSTREAM, value: {{ .Values.config.terraform.upstream | quote }}}
+- {name: YARDLOCK_TERRAFORM_MODULE_UPSTREAM, value: {{ .Values.config.terraformModule.upstream | quote }}}
 - {name: YARDLOCK_NPM_UPSTREAM, value: {{ .Values.config.npm.upstream | quote }}}
 - {name: YARDLOCK_NPM_ALLOW_UNSIGNED, value: {{ .Values.config.npm.allowUnsigned | quote }}}
 - {name: YARDLOCK_GO_UPSTREAM, value: {{ .Values.config.go.upstream | quote }}}
