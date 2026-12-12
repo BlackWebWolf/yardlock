@@ -18,6 +18,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/BlackWebWolf/yardlock/internal/formats/blocked"
+	"github.com/BlackWebWolf/yardlock/internal/webroutes"
 )
 
 // Spec is one feed. The file lists every feed: a feed in the database but not in the file is only
@@ -110,6 +111,10 @@ func Parse(data []byte) (File, error) {
 		d := doc.Feeds[name]
 		if !nameRe.MatchString(name) {
 			add("feed %q: name must match %s", name, nameRe)
+			continue
+		}
+		if webroutes.Reserved(name) {
+			add("feed %q: name is reserved for a UI or gateway route (%s/...); pick another", name, name)
 			continue
 		}
 		if d == nil {

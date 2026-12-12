@@ -62,6 +62,8 @@ func TestParseErrors(t *testing.T) {
 		{"unknown top key", "feed:\n  sandbox: {}\n", "field feed not found"},
 		{"unknown feed key", "feeds:\n  sandbox:\n" + base + "    approvers: [x]\n", "field approvers not found"},
 		{"bad name", "feeds:\n  Prod:\n" + base, "name must match"},
+		{"ui route name", "feeds:\n  packages:\n" + base, "reserved for a UI or gateway route"},
+		{"api name", "feeds:\n  api:\n" + base, "reserved for a UI or gateway route"},
 		{"null feed", "feeds:\n  sandbox:\n", "required"},
 		{"missing groups", "feeds:\n  sandbox:\n    default_ttl: 30d\n    min_release_age: 0\n", "approver_groups is required"},
 		{"missing ttl", "feeds:\n  sandbox:\n    approver_groups: [a]\n    min_release_age: 0\n", "default_ttl is required"},
