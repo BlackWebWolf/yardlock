@@ -23,6 +23,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Scanning a multi-arch image whose platforms share a layer or config blob failed with `open
   .../image/blobs/sha256/...: file exists` (`trivy`/`grype` = error, the version waited for a human). The index lists
   the blobs of every child; staging now writes each blob once, through a temporary file and a rename.
+- A `400 invalid` API answer said only `invalid request`; the reason was in the gateway log alone. The body's
+  `message` now carries the validation reason (`invalid request: invalid repository name "node"`), and the CLI
+  prints it. Other errors keep their fixed messages.
 
 ### Added
 

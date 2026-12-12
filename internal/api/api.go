@@ -228,6 +228,11 @@ func (a *API) fail(w http.ResponseWriter, r *http.Request, err error) {
 				break
 			}
 		}
+		if code == "invalid" {
+			if reason := invalidReason(err); reason != "" {
+				msg += ": " + reason
+			}
+		}
 	}
 	id := newRequestID()
 	level := slog.LevelWarn
@@ -238,6 +243,33 @@ func (a *API) fail(w http.ResponseWriter, r *http.Request, err error) {
 		"method", r.Method, "path", r.URL.Path)
 	w.Header().Set("X-Request-Id", id)
 	writeJSON(w, status, map[string]string{"code": code, "message": msg, "request_id": id})
+}
+
+// invalidReason returns the text of the outermost error built as fmt.Errorf("%w: ...", core.ErrInvalid, ...):
+// validation messages are written for the client, while context added by outer wrappers stays in the log.
+func invalidReason(err error) string {
+	const maxReason = 512
+	prefix := core.ErrInvalid.Error() + ": "
+	queue := []error{err}
+	for len(queue) > 0 {
+		e := queue[0]
+		queue = queue[1:]
+		if reason, ok := strings.CutPrefix(e.Error(), prefix); ok && errors.Is(e, core.ErrInvalid) {
+			if len(reason) > maxReason {
+				reason = reason[:maxReason] + "..."
+			}
+			return strings.ToValidUTF8(reason, "")
+		}
+		switch u := e.(type) {
+		case interface{ Unwrap() error }:
+			if n := u.Unwrap(); n != nil {
+				queue = append(queue, n)
+			}
+		case interface{ Unwrap() []error }:
+			queue = append(queue, u.Unwrap()...)
+		}
+	}
+	return ""
 }
 
 func newRequestID() string {
