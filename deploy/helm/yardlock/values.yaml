@@ -157,7 +157,8 @@ gateway:
   serviceAccount:
     create: true
     name: ""
-    annotations: {}       # e.g. eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/yardlock-gateway
+    annotations: {}       # IRSA: eks.amazonaws.com/role-arn (docs/deploy/eks.md); not needed for EKS Pod Identity
+    labels: {}
   resources:
     requests: {cpu: 250m, memory: 256Mi, ephemeral-storage: 256Mi}
     limits: {memory: 1Gi, ephemeral-storage: 1Gi}
@@ -192,6 +193,7 @@ worker:
     create: true
     name: ""
     annotations: {}       # IRSA role with read-only access to quarantine/ only
+    labels: {}
   args: ["worker", "--role=scan"]
   resources:
     requests: {cpu: 500m, memory: 512Mi, ephemeral-storage: 1Gi}
@@ -259,6 +261,7 @@ auditAnchor:
     create: true
     name: ""
     annotations: {}       # IRSA role: s3:PutObject/GetObject on audit-anchors/* and ListBucket; no delete
+    labels: {}
   resources:
     requests: {cpu: 50m, memory: 64Mi}
     limits: {memory: 256Mi}
@@ -274,7 +277,7 @@ vulnDbUpdate:
   activeDeadlineSeconds: 1800
   persistence:
     size: 5Gi              # trivy + osv npm DB ~2.2 GB, plus room for a refresh
-    storageClassName: ""   # "" = cluster default (local-path on k3s)
+    storageClassName: ""   # "" = cluster default StorageClass
   resources:
     requests: {cpu: 100m, memory: 256Mi, ephemeral-storage: 512Mi}
     limits: {memory: 1536Mi, ephemeral-storage: 3Gi}   # osv-scanner peaks near 900 MiB while unpacking
@@ -305,6 +308,7 @@ networkPolicy:
     namespaceLabels: {kubernetes.io/metadata.name: ingress-nginx}
     podLabels: {}          # narrows the controller pods (egress rule below)
     egressPorts: []        # gateway may call the controller (its own public URL, e.g. the test IdP) on these pod ports
+    cidrs: []              # extra ingress sources outside the cluster, e.g. the VPC CIDR for an AWS ALB in IP target mode
   prometheus:
     namespaceLabels: {kubernetes.io/metadata.name: monitoring}
   postgresCIDRs: []
@@ -313,4 +317,7 @@ networkPolicy:
   vulnDbMirrorCIDRs: []  # worker only: internal vulnerability DB mirror
   vulnDbUpdateCIDRs: []  # vulnDbUpdate pods only: upstream trivy/osv DB hosts (443)
   notifyCIDRs: []        # jobs only: Slack/webhook endpoints
+  # Raw egress rules added to gateway, jobs, worker and audit anchor, e.g. the cloud credential endpoint
+  # (EKS Pod Identity agent 169.254.170.23/32:80, or STS for IRSA; docs/deploy/eks.md).
+  extraEgress: []
   postgresPort: 5432

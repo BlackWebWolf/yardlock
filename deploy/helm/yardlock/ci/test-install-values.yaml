@@ -1,0 +1,32 @@
+# Test install on top of examples/values-eks-example.yaml: test IdP (needs environment: test), the e2e-strict
+# provider and Google sign-in. `make helm-lint` renders it; the e2e suite (docs/deploy/kubernetes.md) expects it.
+environment: test
+image:
+  gateway: {repository: ghcr.io/blackwebwolf/yardlock, digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"}
+  scanner: {repository: ghcr.io/blackwebwolf/yardlock-scanner, digest: "sha256:1111111111111111111111111111111111111111111111111111111111111111"}
+  devidp: {repository: ghcr.io/blackwebwolf/yardlock-devidp, digest: "sha256:2222222222222222222222222222222222222222222222222222222222222222"}
+config:
+  publicUrl: https://yardlock-test.example.com
+  oidc: {issuer: "https://yardlock-test.example.com/idp", clientId: yardlock-test, displayName: Test IdP}
+  authProviders:
+    - {id: google, name: Google, kind: google, client_id: 123-abc.apps.googleusercontent.com, client_secret_file: /var/run/yardlock/auth/google-client-secret, allow_any_account: true, allowed_emails: [me@example.com]}
+    - {id: e2e-strict, name: "Test IdP (group required)", kind: oidc, issuer: "https://yardlock-test.example.com/idp", client_id: yardlock-test, client_secret_file: /var/run/yardlock/auth/devidp-client-secret, require_group: true}
+  feeds:
+    sandbox: {approver_groups: [sandbox-approvers], default_ttl: 30d, min_release_age: "0", mode: enforce, require_protected_ref: false}
+    staging: {approver_groups: [staging-approvers], default_ttl: 365d, min_release_age: 7d, promotes_from: sandbox, mode: enforce, require_protected_ref: true}
+    prod: {approver_groups: [prod-approvers], default_ttl: 365d, min_release_age: 7d, promotes_from: staging, mode: enforce, require_protected_ref: true}
+files:
+  npmKeys: {name: yardlock-npm-keys, key: keys.json}
+secrets:
+  authProviders: {name: yardlock-auth}
+gateway:
+  ingress:
+    hosts: [{host: yardlock-test.example.com, paths: ["/"]}]
+testIdentityProvider: {enabled: true}
+networkPolicy:
+  extraEgress:
+    - to: [{ipBlock: {cidr: 169.254.170.23/32}}]
+      ports: [{protocol: TCP, port: 80}]
+    # The gateway reaches the test IdP through its own public URL (the internal ALB in the VPC).
+    - to: [{ipBlock: {cidr: 10.0.0.0/16}}]
+      ports: [{protocol: TCP, port: 443}]
