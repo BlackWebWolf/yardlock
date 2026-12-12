@@ -23,7 +23,11 @@ type Store struct {
 	bucket  string
 }
 
-var _ core.BlobStore = (*Store)(nil)
+var (
+	_ core.BlobStore   = (*Store)(nil)
+	_ blob.Prober      = (*Store)(nil)
+	_ blob.ZoneStatter = (*Store)(nil)
+)
 
 // New wraps an S3 client. For S3-compatible stores (SeaweedFS, Ceph RGW, Garage) use a client with BaseEndpoint and UsePathStyle set.
 func New(client *awss3.Client, bucket string) *Store {
@@ -145,6 +149,37 @@ func (s *Store) head(ctx context.Context, z core.Zone, d core.Digest) (core.Blob
 		return core.BlobInfo{}, notFound(err)
 	}
 	return core.BlobInfo{Digest: d, Size: aws.ToInt64(out.ContentLength), Zone: z}, nil
+}
+
+func (s *Store) StatZone(ctx context.Context, z core.Zone, d core.Digest) (core.BlobInfo, error) {
+	return s.head(ctx, z, d)
+}
+
+// Probe GETs a never-stored key. AccessDenied still proves S3 answered a validly signed request:
+// a role without s3:ListBucket gets 403 for missing keys it could otherwise read. GET, not HEAD,
+// because a HEAD 403 has no body, so AccessDenied and bad credentials both decode as "Forbidden".
+func (s *Store) Probe(ctx context.Context) error {
+	key, err := blob.Key(core.ZoneQuarantine, blob.ProbeDigest)
+	if err != nil {
+		return err
+	}
+	out, err := s.client.GetObject(ctx, &awss3.GetObjectInput{Bucket: &s.bucket, Key: &key})
+	if err == nil {
+		return out.Body.Close()
+	}
+	return probeResult(err)
+}
+
+func probeResult(err error) error {
+	if errors.Is(notFound(err), core.ErrNotFound) || isAccessDenied(err) {
+		return nil
+	}
+	return err
+}
+
+func isAccessDenied(err error) bool {
+	var ae smithy.APIError
+	return errors.As(err, &ae) && ae.ErrorCode() == "AccessDenied"
 }
 
 func (s *Store) Stat(ctx context.Context, d core.Digest) (core.BlobInfo, error) {

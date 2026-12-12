@@ -61,8 +61,6 @@ Scan worker:
 {
   "Version": "2012-10-17",
   "Statement": [
-    {"Sid": "List", "Effect": "Allow", "Action": "s3:ListBucket", "Resource": "arn:aws:s3:::<blobs-bucket>",
-     "Condition": {"StringLike": {"s3:prefix": "quarantine/*"}}},
     {"Sid": "Read", "Effect": "Allow", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::<blobs-bucket>/quarantine/*"},
     {"Sid": "Kms", "Effect": "Allow", "Action": "kms:Decrypt",
      "Resource": "arn:aws:kms:<region>:<account-id>:key/<key-id>",
@@ -70,6 +68,8 @@ Scan worker:
   ]
 }
 ```
+
+The scan worker needs only `s3:GetObject` on `quarantine/*`; `s3:ListBucket` is optional (without it a missing key answers 403 instead of 404, which its readiness probe accepts).
 
 Audit anchor (add `s3:PutObjectRetention` only if `config.auditAnchor.retention` is set):
 

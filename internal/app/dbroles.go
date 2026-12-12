@@ -14,6 +14,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
+	"github.com/BlackWebWolf/yardlock/internal/blob"
 	"github.com/BlackWebWolf/yardlock/internal/catalog"
 	"github.com/BlackWebWolf/yardlock/internal/config"
 	"github.com/BlackWebWolf/yardlock/internal/core"
@@ -100,6 +101,7 @@ func (w *Worker) buildScan(ctx context.Context, cfg config.Config, log *slog.Log
 			return fail(err)
 		}
 	}
+	d.Blobs = blob.QuarantineOnly(d.Blobs)
 	w.Deps = d
 	store := catalog.NewScanStore(pool)
 	scanners, err := buildScanners(cfg, provenance.New(scanProvenance{store}, d.Blobs))
