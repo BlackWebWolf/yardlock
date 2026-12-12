@@ -31,7 +31,7 @@ jobs:
       # OCI repository names must be lowercase; github.repository keeps the owner's case.
       - name: Image name
         run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}-vuln-db" >> "$GITHUB_ENV"
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: oras-project/setup-oras@22ce207df3b08e061f537244349aac6ae1d214f6 # v1.2.4
@@ -67,7 +67,7 @@ jobs:
           echo "trivy_db=${tdb}" >> "$GITHUB_OUTPUT"
           tar --sort=name --owner=0 --group=0 --numeric-owner -C "$root" -czf "$RUNNER_TEMP/vuln-db.tar.gz" NOTICE SOURCES trivy osv
       - name: Log in to registry
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -99,7 +99,7 @@ jobs:
           code=$(curl -sS -o /dev/null -w '%{http_code}' ${tok:+-H "Authorization: Bearer ${tok}"} \
             -H 'Accept: application/vnd.oci.image.manifest.v1+json' "https://ghcr.io/v2/${repo}/manifests/${DIGEST}")
           [ "$code" != 200 ] || { echo "::error::${IMAGE} is publicly readable; set the package to private (docs/runbooks/vuln-db-artifact.md)"; exit 1; }
-      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Sign artifact (keyless, by digest)
         env:
           DIGEST: ${{ steps.push.outputs.digest }}

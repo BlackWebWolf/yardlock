@@ -239,7 +239,7 @@ worker:
   # .github/workflows/vuln-db.yml (docs/runbooks/vuln-db-artifact.md). Needs image.vulnDb.repository + digest.
   vulnDbArtifact:
     enabled: false
-    toolsImage: {repository: "", digest: ""}   # digest-pinned image with sh, tar, oras and cosign
+    toolsImage: {repository: "", digest: ""}   # digest-pinned image with sh, tar, oras and cosign 3.x
     certificateIdentity: ""                    # https://github.com/<org>/<repo>/.github/workflows/vuln-db.yml@refs/heads/main
     certificateOidcIssuer: https://token.actions.githubusercontent.com
     registryAuthSecret: ""                     # optional kubernetes.io/dockerconfigjson Secret for a private registry
