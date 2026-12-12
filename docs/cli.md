@@ -2,7 +2,7 @@
 
 `yardlock` client commands read the server from `--url` or `YARDLOCK_URL` and the token from `--token` or
 `YARDLOCK_TOKEN`; `yardlock <command> --help` lists each command's flags. This page covers what scripts and CI jobs
-rely on: exit codes, waiting for a decision and the JSON shapes.
+rely on: exit codes, waiting for a decision and the JSON shapes, plus `yardlock setup` for client configuration.
 
 ## Exit codes
 
@@ -65,3 +65,38 @@ To treat both alike, wrap the status object in a list (`yardlock status 1234 --j
 `why --json` are `approved`, `pending`, `requestable`, `unknown`, `rejected`, `expired` and `revoked`; request
 outcomes (`outcome_summary.state`) are `scanning`, `in_review`, `approved`, `partly_approved`, `rejected`, `revoked`,
 `lapsed` and `cancelled`.
+
+## Client configuration: yardlock setup
+
+```sh
+yardlock setup <npm|go|terraform|helm|docker|containerd|all> --feed prod [--write [--dir DIR]] [--ca FILE]
+```
+
+Prints the client configuration of the per-format pages ([npm](clients/npm.md), [Go](clients/go.md),
+[Terraform](clients/terraform.md), [Helm](clients/helm.md), [Docker/OCI](clients/docker.md)) for the server in
+`--url`/`YARDLOCK_URL` and the feed in `--feed`/`YARDLOCK_FEED`. It never prints the token: the configuration refers
+to `${YARDLOCK_TOKEN}` (npm expands it, the `GOAUTH` helper reads it at run time, Terraform reads
+`TF_TOKEN_<host>="$YARDLOCK_TOKEN"`, Helm and Docker take it on the command line from the variable).
+
+`--write` writes the files that belong to the user into `--dir` (default `~/.config/yardlock`, mode 0700) and prints
+the `export` lines that point the tools at them; it never edits `~/.npmrc` or `~/.terraformrc`:
+
+| Format | File | Mode | Export |
+|---|---|---|---|
+| npm | `npmrc` | 0600 | `NPM_CONFIG_USERCONFIG` |
+| go | `goauth` (the `GOAUTH` program; `GOAUTH` is its path, not `command <path>`) | 0700 | `GOPROXY`, `GOFLAGS`, `GOAUTH` |
+| terraform | `terraformrc` | 0600 | `TF_CLI_CONFIG_FILE`, `TF_TOKEN_<host>` |
+
+Terraform cannot name a host with a port in `TF_TOKEN_*`, so for such a server URL (the local stack's
+`yardlock.localhost:8443`) `--write` puts the token into the file's `credentials` block; the file is 0600 and the token
+is still not printed. Helm, Docker and containerd configuration is system or tool state: `--write` leaves it to you.
+
+Options: `--repo ALIAS` (helm, repeatable) names the classic repositories the server maps; `--modules` (terraform)
+also routes `registry.terraform.io` modules to the feed. `containerd` prints the node's
+`/etc/containerd/certs.d/docker.io/hosts.toml` with Yardlock as `server`, so there is no fallback to Docker Hub; the
+gateway serves those names from `YARDLOCK_OCI_DEFAULT_FEED` (see [securing your environment](securing-your-environment.md)).
+
+`--ca FILE` is for a server whose CA is not publicly trusted, such as the local stack (`deploy/local/.state/ca.crt`):
+npm gets `cafile=`, Docker and containerd the `certs.d` steps. Go, Terraform and Helm on macOS ignore
+`SSL_CERT_FILE` and verify against the keychain; `setup` prints the `security add-trusted-cert` command that trusts
+the CA for your user, and does not run it. On Linux it prints `export SSL_CERT_FILE=FILE`.

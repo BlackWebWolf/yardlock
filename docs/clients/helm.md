@@ -31,6 +31,9 @@ helm repo add bitnami https://yardlock.example.com/prod/helm/bitnami --username 
 helm pull bitnami/redis --version 19.6.4
 ```
 
+`yardlock setup helm --feed prod --repo bitnami` prints these commands for your server (and the `helm registry login`
+for OCI charts). On macOS Helm ignores `SSL_CERT_FILE`; `--ca <file>` prints the keychain command.
+
 Helm sends repository credentials as Basic auth; Yardlock takes the password as the token and ignores the user
 name.
 

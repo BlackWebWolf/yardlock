@@ -22,6 +22,12 @@ credentials "yardlock.example.com" {
 }
 ```
 
+`yardlock setup terraform --feed prod` prints this for your server (`--modules` adds the module `host` block below).
+With `--write` it writes `~/.config/yardlock/terraformrc` (0600) and prints `export TF_CLI_CONFIG_FILE=...`; the token
+stays in `TF_TOKEN_<host>="$YARDLOCK_TOKEN"`, except for a server URL with a port, which `TF_TOKEN_*` cannot name:
+then the token goes into the file's `credentials` block. On macOS Terraform ignores `SSL_CERT_FILE`; `--ca <file>`
+prints the keychain command for a CA that is not publicly trusted.
+
 Use the feed that matches the environment (`prod`, `staging`, `sandbox`). A version that is not approved in the feed returns 404 with a JSON body `{"error": "...", "request_url": "..."}` and an `X-Yardlock-Request-URL` header. `terraform init` (checked with 1.14) never prints the body of a mirror response: a 404 shows as `provider registry.terraform.io/<ns>/<type> was not found in any of the search locations` followed by the mirror URL. Run `yardlock why terraform <namespace>/<type> <version> --feed <feed>` to see whether the version is pending, rejected, revoked or not yet requested, with the request link or the `yardlock request` command to file one. You can also request approval from the web UI at `<public>/requests/new?feed=<feed>&format=<format>&package=<package>&version=<version>`; `curl -i <mirror url>/<version>.json` shows the exact link.
 
 ## Lock files

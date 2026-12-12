@@ -10,6 +10,9 @@ export GOFLAGS=-mod=mod
 go build ./...
 ```
 
+`yardlock setup go --feed prod` prints this configuration and the `GOAUTH` helper below for your server; with
+`--write` it writes the helper (0700) into `~/.config/yardlock/` and prints the `export` lines.
+
 Do not append `,direct` (or `|direct`): a refused version answers 404, and the go command then falls back to the
 next entry, fetching the module straight from its origin. Keep GOPROXY to the feed alone and block direct egress.
 
@@ -18,18 +21,23 @@ next entry, fetching the module straight from its origin. Keep GOPROXY to the fe
 The gateway takes `Authorization: Bearer <token>`. The go command (1.24 and later) sends it through `GOAUTH`:
 
 ```sh
-cat >"$HOME/.config/yardlock-goauth" <<EOF
+mkdir -p -m 700 "$HOME/.config/yardlock"
+cat >"$HOME/.config/yardlock/goauth" <<'EOF'
 #!/bin/sh
-printf 'https://yardlock.example.com/\n\nAuthorization: Bearer %s\n\n' "\$YARDLOCK_TOKEN"
+printf 'https://yardlock.example.com/\n\nAuthorization: Bearer %s\n\n' "$YARDLOCK_TOKEN"
 EOF
-chmod 700 "$HOME/.config/yardlock-goauth"
-export GOAUTH="$HOME/.config/yardlock-goauth"
+chmod 700 "$HOME/.config/yardlock/goauth"
+export GOAUTH="$HOME/.config/yardlock/goauth"
 ```
 
 `GOAUTH` takes the path of the program itself. The word `command` in `go help goauth` is a placeholder, not a
 keyword: `GOAUTH="command ..."` only works where a `command` binary exists (macOS) and fails elsewhere with 401.
 
 `GOAUTH` headers are only sent over HTTPS. `.netrc` (Basic auth) is not accepted.
+
+On macOS the go command verifies TLS against the keychain and ignores `SSL_CERT_FILE`, so a server whose CA is not
+publicly trusted (the local stack) fails with `x509: certificate is not trusted`. `yardlock setup go --ca <file>`
+prints the `security add-trusted-cert` command that trusts it for your user; it does not run it.
 
 ## Checksum database
 

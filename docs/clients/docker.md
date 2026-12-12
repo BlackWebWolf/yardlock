@@ -8,6 +8,8 @@ docker pull yardlock.example.com/prod/library/alpine:3.20
 ```
 
 Docker, containerd and BuildKit always request `/v2/...` at the registry host, so no per-feed hostname or proxy is needed.
+`yardlock setup docker --feed prod` prints the login for your server, and `yardlock setup containerd` the node
+`hosts.toml` below (`--ca <file>` adds the CA steps for a server whose CA is not publicly trusted).
 
 ## Name mapping
 
@@ -23,6 +25,16 @@ The name is `<feed>/<repository>`; the repository part maps to the upstream:
 `index.docker.io` and `registry-1.docker.io` are treated as `docker.io`. An unknown feed answers `NAME_UNKNOWN` unless a default feed is set (see below). `GET /v2/_catalog` lists the `<feed>/<repository>` names that have approved images.
 
 Yardlock only pulls from `docker.io`, `ghcr.io`, `quay.io`, `registry.k8s.io`, `gcr.io`, `public.ecr.aws`, `mcr.microsoft.com` and the hosts named in `YARDLOCK_OCI_ENDPOINTS` (add `registry.corp.example=registry.corp.example` to admit a private registry). Image names are client input; other hosts are refused so a name cannot point the gateway at internal addresses.
+
+Public registries outside that list need an entry too. Recent Kyverno charts default to `reg.kyverno.io`:
+
+```sh
+YARDLOCK_OCI_ENDPOINTS=reg.kyverno.io=reg.kyverno.io
+```
+
+Pods then pull `<host>/<feed>/reg.kyverno.io/kyverno/kyverno:<tag>`. The default registries stay allowed next to the
+entries. The same Kyverno images are published as `ghcr.io/kyverno/*`, which needs no setting: pointing the chart's
+image registry values at `ghcr.io` works too.
 
 ## Registry mirror (default feed)
 

@@ -31,5 +31,6 @@ Client commands (server from --url or YARDLOCK_URL, token from --token or YARDLO
   changes                  list what was approved, promoted, rejected, revoked or expired in a feed
   seed                     build a catalog seeding plan from repos, cluster pods and tools (dry run by default)
   why                      explain why a version is or is not installable, and how to request it
+  setup                    print or --write client configuration for a feed: npm, go, terraform, helm, docker, containerd
   me                       show the authenticated principal
   mcp                      serve the Model Context Protocol on stdin/stdout for AI coding agents (check, list, request)

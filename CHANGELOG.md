@@ -26,6 +26,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - CLI: `request`, `status` and `why` take `--exit-code` (8 while undecided, 9 when decided and not installable, 0
   only when approved) and `--wait[=DURATION]` (poll until decided, default timeout 30m, exit 8 on timeout). Without
   the flags the exit codes are unchanged. See [docs/cli.md](docs/cli.md), which also documents the `--json` shapes.
+- CLI: `yardlock setup <npm|go|terraform|helm|docker|containerd|all> --feed F` prints the client configuration
+  of docs/clients for the server; `--write` writes npmrc, terraformrc and the `GOAUTH` helper into
+  `~/.config/yardlock` (0600/0700) and prints the exports. The token is never printed (`${YARDLOCK_TOKEN}`
+  references). `--ca` covers a CA that is not publicly trusted, including the macOS keychain command for Go,
+  Terraform and Helm. The Go docs' helper moved to `~/.config/yardlock/goauth`.
 - CLI: `status --findings` lists every finding (check, rule id, severity, location, title).
 - CLI: `export --format json` adds `tags` (OCI tags and other aliases) next to the digest.
 - MCP `check_version` adds `decided` and `next_action` (`install`, `wait_for_decision`, `request`,
