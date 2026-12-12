@@ -89,6 +89,40 @@ func TestChallenge(t *testing.T) {
 	}
 }
 
+func TestCredentialLessPullNamesTheConvention(t *testing.T) {
+	e := newAuthEnv(false)
+	message := func(w *httptest.ResponseRecorder) string {
+		var b struct {
+			Errors []struct{ Code, Message string } `json:"errors"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &b); err != nil || len(b.Errors) != 1 || b.Errors[0].Code != "UNAUTHORIZED" {
+			t.Fatalf("body = %s", w.Body)
+		}
+		return b.Errors[0].Message
+	}
+	w := e.do("/v2/library/nginx/manifests/latest", "", "", "")
+	want := `Bearer realm="https://reg.example/v2/token",service="yardlock",scope="repository:library/nginx:pull"`
+	if w.Code != 401 || w.Header().Get("WWW-Authenticate") != want {
+		t.Fatalf("challenge = %d %q", w.Code, w.Header().Get("WWW-Authenticate"))
+	}
+	for _, s := range []string{`"library/nginx"`, "reg.example/<feed>/<repository>", "docker login reg.example", "imagePullSecret"} {
+		if !strings.Contains(message(w), s) {
+			t.Errorf("challenge message %q lacks %q", message(w), s)
+		}
+	}
+	w = e.do("/v2/token?service=yardlock&scope="+url.QueryEscape("repository:library/nginx:pull"), "", "", "")
+	if w.Code != 401 || !strings.HasPrefix(w.Header().Get("WWW-Authenticate"), "Basic") ||
+		!strings.Contains(message(w), "anonymous pull is disabled") || !strings.Contains(message(w), "reg.example/<feed>/<repository>") {
+		t.Fatalf("anonymous token = %d %s", w.Code, w.Body)
+	}
+	if w := e.do("/v2/token", "u", "ylk_bad", ""); message(w) != "invalid credentials" {
+		t.Fatalf("wrong secret message = %q", message(w))
+	}
+	if w := e.do("/v2/", "", "", ""); message(w) != "authentication required" {
+		t.Fatalf("ping message = %q", message(w))
+	}
+}
+
 func TestTokenFlow(t *testing.T) {
 	e := newAuthEnv(false)
 	tok := e.token(t, "repository:prod/library/alpine:pull")

@@ -88,6 +88,12 @@ The registry uses the Docker token flow:
 2. The client calls `GET /v2/token` with HTTP Basic. The password is a `ylk_` API token or a CI job JWT; the username is ignored.
 3. Yardlock returns a signed bearer token valid for 5 minutes, scoped to pull on the requested repositories. The client sends it as `Authorization: Bearer ...`.
 
+A pull without credentials (a node or a Docker Hub mirror with no login for the Yardlock host, e.g.
+`docker.io/library/nginx` through a containerd mirror without a default feed) keeps the `401` and the challenge, and
+the body's `errors[0].message` names the convention: images are `<host>/<feed>/<repository>` and need a token
+(`docker login <host>`, or an `imagePullSecret` in Kubernetes). The token endpoint answers a request without
+credentials the same way (`anonymous pull is disabled`); wrong credentials still answer `invalid credentials`.
+
 `docker login` does this transparently; in CI pass the job JWT as the password (`docker login -u ci --password-stdin yardlock.example.com`). Push scopes are always refused (the registry is read-only). Anonymous pull is off by default and can be enabled in the server config.
 
 Status: mounted by `yardlock serve` at `/v2/`. The server refuses to start without `YARDLOCK_OCI_TOKEN_KEY` (base64, at least 32 bytes) unless `YARDLOCK_OCI_ANONYMOUS_PULL=true`. Upstream mirrors: `YARDLOCK_OCI_ENDPOINTS=docker.io=mirror.internal:5000`; credentials: `YARDLOCK_OCI_<HOST>_USERNAME`/`_PASSWORD`.

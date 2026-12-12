@@ -35,6 +35,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   policy now runs on them at once: a version rejected for a failing scan is rejected again immediately, a
   human-rejected clean one goes straight back to review. Error or older verdicts are scanned again. Revoked versions
   were already refused at once; approved versions were never rescanned.
+- A pull without credentials (a node pulling `docker.io/library/nginx` through a mirror, no default feed) got a bare
+  `401 authentication required`. The 401 and `WWW-Authenticate` challenge stay; `errors[0].message` of the
+  resource and of the token endpoint now names the `<host>/<feed>/<repository>` convention and that a token is needed
+  (`docker login`, `imagePullSecret`).
 
 ### Added
 

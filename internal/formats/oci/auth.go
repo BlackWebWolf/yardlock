@@ -6,7 +6,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -97,7 +99,7 @@ func (a *Adapter) realm(r *http.Request) string {
 	return strings.TrimRight(base, "/") + "/v2/token"
 }
 
-func (a *Adapter) challenge(w http.ResponseWriter, r *http.Request, scope, errCode string) {
+func (a *Adapter) challenge(w http.ResponseWriter, r *http.Request, name, scope, errCode string) {
 	h := `Bearer realm="` + a.realm(r) + `",service="` + tokenService + `"`
 	if scope != "" {
 		h += `,scope="` + scope + `"`
@@ -106,7 +108,22 @@ func (a *Adapter) challenge(w http.ResponseWriter, r *http.Request, scope, errCo
 		h += `,error="` + errCode + `"`
 	}
 	w.Header().Set("WWW-Authenticate", h)
-	writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "authentication required", "")
+	msg := "authentication required"
+	if errCode == "" && name != "" {
+		msg = fmt.Sprintf("pulling %q needs a Yardlock token: %s", name, a.pullHint(r))
+	}
+	writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", msg, "")
+}
+
+// pullHint names the pull convention for clients that arrive without credentials, typically a node or a
+// Docker Hub mirror that has no login for this host.
+func (a *Adapter) pullHint(r *http.Request) string {
+	host := r.Host
+	if u, err := url.Parse(a.realm(r)); err == nil && u.Host != "" {
+		host = u.Host
+	}
+	return "pull images as " + host + "/<feed>/<repository> (e.g. " + host + "/prod/library/nginx) and log in with " +
+		"`docker login " + host + "` (password: an API token or CI job JWT), or give the pod an imagePullSecret"
 }
 
 // authorize gates one registry request; it answers the challenge and returns false when denied.
@@ -124,16 +141,16 @@ func (a *Adapter) authorize(w http.ResponseWriter, r *http.Request, name string,
 	}
 	scheme, tok, ok := strings.Cut(r.Header.Get("Authorization"), " ")
 	if !ok || !strings.EqualFold(scheme, "Bearer") {
-		a.challenge(w, r, scope, "")
+		a.challenge(w, r, name, scope, "")
 		return false
 	}
 	cl, err := a.auth.verify(strings.TrimSpace(tok), a.deps.Now())
 	if err != nil {
-		a.challenge(w, r, scope, "invalid_token")
+		a.challenge(w, r, name, scope, "invalid_token")
 		return false
 	}
 	if (catalog && !cl.Catalog) || (name != "" && !slices.Contains(cl.Access, name)) {
-		a.challenge(w, r, scope, "insufficient_scope")
+		a.challenge(w, r, name, scope, "insufficient_scope")
 		return false
 	}
 	return true
@@ -191,12 +208,12 @@ func (a *Adapter) token(w http.ResponseWriter, r *http.Request) {
 	if _, secret, hasBasic := r.BasicAuth(); hasBasic && secret != "" {
 		p, err := a.verifySecret(r, secret)
 		if err != nil {
-			a.basicChallenge(w)
+			a.basicChallenge(w, "invalid credentials")
 			return
 		}
 		sub = p.Subject
 	} else if !a.auth.AllowAnonymous {
-		a.basicChallenge(w)
+		a.basicChallenge(w, "credentials required: anonymous pull is disabled; "+a.pullHint(r))
 		return
 	}
 	exp := a.deps.Now().Add(tokenTTL)
@@ -219,7 +236,7 @@ func (a *Adapter) verifySecret(r *http.Request, secret string) (core.Principal, 
 	return a.auth.Verifier.Authenticate(req)
 }
 
-func (a *Adapter) basicChallenge(w http.ResponseWriter) {
+func (a *Adapter) basicChallenge(w http.ResponseWriter, msg string) {
 	w.Header().Set("WWW-Authenticate", `Basic realm="`+tokenService+`"`)
-	writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "invalid credentials", "")
+	writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", msg, "")
 }
