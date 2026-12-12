@@ -14,7 +14,7 @@ The chart reads `secrets.sessionKey` into `YARDLOCK_SESSION_KEY` and `secrets.se
 
 ## Scan signing key
 
-Each scan worker signs verdicts with an Ed25519 key (ADR 0006). The chart mounts it as a file from `secrets.scanSigningKey` and sets `YARDLOCK_SCAN_KEY_FILE` on the worker. The gateway trusts public keys by `key_id = ed25519:` + hex(SHA-256(pub)[:8]). An unsigned, badly signed, or unknown-key verdict counts as `error` and goes to review.
+Each scan worker signs verdicts with an Ed25519 key (ADR 0006). The chart passes it from `secrets.scanSigningKey` as the env var `YARDLOCK_SCAN_KEY` on the scan worker only; it is not mounted as a file, so the checks the worker runs cannot read it (security review F16). Rotating it means updating the Secret and restarting the worker pods. The gateway trusts public keys by `key_id = ed25519:` + hex(SHA-256(pub)[:8]). An unsigned, badly signed, or unknown-key verdict counts as `error` and goes to review.
 
 Rotation: add the new public key (hex) to `YARDLOCK_SCAN_TRUSTED_KEYS` on the gateway (chart: `config.scan.trustedKeys`), deploy workers (`yardlock worker --role=scan`) with the new private key, then remove the old public key once nothing you need still depends on it (old rows stay verifiable while their key is listed).
 
@@ -40,4 +40,4 @@ Each role DSN Secret (`secrets.databaseDsn`, `jobsDatabaseDsn`, `scanDatabaseDsn
 
 ## API tokens
 
-Prefix `ylk_`; only the SHA-256 is stored. Rotate by creating a new token, switching clients, then deleting the old one. Tokens are listed as `{"sha256", "subject", "display", "groups"}` entries in `YARDLOCK_API_TOKENS_FILE` and loaded at start; roll the gateway after editing. Planned: token management endpoints and a DB-backed store.
+Prefix `ylk_`; only the SHA-256 is stored. Rotate by creating a new token, switching clients, then deleting the old one. Tokens are listed as `{"sha256", "subject", "display", "groups", "expires_at"}` entries in `YARDLOCK_API_TOKENS_FILE` and loaded at start; roll the gateway after editing. `expires_at` (RFC 3339) is optional; set it on every token, and keep approver-group tokens short-lived: a token is a bearer credential without the CSRF and sign-in protections of a browser session. An expired token stops authenticating at once, without a restart. Give a person's token that person's subject (e.g. `oidc:<sub>`, as the local stack does) so the self-approval check sees one identity. Planned: token management endpoints and a DB-backed store.

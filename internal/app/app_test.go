@@ -65,6 +65,19 @@ func TestLoadTokens(t *testing.T) {
 	if err != nil || pr.Subject != "token:ci" || pr.Kind != core.PrincipalToken || pr.Groups[0] != "approvers" {
 		t.Fatalf("%+v %v", pr, err)
 	}
+	old := sha256.Sum256([]byte("ylk_old"))
+	soon := sha256.Sum256([]byte("ylk_soon"))
+	p = write(t, t.TempDir(), "t.json", `[{"sha256":"`+hex.EncodeToString(old[:])+`","subject":"token:old","expires_at":"2020-01-01T00:00:00Z"},
+		{"sha256":"`+hex.EncodeToString(soon[:])+`","subject":"token:soon","expires_at":"2999-01-01T00:00:00Z"}]`)
+	if s, err = loadTokens(t.Context(), p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := auth.VerifyToken(t.Context(), s, "ylk_old"); err == nil {
+		t.Fatal("expired token accepted")
+	}
+	if pr, err := auth.VerifyToken(t.Context(), s, "ylk_soon"); err != nil || pr.Subject != "token:soon" {
+		t.Fatalf("unexpired token: %+v %v", pr, err)
+	}
 	bad := write(t, t.TempDir(), "t.json", `[{"sha256":"zz","subject":"x"}]`)
 	if _, err := loadTokens(t.Context(), bad); err == nil {
 		t.Fatal("bad hash accepted")

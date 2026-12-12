@@ -282,7 +282,7 @@ func TestOCIRead(t *testing.T) {
 		mutate.IndexAddendum{Add: a, Descriptor: v1.Descriptor{Platform: &v1.Platform{OS: "linux", Architecture: "amd64"}}},
 		mutate.IndexAddendum{Add: b, Descriptor: v1.Descriptor{Platform: &v1.Platform{OS: "linux", Architecture: "arm64"}}})
 	childA := e.seedBlobs("docker.io/library/multi", a, nil, false, true)
-	e.seedBlobs("docker.io/library/multi", b, nil, false, true)
+	childB := e.seedBlobs("docker.io/library/multi", b, nil, false, true)
 	index := e.seed("docker.io/library/multi", idx, []string{"multi"}, true)
 
 	e.seed("ghcr.io/org/app", must(random.Image(128, 1)), []string{"1.0"}, true)
@@ -542,6 +542,25 @@ func TestOCIRead(t *testing.T) {
 	run(t, "expired approval stops serving", func(t *testing.T) {
 		ok(t, e.cat.RevokeInFeed(ctx, e.feeds["prod"].ID, good.version.ID, time.Now()))
 		e.wantErr("GET", "/v2/prod/library/tiny/manifests/v1", 404, "MANIFEST_UNKNOWN", true)
+	})
+
+	run(t, "revoked child is not served through its index", func(t *testing.T) {
+		v := e.approve(childB.version, "staging")
+		must(e.cat.Transition(ctx, core.TransitionInput{VersionID: v.ID, From: core.StateApproved, To: core.StateRevoked, Actor: reviewer}))
+		// Ingest lists every child blob under the index version too.
+		ok(t, e.cat.PutFiles(ctx, index.version.ID, []core.VersionFile{{VersionID: index.version.ID, Path: "child/layer-0",
+			Digest: core.Digest(childB.layers[0]), MediaType: string(types.DockerLayer)}}))
+		if resp, _ := e.do("GET", "/v2/prod/library/multi/manifests/multi"); resp.StatusCode != 200 {
+			t.Fatalf("index = %d", resp.StatusCode)
+		}
+		e.wantErr("GET", "/v2/prod/library/multi/manifests/"+childB.digest, 404, "MANIFEST_UNKNOWN", true)
+		e.wantErr("GET", "/v2/prod/library/multi/blobs/"+childB.layers[0], 404, "BLOB_UNKNOWN", true)
+		if resp, _ := e.do("GET", "/v2/prod/library/multi/manifests/"+childA.digest); resp.StatusCode != 200 {
+			t.Fatalf("sibling manifest = %d", resp.StatusCode)
+		}
+		if resp, _ := e.do("GET", "/v2/prod/library/multi/blobs/"+childA.layers[0]); resp.StatusCode != 200 {
+			t.Fatalf("sibling layer = %d", resp.StatusCode)
+		}
 	})
 }
 

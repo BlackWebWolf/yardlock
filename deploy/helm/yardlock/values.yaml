@@ -166,7 +166,7 @@ secrets:
   ociTokenKey:         {name: yardlock-oci, key: token-key}        # base64, >= 32 bytes; required unless config.oci.anonymousPull
   apiTokens:           {name: "", key: tokens.json}                # optional: hashed static API tokens
   notifySinks:         {name: "", key: sinks.json}                 # optional: Slack/webhook sinks incl. secrets
-  scanSigningKey:      {name: yardlock-scan-signing-key, key: key} # Ed25519 seed, mounted as a file on the scan worker
+  scanSigningKey:      {name: yardlock-scan-signing-key, key: key} # hex Ed25519 seed, an env var on the scan worker only
 
 gateway:
   replicas: 2
@@ -330,6 +330,10 @@ networkPolicy:
   postgresCIDRs: []
   s3CIDRs: []            # VPC endpoint prefix-list ranges or MinIO
   upstreamRegistryCIDRs: [] # gateway and jobs: npm/OCI/Terraform upstreams (use 0.0.0.0/0 only knowingly)
+  # Excluded from a 0.0.0.0/0 upstream entry, so "the internet" does not include the cluster, the VPC or the
+  # metadata endpoint. List an internal mirror's CIDR in upstreamRegistryCIDRs to reach it. IPv6 (::/0) gets no
+  # exclusions.
+  upstreamRegistryExcept: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 127.0.0.0/8]
   vulnDbMirrorCIDRs: []  # worker only: internal vulnerability DB mirror
   vulnDbUpdateCIDRs: []  # vulnDbUpdate pods only: upstream trivy/osv DB hosts (443)
   notifyCIDRs: []        # jobs only: Slack/webhook endpoints

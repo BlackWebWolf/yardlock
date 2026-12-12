@@ -80,7 +80,6 @@ func TestSmoke(t *testing.T) {
 	dir := t.TempDir()
 	_, priv, err := ed25519.GenerateKey(nil)
 	must(t, err)
-	keyFile := writeFile(t, dir, "scan.key", hex.EncodeToString(priv.Seed()))
 	anchorPub, anchorPriv, err := ed25519.GenerateKey(nil)
 	must(t, err)
 	anchorKeyFile := writeFile(t, dir, "anchor.key", hex.EncodeToString(anchorPriv.Seed()))
@@ -110,7 +109,7 @@ func TestSmoke(t *testing.T) {
 		"YARDLOCK_TERRAFORM_UPSTREAM": tf.URL, "YARDLOCK_NPM_UPSTREAM": npmUp.URL, "YARDLOCK_NPM_ALLOW_UNSIGNED": "true",
 		"YARDLOCK_UPSTREAM_ALLOW_CIDRS": "127.0.0.0/8,::1", "YARDLOCK_UPSTREAM_ALLOW_HTTP_HOSTS": "127.0.0.1,localhost,::1",
 		"YARDLOCK_RAW_ARTIFACTS_FILE": rawFile, "YARDLOCK_WEB_DIR": webDir,
-		"YARDLOCK_SCAN_KEY_FILE": keyFile, "YARDLOCK_SCANNERS": "noop,integrity", "YARDLOCK_EVALUATE_POLL_INTERVAL": "250ms",
+		"YARDLOCK_SCAN_KEY": hex.EncodeToString(priv.Seed()), "YARDLOCK_SCANNERS": "noop,integrity", "YARDLOCK_EVALUATE_POLL_INTERVAL": "250ms",
 		"YARDLOCK_SCAN_TRUSTED_KEYS": hex.EncodeToString(priv.Public().(ed25519.PublicKey)),
 		"YARDLOCK_LISTEN_ADDR":       "127.0.0.1:0", "YARDLOCK_METRICS_ADDR": "127.0.0.1:1",
 	}

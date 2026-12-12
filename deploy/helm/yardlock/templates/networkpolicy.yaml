@@ -52,7 +52,11 @@ spec:
     {{- if $np.upstreamRegistryCIDRs }}
     - to:
         {{- range $np.upstreamRegistryCIDRs }}
-        - ipBlock: {cidr: {{ . | quote }}}
+        - ipBlock:
+            cidr: {{ . | quote }}
+            {{- if and (eq . "0.0.0.0/0") $np.upstreamRegistryExcept }}
+            except: {{- toYaml $np.upstreamRegistryExcept | nindent 14 }}
+            {{- end }}
         {{- end }}
       ports:
         - {protocol: TCP, port: 443}
@@ -107,7 +111,19 @@ spec:
       ports:
         - {protocol: TCP, port: {{ $np.postgresPort }}}
     {{- end }}
-    {{- range $cidrs := list $np.s3CIDRs $np.upstreamRegistryCIDRs $np.notifyCIDRs }}
+    {{- if $np.upstreamRegistryCIDRs }}
+    - to:
+        {{- range $np.upstreamRegistryCIDRs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+            {{- if and (eq . "0.0.0.0/0") $np.upstreamRegistryExcept }}
+            except: {{- toYaml $np.upstreamRegistryExcept | nindent 14 }}
+            {{- end }}
+        {{- end }}
+      ports:
+        - {protocol: TCP, port: 443}
+    {{- end }}
+    {{- range $cidrs := list $np.s3CIDRs $np.notifyCIDRs }}
     {{- if $cidrs }}
     - to:
         {{- range $cidrs }}

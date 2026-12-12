@@ -104,7 +104,8 @@ Set `config.trustedProxies` to the addresses of the proxy/load balancer whose `X
 
 On by default (`networkPolicy.enabled`); it needs a CNI that enforces it. Egress is deny-by-default per
 component; fill in `postgresCIDRs`, `s3CIDRs`, `upstreamRegistryCIDRs` (gateway/jobs; `0.0.0.0/0` only
-knowingly), `notifyCIDRs`, `vulnDbUpdateCIDRs`. `ingressController.namespaceLabels`/`podLabels` select the
+knowingly: it then excludes `upstreamRegistryExcept`, by default RFC 1918, CGNAT, link-local and loopback, so an
+internal mirror needs its own CIDR listed), `notifyCIDRs`, `vulnDbUpdateCIDRs`. `ingressController.namespaceLabels`/`podLabels` select the
 in-cluster controller; `ingressController.cidrs` admits sources outside the cluster (a load balancer in IP
 target mode). `extraEgress` adds raw egress rules to gateway, jobs, worker and audit anchor, e.g. the cloud
 credential endpoint.
