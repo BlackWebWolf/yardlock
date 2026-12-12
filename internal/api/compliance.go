@@ -107,7 +107,8 @@ func ParseAge(s string) (time.Duration, error) {
 }
 
 // packageUsage serves GET /packages/{format}/{name}/usage: who pulled which version from which feed.
-// version= (repeatable) selects exact versions, range= a semver constraint; feed= and since= narrow it.
+// version= (repeatable; for OCI also a tag) selects exact versions, range= a semver constraint; feed= and since=
+// narrow it.
 func (a *API) packageUsage(w http.ResponseWriter, r *http.Request) {
 	if err := a.requireCompliance(r); err != nil {
 		a.fail(w, r, err)
@@ -139,7 +140,7 @@ func (a *API) packageUsage(w http.ResponseWriter, r *http.Request) {
 	}
 	uq := catalog.UsageQuery{PackageID: pkg.ID, Feed: q.Get("feed"), Since: since}
 	for _, name := range q["version"] {
-		v, err := a.cat.GetVersion(r.Context(), core.VersionKey{Ref: ref, Version: name})
+		v, err := a.resolveKnown(r, core.VersionKey{Ref: ref, Version: name})
 		if err != nil {
 			a.fail(w, r, err)
 			return

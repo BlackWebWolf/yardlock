@@ -1880,7 +1880,7 @@ export interface operations {
     packageUsage: {
         parameters: {
             query?: {
-                /** @description Exact versions to include; repeatable. Default every version. */
+                /** @description Exact versions to include (for oci also a tag); repeatable. Default every version. */
                 version?: string[];
                 /** @description A semver constraint such as "<4.17.21"; versions that are not semver are left out. */
                 range?: string;

@@ -447,7 +447,7 @@ paths:
         - { name: name, in: path, required: true, description: URL-encoded package name., schema: { type: string } }
         - name: version
           in: query
-          description: Exact versions to include; repeatable. Default every version.
+          description: Exact versions to include (for oci also a tag); repeatable. Default every version.
           schema: { type: array, items: { type: string } }
           style: form
           explode: true
