@@ -27,6 +27,7 @@ spec:
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets: {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- if not .Values.vulnDbUpdate.enabled }}
       initContainers:
         {{- if .Values.worker.vulnDbArtifact.enabled }}
         {{- $a := .Values.worker.vulnDbArtifact }}
@@ -66,6 +67,7 @@ spec:
           volumeMounts:
             - {name: vuln-db, mountPath: /var/cache/yardlock/vuln}
         {{- end }}
+      {{- end }}
       containers:
         - name: worker
           image: {{ include "yardlock.image" (dict "img" .Values.image.scanner "ctx" .) | quote }}
@@ -100,7 +102,11 @@ spec:
         - name: tmp
           emptyDir: {sizeLimit: {{ .Values.worker.tmpSizeLimit }}}
         - name: vuln-db
+          {{- if .Values.vulnDbUpdate.enabled }}
+          persistentVolumeClaim: {claimName: {{ include "yardlock.fullname" . }}-vuln-db, readOnly: true}
+          {{- else }}
           emptyDir: {sizeLimit: {{ .Values.worker.vulnDbSizeLimit }}}
+          {{- end }}
         {{- if and .Values.worker.vulnDbArtifact.enabled .Values.worker.vulnDbArtifact.registryAuthSecret }}
         - name: vuln-db-auth
           secret:

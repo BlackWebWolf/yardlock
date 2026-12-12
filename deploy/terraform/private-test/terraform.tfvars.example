@@ -10,3 +10,9 @@ tailscale_sha256 = ""
 # From the release tag, after `cosign verify` (docs/runbooks/private-test.md, Images).
 gateway_image_digest = "sha256:"
 scanner_image_digest = "sha256:"
+devidp_image_digest  = "sha256:" # test IdP (test_identity_provider = true, the default here)
+
+# Google sign-in (optional): client id from the Google Cloud console; the secret goes to SSM by hand
+# (runbook, owner step 3). Redirect URI: `terraform output google_redirect_uri`.
+# google_client_id      = "1234567890-abc123.apps.googleusercontent.com"
+# google_allowed_emails = ["you@gmail.com"]

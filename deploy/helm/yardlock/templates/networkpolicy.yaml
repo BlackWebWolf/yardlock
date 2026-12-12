@@ -54,6 +54,19 @@ spec:
       ports:
         - {protocol: TCP, port: 443}
     {{- end }}
+    {{- with $np.ingressController.egressPorts }}
+    - to:
+        - namespaceSelector:
+            matchLabels: {{- toYaml $np.ingressController.namespaceLabels | nindent 14 }}
+          {{- with $np.ingressController.podLabels }}
+          podSelector:
+            matchLabels: {{- toYaml . | nindent 14 }}
+          {{- end }}
+      ports:
+        {{- range . }}
+        - {protocol: TCP, port: {{ . }}}
+        {{- end }}
+    {{- end }}
 ---
 # Jobs worker: no ingress except Prometheus; egress to DNS, Postgres, S3, upstream registries and notification sinks.
 apiVersion: networking.k8s.io/v1
@@ -148,6 +161,55 @@ spec:
       ports:
         - {protocol: TCP, port: 443}
     {{- end }}
+{{- if .Values.vulnDbUpdate.enabled }}
+---
+# Vuln-DB refresh: no ingress; egress to DNS and the upstream DB hosts only (no Postgres, no S3).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "yardlock.fullname" . }}-vuln-db-update
+  labels: {{- include "yardlock.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "yardlock.selector" (dict "ctx" . "component" "vuln-db-update") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {{- toYaml $np.dnsNamespaceLabels | nindent 14 }}
+          podSelector:
+            matchLabels: {{- toYaml $np.dnsPodLabels | nindent 14 }}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    {{- if $np.vulnDbUpdateCIDRs }}
+    - to:
+        {{- range $np.vulnDbUpdateCIDRs }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
+      ports:
+        - {protocol: TCP, port: 443}
+    {{- end }}
+{{- end }}
+{{- if .Values.testIdentityProvider.enabled }}
+---
+# Test IdP: ingress from the ingress controller only; no egress at all.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "yardlock.fullname" . }}-devidp
+  labels: {{- include "yardlock.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "yardlock.selector" (dict "ctx" . "component" "devidp") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {{- toYaml $np.ingressController.namespaceLabels | nindent 14 }}
+      ports:
+        - {protocol: TCP, port: 9000}
+{{- end }}
 {{- if .Values.auditAnchor.enabled }}
 ---
 # Audit anchor CronJob: no ingress; egress to DNS, Postgres and S3 only.

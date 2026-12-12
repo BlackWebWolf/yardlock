@@ -32,7 +32,7 @@ secrets() {
 		fi
 		log "generating secrets into $STATE_DIR"
 		sed "s#\"public_url\": \"[^\"]*\"#\"public_url\": \"$PUBLIC_URL\"#" "$LOCAL_DIR/users.json" |
-			docker run --rm -i --network none yardlock-devidp:local gen-secrets >"$STATE_DIR/secrets.tar.tmp"
+			docker run --rm -i --network none "yardlock-devidp:$TAG" gen-secrets >"$STATE_DIR/secrets.tar.tmp"
 		mv "$STATE_DIR/secrets.tar.tmp" "$STATE_DIR/secrets.tar"
 		rm -rf "$STATE_DIR/host"
 		tar -xf "$STATE_DIR/secrets.tar" -C "$STATE_DIR" host

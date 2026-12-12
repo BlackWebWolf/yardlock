@@ -42,27 +42,50 @@ output "ssm_parameter_names" {
 
 # Non-secret Helm overlay: `terraform output -raw helm_values_infra > values-infra.yaml`.
 output "helm_values_infra" {
-  value = yamlencode({
-    # vulnDb reuses the scanner image (no vuln-db mirror image exists yet); see values-private-test.yaml.
-    image = {
-      gateway = { repository = var.image_repository, digest = var.gateway_image_digest }
-      scanner = { repository = "${var.image_repository}-scanner", digest = var.scanner_image_digest }
-      vulnDb  = { repository = "${var.image_repository}-scanner", digest = var.scanner_image_digest }
-    }
-    gateway = {
-      ingress = {
-        hosts = [{ host = local.app_host, paths = ["/"] }]
-        tls   = [{ secretName = "yardlock-tls", hosts = [local.app_host] }]
+  value = yamlencode(merge(
+    {
+      image = merge(
+        {
+          gateway = { repository = var.image_repository, digest = var.gateway_image_digest }
+          scanner = { repository = "${var.image_repository}-scanner", digest = var.scanner_image_digest }
+        },
+        var.test_identity_provider ? { devidp = { repository = "${var.image_repository}-devidp", digest = var.devidp_image_digest } } : null,
+      )
+      gateway = {
+        ingress = {
+          hosts = [{ host = local.app_host, paths = ["/"] }]
+          tls   = [{ secretName = "yardlock-tls", hosts = [local.app_host] }]
+        }
       }
-    }
-    config = {
-      publicUrl   = "https://${local.app_host}"
-      s3          = { bucket = aws_s3_bucket.blobs.id, region = var.region }
-      auditAnchor = { bucket = aws_s3_bucket.anchors.id }
-    }
-    networkPolicy = {
-      postgresCIDRs = aws_subnet.private[*].cidr_block
-      s3CIDRs       = local.s3_cidrs
-    }
-  })
+      config = merge(
+        {
+          publicUrl   = "https://${local.app_host}"
+          s3          = { bucket = aws_s3_bucket.blobs.id, region = var.region }
+          auditAnchor = { bucket = aws_s3_bucket.anchors.id }
+        },
+        var.test_identity_provider ? {
+          oidc = { issuer = "https://${local.app_host}/idp", clientId = "yardlock-test", displayName = "Test IdP" }
+        } : null,
+        length(local.auth_providers) > 0 ? { authProviders = local.auth_providers } : null,
+      )
+      networkPolicy = {
+        postgresCIDRs = aws_subnet.private[*].cidr_block
+        s3CIDRs       = local.s3_cidrs
+      }
+    },
+    var.test_identity_provider ? {
+      environment          = "test"
+      testIdentityProvider = { enabled = true }
+    } : null,
+    length(local.auth_providers) > 0 ? { secrets = { authProviders = { name = "yardlock-auth" } } } : null,
+  ))
+}
+
+output "app_url" {
+  value = "https://${local.app_host}"
+}
+
+output "google_redirect_uri" {
+  description = "Authorized redirect URI of the Google OAuth client."
+  value       = "https://${local.app_host}/auth/callback"
 }

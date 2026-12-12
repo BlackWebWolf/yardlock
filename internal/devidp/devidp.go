@@ -42,6 +42,8 @@ type Config struct {
 	ClientSecretSHA256 string   `json:"client_secret_sha256"`
 	RedirectURIs       []string `json:"redirect_uris"`
 	Users              []User   `json:"users"`
+	// PasswordHint names on the login page where the passwords are; default the local stack's file.
+	PasswordHint string `json:"password_hint,omitempty"`
 }
 
 const (
@@ -155,11 +157,15 @@ func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 	for i, u := range p.cfg.Users {
 		users[i] = loginUser{u.Username, roleOf(u)}
 	}
+	hint := p.cfg.PasswordHint
+	if hint == "" {
+		hint = "deploy/local/.state/passwords"
+	}
 	page := struct {
-		Params          map[string]string
-		Users           []loginUser
-		Username, Error string
-	}{Params: params, Users: users}
+		Params                        map[string]string
+		Users                         []loginUser
+		Username, Error, PasswordHint string
+	}{Params: params, Users: users, PasswordHint: hint}
 	if r.Method == http.MethodGet {
 		_ = loginPage.Execute(w, page)
 		return

@@ -1,5 +1,7 @@
 nameOverride: ""
 fullnameOverride: ""
+# "test" marks a throwaway test install; testIdentityProvider refuses to render without it.
+environment: ""
 
 # Prefer digests in production: set `digest: sha256:...` (it wins over `tag`).
 image:
@@ -13,6 +15,10 @@ image:
     digest: ""
   vulnDb:                                # init container seeding offline Trivy/OSV DBs from the internal mirror
     repository: ghcr.io/example/yardlock-vuln-db
+    tag: ""
+    digest: ""
+  devidp:                                # testIdentityProvider only
+    repository: ghcr.io/example/yardlock-devidp
     tag: ""
     digest: ""
   pullPolicy: IfNotPresent
@@ -257,6 +263,33 @@ auditAnchor:
     requests: {cpu: 50m, memory: 64Mi}
     limits: {memory: 256Mi}
 
+# In-cluster vulnerability DB refresh: a CronJob runs `yardlock vuln-db update` (scanner image) into a PVC that the
+# scan worker mounts read-only instead of the vuln-db init container. Only these pods reach the DB hosts
+# (networkPolicy.vulnDbUpdateCIDRs); the worker stays offline. A post-install hook Job seeds the PVC once.
+vulnDbUpdate:
+  enabled: false
+  schedule: "41 4 * * *"
+  args: ["vuln-db", "update", "--cache-dir=/var/cache/yardlock/vuln"]
+  seedOnInstall: true
+  activeDeadlineSeconds: 1800
+  persistence:
+    size: 5Gi              # trivy + osv npm DB ~2.2 GB, plus room for a refresh
+    storageClassName: ""   # "" = cluster default (local-path on k3s)
+  resources:
+    requests: {cpu: 100m, memory: 256Mi, ephemeral-storage: 512Mi}
+    limits: {memory: 1536Mi, ephemeral-storage: 3Gi}   # osv-scanner peaks near 900 MiB while unpacking
+
+# Dev OIDC provider (cmd/devidp) for automated end-to-end tests of throwaway test installs. Never enable it
+# anywhere else: users and passwords come from a pre-created Secret, and anyone with a password signs in with
+# that user's groups. Renders only with environment: test. Served under <first gateway ingress host><basePath>.
+testIdentityProvider:
+  enabled: false
+  basePath: /idp
+  configSecret: {name: yardlock-devidp, key: config.json}
+  resources:
+    requests: {cpu: 10m, memory: 16Mi}
+    limits: {memory: 64Mi}
+
 metrics:
   serviceMonitor:
     enabled: false
@@ -270,11 +303,14 @@ networkPolicy:
   dnsPodLabels: {k8s-app: kube-dns}
   ingressController:
     namespaceLabels: {kubernetes.io/metadata.name: ingress-nginx}
+    podLabels: {}          # narrows the controller pods (egress rule below)
+    egressPorts: []        # gateway may call the controller (its own public URL, e.g. the test IdP) on these pod ports
   prometheus:
     namespaceLabels: {kubernetes.io/metadata.name: monitoring}
   postgresCIDRs: []
   s3CIDRs: []            # VPC endpoint prefix-list ranges or MinIO
   upstreamRegistryCIDRs: [] # gateway and jobs: npm/OCI/Terraform upstreams (use 0.0.0.0/0 only knowingly)
   vulnDbMirrorCIDRs: []  # worker only: internal vulnerability DB mirror
+  vulnDbUpdateCIDRs: []  # vulnDbUpdate pods only: upstream trivy/osv DB hosts (443)
   notifyCIDRs: []        # jobs only: Slack/webhook endpoints
   postgresPort: 5432

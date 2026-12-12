@@ -15,6 +15,31 @@ locals {
   anchor_bucket = "${local.name}-anchors-${var.account_id}"
   app_host      = "${var.tailscale_hostname}.${var.tailnet_domain}"
   s3_cidrs      = sort([for e in data.aws_ec2_managed_prefix_list.s3.entries : e.cidr])
+
+  # Google: any account (personal Gmail too), narrowed to google_allowed_emails; groups alone grant access.
+  # e2e-strict: the test IdP again, but requiring a group, so the e2e suite exercises "Waiting for access".
+  auth_providers = concat(
+    var.google_client_id == "" ? [] : [merge(
+      {
+        id                 = "google"
+        name               = "Google"
+        kind               = "google"
+        client_id          = var.google_client_id
+        client_secret_file = "/var/run/yardlock/auth/google-client-secret"
+        allow_any_account  = true
+      },
+      length(var.google_allowed_emails) > 0 ? { allowed_emails = var.google_allowed_emails } : null,
+    )],
+    var.test_identity_provider ? [{
+      id                 = "e2e-strict"
+      name               = "Test IdP (group required)"
+      kind               = "oidc"
+      issuer             = "https://${local.app_host}/idp"
+      client_id          = "yardlock-test"
+      client_secret_file = "/var/run/yardlock/auth/devidp-client-secret"
+      require_group      = true
+    }] : [],
+  )
 }
 
 data "aws_ec2_instance_type" "host" {
@@ -491,27 +516,30 @@ resource "aws_instance" "host" {
 
   user_data = templatefile("${path.module}/bootstrap/cloud-init.yaml.tftpl", {
     host_env = templatefile("${path.module}/bootstrap/host.env.tftpl", {
-      region           = var.region
-      arch             = local.arch
-      param_prefix     = local.param_prefix
-      namespace        = local.namespace
-      ts_authkey_param = var.tailscale_authkey_parameter
-      ts_hostname      = var.tailscale_hostname
-      ts_version       = var.tailscale_version
-      ts_sha256        = var.tailscale_sha256
-      k3s_version      = var.k3s_version
-      k3s_sha256       = var.k3s_sha256
-      db_name          = local.db_name
-      db_role_owner    = local.db_roles.owner
-      db_role_gateway  = local.db_roles.gateway
-      db_role_jobs     = local.db_roles.jobs
-      db_role_scan     = local.db_roles.scan
-      db_role_audit    = local.db_roles.audit
+      region              = var.region
+      arch                = local.arch
+      param_prefix        = local.param_prefix
+      namespace           = local.namespace
+      ts_authkey_param    = var.tailscale_authkey_parameter
+      ts_hostname         = var.tailscale_hostname
+      ts_version          = var.tailscale_version
+      ts_sha256           = var.tailscale_sha256
+      k3s_version         = var.k3s_version
+      k3s_sha256          = var.k3s_sha256
+      db_name             = local.db_name
+      db_role_owner       = local.db_roles.owner
+      db_role_gateway     = local.db_roles.gateway
+      db_role_jobs        = local.db_roles.jobs
+      db_role_scan        = local.db_roles.scan
+      db_role_audit       = local.db_roles.audit
+      google_secret_param = var.google_client_id == "" ? "" : var.google_client_secret_parameter
+      test_idp            = var.test_identity_provider ? 1 : 0
     })
     aws_sh         = base64gzip(file("${path.module}/bootstrap/aws.sh"))
     host_setup_sh  = base64gzip(file("${path.module}/bootstrap/host-setup.sh"))
     render_secrets = base64gzip(file("${path.module}/bootstrap/render-secrets.sh"))
     tls_cert_sh    = base64gzip(file("${path.module}/bootstrap/tls-cert.sh"))
+    test_users_py  = base64gzip(file("${path.module}/bootstrap/test-users.py"))
     host_manifest  = base64gzip(file("${path.module}/bootstrap/yardlock-host.yaml"))
   })
   user_data_replace_on_change = false

@@ -1,0 +1,55 @@
+{{- if .Values.vulnDbUpdate.enabled }}
+{{- if .Values.worker.vulnDbArtifact.enabled }}
+{{- fail "vulnDbUpdate and worker.vulnDbArtifact are alternatives: enable one" }}
+{{- end }}
+{{- $u := .Values.vulnDbUpdate }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "yardlock.fullname" . }}-vuln-db
+  labels: {{- include "yardlock.labels" . | nindent 4 }}
+    app.kubernetes.io/component: vuln-db-update
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with $u.persistence.storageClassName }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests: {storage: {{ $u.persistence.size }}}
+---
+# Refreshes the offline trivy/osv databases. The scan worker reads them read-only and never reaches the internet.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "yardlock.fullname" . }}-vuln-db
+  labels: {{- include "yardlock.labels" . | nindent 4 }}
+    app.kubernetes.io/component: vuln-db-update
+spec:
+  schedule: {{ $u.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: {{ $u.activeDeadlineSeconds }}
+      template: {{- include "yardlock.vulnDbUpdatePod" . | nindent 8 }}
+{{- if $u.seedOnInstall }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "yardlock.fullname" . }}-vuln-db-seed
+  labels: {{- include "yardlock.labels" . | nindent 4 }}
+    app.kubernetes.io/component: vuln-db-update
+  annotations:
+    helm.sh/hook: post-install
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: {{ $u.activeDeadlineSeconds }}
+  template: {{- include "yardlock.vulnDbUpdatePod" . | nindent 4 }}
+{{- end }}
+{{- end }}

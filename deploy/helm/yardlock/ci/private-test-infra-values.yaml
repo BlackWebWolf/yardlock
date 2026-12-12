@@ -1,0 +1,24 @@
+# Stand-in for `terraform output -raw helm_values_infra` (deploy/terraform/private-test), so `make helm-lint`
+# renders the private-test overlay with the test IdP, Google sign-in and the vuln-DB refresh.
+image:
+  gateway: {repository: ghcr.io/blackwebwolf/yardlock, digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"}
+  scanner: {repository: ghcr.io/blackwebwolf/yardlock-scanner, digest: "sha256:1111111111111111111111111111111111111111111111111111111111111111"}
+  devidp: {repository: ghcr.io/blackwebwolf/yardlock-devidp, digest: "sha256:2222222222222222222222222222222222222222222222222222222222222222"}
+gateway:
+  ingress:
+    hosts: [{host: yardlock-test.tail1234.ts.net, paths: ["/"]}]
+    tls: [{secretName: yardlock-tls, hosts: [yardlock-test.tail1234.ts.net]}]
+config:
+  publicUrl: https://yardlock-test.tail1234.ts.net
+  s3: {bucket: yardlock-private-test-blobs-123456789012, region: eu-central-1}
+  auditAnchor: {bucket: yardlock-private-test-anchors-123456789012}
+  oidc: {issuer: "https://yardlock-test.tail1234.ts.net/idp", clientId: yardlock-test, displayName: Test IdP}
+  authProviders:
+    - {id: google, name: Google, kind: google, client_id: 123-abc.apps.googleusercontent.com, client_secret_file: /var/run/yardlock/auth/google-client-secret, allow_any_account: true, allowed_emails: [me@example.com]}
+    - {id: e2e-strict, name: "Test IdP (group required)", kind: oidc, issuer: "https://yardlock-test.tail1234.ts.net/idp", client_id: yardlock-test, client_secret_file: /var/run/yardlock/auth/devidp-client-secret, require_group: true}
+networkPolicy:
+  postgresCIDRs: [10.70.10.0/24, 10.70.11.0/24]
+  s3CIDRs: [3.5.134.0/23]
+environment: test
+testIdentityProvider: {enabled: true}
+secrets: {authProviders: {name: yardlock-auth}}

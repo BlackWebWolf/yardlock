@@ -56,7 +56,7 @@ func TestGenSecrets(t *testing.T) {
 		t.Errorf("S3 identities mixed up")
 	}
 	var cfg devidp.Config
-	if err := json.Unmarshal([]byte(files["devidp/config.json"]), &cfg); err != nil || cfg.Issuer != "https://yardlock.localhost:8443/idp" || len(cfg.Users) != 5 {
+	if err := json.Unmarshal([]byte(files["devidp/config.json"]), &cfg); err != nil || cfg.Issuer != "https://yardlock.localhost:8443/idp" || len(cfg.Users) != 7 {
 		t.Fatalf("devidp config = %+v %v", cfg, err)
 	}
 	if _, err := devidp.New(cfg); err != nil {

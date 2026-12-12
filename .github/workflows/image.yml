@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [gateway, scanner]
+        target: [gateway, scanner, devidp]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -52,9 +52,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [gateway, scanner]
+        include:
+          - {target: gateway, suffix: ''}
+          - {target: scanner, suffix: '-scanner'}
+          # Dev OIDC provider for throwaway test installs only (chart testIdentityProvider; ADR in docs/decisions.md).
+          - {target: devidp, suffix: '-devidp'}
     env:
-      IMAGE: ${{ format('ghcr.io/{0}{1}', github.repository, matrix.target == 'scanner' && '-scanner' || '') }}
+      IMAGE: ${{ format('ghcr.io/{0}{1}', github.repository, matrix.suffix) }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:

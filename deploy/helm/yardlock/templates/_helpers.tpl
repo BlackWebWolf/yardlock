@@ -212,3 +212,40 @@ annotations: {{- toYaml . | nindent 2 }}
   secret: {secretName: {{ .name }}, defaultMode: 0400, items: [{key: {{ .key }}, path: sinks.json}]}
 {{- end }}{{ end }}
 {{- end -}}
+
+{{/* pod template of the vuln-db refresh CronJob and seed Job */}}
+{{- define "yardlock.vulnDbUpdatePod" -}}
+metadata:
+  labels: {{- include "yardlock.selector" (dict "ctx" . "component" "vuln-db-update") | nindent 4 }}
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  securityContext: {{- include "yardlock.podSecurityContext" . | nindent 4 }}
+  {{- with .Values.imagePullSecrets }}
+  imagePullSecrets: {{- toYaml . | nindent 4 }}
+  {{- end }}
+  containers:
+    - name: vuln-db
+      image: {{ include "yardlock.image" (dict "img" .Values.image.scanner "ctx" .) | quote }}
+      imagePullPolicy: {{ .Values.image.pullPolicy }}
+      args: {{- toYaml .Values.vulnDbUpdate.args | nindent 8 }}
+      env:
+        - {name: TMPDIR, value: /tmp}
+      securityContext: {{- include "yardlock.containerSecurityContext" . | nindent 8 }}
+      resources: {{- toYaml .Values.vulnDbUpdate.resources | nindent 8 }}
+      volumeMounts:
+        - {name: tmp, mountPath: /tmp}
+        - {name: vuln-db, mountPath: /var/cache/yardlock/vuln}
+  volumes:
+    - name: tmp
+      emptyDir: {sizeLimit: {{ index .Values.vulnDbUpdate.resources.limits "ephemeral-storage" | default "3Gi" }}}
+    - name: vuln-db
+      persistentVolumeClaim: {claimName: {{ include "yardlock.fullname" . }}-vuln-db}
+  {{- with .Values.worker.nodeSelector }}
+  nodeSelector: {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .Values.worker.tolerations }}
+  tolerations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end -}}

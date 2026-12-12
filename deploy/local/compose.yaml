@@ -72,8 +72,8 @@ services:
     <<: *small
 
   devidp:
-    image: yardlock-devidp:local
-    build: {context: ../.., dockerfile: deploy/local/devidp.Dockerfile}
+    image: yardlock-devidp:${YARDLOCK_LOCAL_TAG:-local}
+    build: {context: ../.., target: devidp}
     environment:
       DEVIDP_CONFIG: /run/secrets/devidp/config.json
     volumes:
@@ -108,7 +108,7 @@ services:
     deploy: {resources: {limits: {memory: 96m}}}
 
   migrate:
-    image: yardlock:local
+    image: yardlock:${YARDLOCK_LOCAL_TAG:-local}
     command: ["migrate"]
     environment:
       YARDLOCK_LOG_LEVEL: info
@@ -125,7 +125,7 @@ services:
     <<: *small
 
   gateway:
-    image: yardlock:local
+    image: yardlock:${YARDLOCK_LOCAL_TAG:-local}
     command: ["serve"]
     # .state/auth.env (optional) adds sign-in providers, e.g. Google: docs/runbooks/google-sign-in.md.
     env_file: [{path: "${YARDLOCK_LOCAL_STATE_DIR:-./.state}/public.env", required: false}, {path: "${YARDLOCK_LOCAL_STATE_DIR:-./.state}/auth.env", required: false}]
@@ -162,7 +162,7 @@ services:
     deploy: {resources: {limits: {memory: 384m}}}
 
   jobs:
-    image: yardlock:local
+    image: yardlock:${YARDLOCK_LOCAL_TAG:-local}
     command: ["worker", "--role=jobs"]
     env_file: [{path: "${YARDLOCK_LOCAL_STATE_DIR:-./.state}/public.env", required: false}]
     environment:
@@ -186,7 +186,7 @@ services:
     deploy: {resources: {limits: {memory: 384m}}}
 
   scan:
-    image: yardlock-scanner:local
+    image: yardlock-scanner:${YARDLOCK_LOCAL_TAG:-local}
     command: ["worker", "--role=scan"]
     environment:
       <<: *common-env
@@ -210,7 +210,7 @@ services:
 
   # One-shot: `make local-anchor` signs the audit chain head; `make local-audit-verify` checks the chain against it.
   audit:
-    image: yardlock:local
+    image: yardlock:${YARDLOCK_LOCAL_TAG:-local}
     command: ["audit", "anchor"]
     profiles: [tools]
     env_file: [{path: "${YARDLOCK_LOCAL_STATE_DIR:-./.state}/public.env", required: false}]
@@ -228,7 +228,7 @@ services:
 
   # Client tools (terraform, npm, crane) on a network that reaches only Caddy; trusts only the local CA.
   clients:
-    image: yardlock-clients:local
+    image: yardlock-clients:${YARDLOCK_LOCAL_TAG:-local}
     build: {context: ., dockerfile: clients.Dockerfile}
     volumes:
       - {type: volume, source: secrets, target: /run/yardlock-ca, read_only: true, volume: {subpath: ca}}
