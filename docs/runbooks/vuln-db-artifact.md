@@ -9,7 +9,8 @@ runs under QEMU. The index digest and each platform manifest digest are signed (
 manifest carries its own SPDX SBOM attestation (a scan of the index would only describe one platform).
 Deploy by index digest; arm64 nodes (for example t4g) pull the right platform automatically.
 
-Verify:
+Verify with cosign 3.x. Signing uses cosign 3 defaults: signatures and SBOM attestations are Sigstore bundles
+stored as OCI referrers, which cosign 2.x does not look for by default. The same applies to the vuln-db artifact below.
 
 ```
 cosign verify \
@@ -57,7 +58,7 @@ image:
 worker:
   vulnDbArtifact:
     enabled: true
-    toolsImage: {repository: <registry>/<tools>, digest: sha256:<digest>}   # sh, tar, oras, cosign
+    toolsImage: {repository: <registry>/<tools>, digest: sha256:<digest>}   # sh, tar, oras, cosign 3.x
     certificateIdentity: https://github.com/<org>/<repo>/.github/workflows/vuln-db.yml@refs/heads/main
     registryAuthSecret: ""   # dockerconfigjson Secret; the package is private, so set it
 ```
