@@ -1,3 +1,4 @@
+# Every environment variable these values map to is described in docs/configuration.md.
 nameOverride: ""
 fullnameOverride: ""
 # "test" marks a throwaway test install; testIdentityProvider refuses to render without it.

@@ -212,6 +212,7 @@ Decided by the owner, 2026-12-12.
 - Code reads 78 `YARDLOCK_*` names, 51 in `internal/config`. 14 appear in no doc: `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_SCOPES`, `OIDC_DISPLAY_NAME`, `POLICY_FILE`, `S3_ENDPOINT`, `LISTEN_ADDR`, `LOG_LEVEL`, `FORMATS`, `SHUTDOWN_TIMEOUT`, `BLOB_FS_ROOT`, `DATABASE_DSN_FILE`, `DATABASE_ROLE_JOBS`.
 - Fix: write `docs/configuration.md` (name, default, required-when, description), generated or test-checked. Add a unit test that fails when a name read in `internal/config` is missing from that doc.
 - Acceptance: the test exists and passes.
+- Done: `docs/configuration.md` lists every variable (default, required-when, which process reads it), grouped by area, linked from `docs/README.md` and the chart's `values.yaml`. `internal/config/configdoc_test.go` fails when a `YARDLOCK_*` name read in `internal/` or `cmd/` (loader keys plus string literals) is missing from the doc, or when the doc lists a name nothing reads.
 
 ### G-UX-4 (P1) Docs written for the agent workflow, not people
 - `docs/decisions.md`:
@@ -230,6 +231,7 @@ Decided by the owner, 2026-12-12.
 - `Command.Summary` (`internal/cli/cli.go:31`) is never printed. There are two dispatch systems: operator commands in a `main.go` switch and client commands in `cli.Commands()`.
 - Fix: one command table with summaries. Group the help into server and client commands, one per line. `yardlock help` and `--help` exit 0.
 - Acceptance: golden test of `yardlock --help`.
+- Done: `cmd/yardlock/main.go` has one command table (operator commands plus `cli.Commands()`), and help prints each usage with its summary, one per line, grouped into server/operator and client commands. `help`, `--help` and `-h` print to stdout and exit 0; no arguments or an unknown command print help to stderr and exit 2. Golden file `cmd/yardlock/testdata/help.golden`.
 
 ### G-UX-6 (P2) Doc comments on the domain layer
 - About 52% of exported top-level identifiers lack a doc comment. The worst packages are `internal/auth` (61), `internal/catalog` (54) and `internal/core` (53, e.g. `core/interfaces.go:18-62`).
