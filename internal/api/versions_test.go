@@ -163,8 +163,8 @@ func TestVersionActions(t *testing.T) {
 			inSandbox: {nil, []string{"staging", "prod", "locked"}}, inStaging: {[]string{"prod"}, []string{"prod", "locked"}}}},
 		"unprotected pipeline": {asPipelineRef("feature/x", false), map[core.ID]want{
 			inSandbox: {nil, []string{"staging", "prod", "locked"}}, inStaging: {nil, []string{"prod", "locked"}}}},
-		"protected pipeline": {asPipelineRef("main", true), map[core.ID]want{
-			inSandbox: {[]string{"staging"}, []string{"staging", "prod", "locked"}}, inStaging: {[]string{"prod"}, []string{"prod", "locked"}}}},
+		"protected pipeline never promotes": {asPipelineRef("main", true), map[core.ID]want{
+			inSandbox: {nil, []string{"staging", "prod", "locked"}}, inStaging: {nil, []string{"prod", "locked"}}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			for _, v := range listVersions(t, e, c.who, "") {

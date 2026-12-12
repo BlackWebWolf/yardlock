@@ -46,6 +46,9 @@ type PipelineInfo struct {
 	Ref            string
 	RefType        string
 	RefProtected   bool
+	// UserLogin and UserEmail name the GitLab user whose action ran the pipeline; empty when the token lacks them.
+	UserLogin string
+	UserEmail string
 }
 
 type JWTConfig struct {
@@ -130,6 +133,8 @@ type gitlabClaims struct {
 	Ref            string `json:"ref"`
 	RefType        string `json:"ref_type"`
 	RefProtected   string `json:"ref_protected"`
+	UserLogin      string `json:"user_login"`
+	UserEmail      string `json:"user_email"`
 }
 
 func (v *JWTVerifier) Verify(ctx context.Context, raw string) (core.Principal, PipelineInfo, error) {
@@ -167,7 +172,7 @@ func (v *JWTVerifier) Verify(ctx context.Context, raw string) (core.Principal, P
 	return p, PipelineInfo{
 		ProjectID: c.ProjectID, ProjectPath: c.ProjectPath, PipelineID: c.PipelineID,
 		PipelineSource: c.PipelineSource, JobID: c.JobID, Ref: c.Ref, RefType: c.RefType,
-		RefProtected: c.RefProtected == "true",
+		RefProtected: c.RefProtected == "true", UserLogin: c.UserLogin, UserEmail: c.UserEmail,
 	}, nil
 }
 

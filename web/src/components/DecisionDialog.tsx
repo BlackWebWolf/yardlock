@@ -98,7 +98,8 @@ export function DecisionDialog({ requestId, itemId, intent, onClose, onDecided, 
           }}
         >
           <p className="muted">
-            Request #{req.id} by {req.requester.display ?? req.requester.subject} for feeds <FeedTags feeds={req.feeds} />{' '}
+            Request #{req.id} by {req.requester.display ?? req.requester.subject} {item.feed ? 'for the' : 'for feeds'} <FeedTags feeds={item.feed ? [item.feed] : req.feeds} />{' '}
+            {item.feed && req.target && item.feed !== req.target && <>step (target {req.target}){' '}</>}
             <span className="nowrap">opened {fmtDate(req.created_at)}</span>
           </p>
           {req.kind === 'break_glass' && (

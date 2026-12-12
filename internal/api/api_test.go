@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ var (
 	alice = core.Principal{Subject: "oidc:alice", Display: "Alice", Groups: []string{"prod-approvers"}}
 	bob   = core.Principal{Subject: "oidc:bob", Display: "Bob"}
 	carol = core.Principal{Subject: "oidc:carol", Display: "Carol", Groups: []string{"prod-approvers", "staging-approvers"}}
+	sam   = core.Principal{Subject: "oidc:sam", Display: "Sam", Groups: []string{"sandbox-approvers"}}
 )
 
 type fixture struct {
@@ -36,6 +38,7 @@ type reqOut struct {
 	ID             int64    `json:"id"`
 	Status         string   `json:"status"`
 	Feeds          []string `json:"feeds"`
+	Target         *string  `json:"target"`
 	OutcomeSummary struct {
 		State    string `json:"state"`
 		Total    int    `json:"total"`
@@ -44,12 +47,21 @@ type reqOut struct {
 		Pending  int    `json:"pending"`
 	} `json:"outcome_summary"`
 	Items []struct {
-		ID      int64  `json:"id"`
-		Status  string `json:"status"`
+		ID      int64   `json:"id"`
+		Status  string  `json:"status"`
+		Feed    *string `json:"feed"`
 		Version struct {
+			ID    int64  `json:"id"`
 			State string `json:"state"`
 		} `json:"version"`
 	} `json:"items"`
+	Chains []struct {
+		VersionID int64 `json:"version_id"`
+		Steps     []struct {
+			Feed  string `json:"feed"`
+			State string `json:"state"`
+		} `json:"steps"`
+	} `json:"chains"`
 	Decisions []struct {
 		Kind string `json:"kind"`
 	} `json:"decisions"`
@@ -69,6 +81,21 @@ func (f *fixture) create(t *testing.T, feeds []string, names ...string) reqOut {
 	}
 	var out reqOut
 	res.json(t, &out)
+	return out
+}
+
+// createLegacy stores a request decided in all its feeds at once, as filed before promotion chains.
+func (f *fixture) createLegacy(t *testing.T, feeds []string, names ...string) reqOut {
+	t.Helper()
+	req := core.Request{Requester: alice, Reason: "need it", Feeds: feeds}
+	for _, n := range names {
+		id := f.cat.addVersion(n, core.StateNeedsReview)
+		req.Items = append(req.Items, core.RequestItem{VersionID: id, Key: core.VersionKey{Ref: f.cat.versions[id].Ref, Version: n}})
+	}
+	created, err := f.cat.CreateRequest(t.Context(), req)
+	noErr(t, err)
+	var out reqOut
+	f.env.do(asUser(bob), "GET", "/requests/"+itoa(int64(created.ID)), nil).json(t, &out)
 	return out
 }
 
@@ -122,8 +149,11 @@ func TestCreateValidation(t *testing.T) {
 		want int
 	}{
 		{"no items", map[string]any{"items": []any{}, "feeds": []string{"prod"}}, 400},
-		{"no feeds", map[string]any{"items": []any{ref("1.0.0")}, "feeds": []string{}}, 400},
+		{"no feeds, several chains", map[string]any{"items": []any{ref("1.0.0")}, "feeds": []string{}}, 400},
 		{"unknown feed", map[string]any{"items": []any{ref("1.0.0")}, "feeds": []string{"nope"}}, 400},
+		{"unknown target", map[string]any{"items": []any{ref("1.0.0")}, "target": "nope"}, 400},
+		{"feeds on two chains", map[string]any{"items": []any{ref("1.0.0")}, "feeds": []string{"prod", "locked"}}, 400},
+		{"feed after the target", map[string]any{"items": []any{ref("1.0.0")}, "feeds": []string{"prod"}, "target": "staging"}, 400},
 		{"bad format", map[string]any{"items": []any{map[string]string{"format": "cobol", "package": "p", "version": "1"}}, "feeds": []string{"prod"}}, 400},
 		{"duplicate item", map[string]any{"items": []any{ref("1.0.0"), ref("1.0.0")}, "feeds": []string{"prod"}}, 400},
 		{"unknown version", map[string]any{"items": []any{ref("9.9.9")}, "feeds": []string{"prod"}}, 404},
@@ -158,6 +188,94 @@ func TestPipelineMayCreateRequest(t *testing.T) {
 	}
 }
 
+// A request targets the end of the chain its feeds lie on and is decided feed by feed.
+func TestCreateResolvesChainTarget(t *testing.T) {
+	f := newFixture(t)
+	for _, c := range []struct {
+		body   map[string]any
+		target string
+		feeds  []string
+		first  string
+	}{
+		{map[string]any{"feeds": []string{"prod"}}, "prod", []string{"sandbox", "staging", "prod"}, "sandbox"},
+		{map[string]any{"feeds": []string{"sandbox"}}, "prod", []string{"sandbox", "staging", "prod"}, "sandbox"},
+		{map[string]any{"feeds": []string{"staging", "prod"}}, "prod", []string{"sandbox", "staging", "prod"}, "sandbox"},
+		{map[string]any{"target": "staging"}, "staging", []string{"sandbox", "staging"}, "sandbox"},
+		{map[string]any{"feeds": []string{"sandbox"}, "target": "sandbox"}, "sandbox", []string{"sandbox"}, "sandbox"},
+		{map[string]any{"feeds": []string{"locked"}}, "locked", []string{"locked"}, "locked"},
+	} {
+		name := "v" + itoa(int64(len(f.cat.versions)+1))
+		f.cat.addVersion(name, core.StateDiscovered)
+		body := map[string]any{"items": []any{ref(name)}, "reason": "r"}
+		for k, v := range c.body {
+			body[k] = v
+		}
+		res := f.env.do(asUser(alice), "POST", "/requests", body)
+		var out reqOut
+		res.json(t, &out)
+		if res.status != 201 || out.Target == nil || *out.Target != c.target || !slices.Equal(out.Feeds, c.feeds) ||
+			out.Items[0].Feed == nil || *out.Items[0].Feed != c.first {
+			t.Fatalf("%v: %d %s", c.body, res.status, res.body)
+		}
+	}
+	// A version already approved in sandbox starts in staging.
+	id := f.cat.addVersion("in-sandbox", core.StateApproved)
+	f.cat.approvals[[2]core.ID{1, id}] = true
+	var out reqOut
+	f.env.do(asUser(alice), "POST", "/requests", map[string]any{"items": []any{ref("in-sandbox")}, "feeds": []string{"prod"}}).json(t, &out)
+	if *out.Items[0].Feed != "staging" || out.Chains[0].Steps[0].State != "approved" || out.Chains[0].Steps[1].State != "evaluating" ||
+		out.Chains[0].Steps[2].State != "waiting" {
+		t.Fatalf("already in sandbox: %+v", out)
+	}
+}
+
+// Each step is decided by that feed's approvers, never by the requester or a pipeline, and only once the
+// feed before it approved; the request completes after the target feed.
+func TestChainDecidedFeedByFeed(t *testing.T) {
+	f := newFixture(t)
+	r := f.create(t, []string{"prod"}, "1.0.0")
+	approve := map[string]any{"kind": "approve", "reason": "ok"}
+	if res := decide(f, asUser(carol), r.ID, approve); res.status != 403 || errCode(t, res) != "forbidden" {
+		t.Fatalf("staging/prod approver on the sandbox step: %d %s", res.status, res.body)
+	}
+	if res := decide(f, asUser(carol), r.ID, map[string]any{"kind": "approve", "reason": "ok", "feeds": []string{"prod"}}); res.status != 409 {
+		t.Fatalf("prod before sandbox: %d %s", res.status, res.body)
+	}
+	if res := decide(f, asUser(carol), r.ID, map[string]any{"kind": "approve", "reason": "ok", "item_ids": []int64{r.Items[0].ID},
+		"feeds": []string{"prod"}}); res.status != 403 {
+		t.Fatalf("sandbox item named with prod scope: %d %s", res.status, res.body)
+	}
+	if res := decide(f, asPipeline("77"), r.ID, approve); res.status != 403 {
+		t.Fatalf("pipeline: %d", res.status)
+	}
+	for i, step := range []struct {
+		who  caller
+		feed string
+	}{{asUser(sam), "sandbox"}, {asUser(carol), "staging"}, {asUser(carol), "prod"}} {
+		if res := decide(f, asUser(alice), r.ID, approve); res.status != 403 || errCode(t, res) != "self_approval" {
+			t.Fatalf("requester on %s: %d %s", step.feed, res.status, res.body)
+		}
+		res := decide(f, step.who, r.ID, approve)
+		var out reqOut
+		res.json(t, &out)
+		if res.status != 200 || len(out.Items) != min(i+2, 3) || *out.Items[i].Feed != step.feed || out.Items[i].Status != "approved" {
+			t.Fatalf("%s step: %d %s", step.feed, res.status, res.body)
+		}
+		last := step.feed == "prod"
+		if (out.Status == "decided") != last || (len(f.hook.completed) == 1) != last {
+			t.Fatalf("after %s: status %s completed %d", step.feed, out.Status, len(f.hook.completed))
+		}
+		if !last && (out.OutcomeSummary.Pending != 1 || out.OutcomeSummary.Total != 1 || out.Chains[0].Steps[i+1].State != "evaluating") {
+			t.Fatalf("after %s: %+v", step.feed, out)
+		}
+	}
+	for _, d := range f.hook.decisions {
+		if len(d.Decision.Feeds) != 1 {
+			t.Fatalf("a step approved %v", d.Decision.Feeds)
+		}
+	}
+}
+
 func decide(f *fixture, who caller, id int64, body map[string]any) result {
 	return f.env.do(who, "POST", "/requests/"+itoa(id)+"/decision", body)
 }
@@ -183,7 +301,7 @@ func TestDecideAuthzMatrix(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFixture(t)
-			r := f.create(t, c.feeds, "1.0.0")
+			r := f.createLegacy(t, c.feeds, "1.0.0")
 			res := decide(f, c.who, r.ID, approve)
 			if res.status != c.wantCode {
 				t.Fatalf("status %d want %d: %s", res.status, c.wantCode, res.body)
@@ -212,7 +330,7 @@ func TestDecideAuthzMatrix(t *testing.T) {
 // A promotion review is filed by the system; whoever asked for the version upstream still cannot decide it.
 func TestDecideRefusesOriginRequester(t *testing.T) {
 	f := newFixture(t)
-	r := f.create(t, []string{"prod"}, "1.0.0")
+	r := f.createLegacy(t, []string{"prod"}, "1.0.0")
 	f.cat.mu.Lock()
 	req := f.cat.requests[core.ID(r.ID)]
 	req.Requester = core.SystemPrincipal
@@ -245,7 +363,7 @@ func TestDecideCSRF(t *testing.T) {
 
 func TestBatchRejectOneApproveOthers(t *testing.T) {
 	f := newFixture(t)
-	r := f.create(t, []string{"staging", "prod"}, "1.0.0", "1.1.0", "1.2.0")
+	r := f.createLegacy(t, []string{"prod", "staging"}, "1.0.0", "1.1.0", "1.2.0")
 	expiry := t0.Add(48 * time.Hour)
 
 	res := decide(f, asUser(carol), r.ID, map[string]any{"kind": "reject", "item_ids": []int64{r.Items[1].ID}, "reason": "typosquat"})
@@ -296,7 +414,7 @@ func TestBatchRejectOneApproveOthers(t *testing.T) {
 
 func TestDecideConflictsAndValidation(t *testing.T) {
 	f := newFixture(t)
-	r := f.create(t, []string{"prod"}, "1.0.0", "1.1.0")
+	r := f.createLegacy(t, []string{"prod"}, "1.0.0", "1.1.0")
 	f.cat.versions[2].State = core.StateQuarantined
 	if res := decide(f, asUser(carol), r.ID, map[string]any{"kind": "approve", "reason": "ok"}); res.status != 409 {
 		t.Fatalf("quarantined item: %d %s", res.status, res.body)
@@ -337,12 +455,12 @@ func TestDecideConflictsAndValidation(t *testing.T) {
 
 func TestApproveAlreadyApprovedVersionAddsFeed(t *testing.T) {
 	f := newFixture(t)
-	r := f.create(t, []string{"prod"}, "1.0.0")
+	r := f.createLegacy(t, []string{"prod"}, "1.0.0")
 	f.cat.versions[1].State = core.StateApproved
 	if res := decide(f, asUser(carol), r.ID, map[string]any{"kind": "approve", "reason": "ok"}); res.status != 200 {
 		t.Fatalf("approve into extra feed: %d %s", res.status, res.body)
 	}
-	r2 := f.create(t, []string{"prod"}, "2.0.0")
+	r2 := f.createLegacy(t, []string{"prod"}, "2.0.0")
 	f.cat.versions[2].State = core.StateApproved
 	if res := decide(f, asUser(carol), r2.ID, map[string]any{"kind": "reject", "reason": "no"}); res.status != 409 {
 		t.Fatalf("reject approved version: %d", res.status)
@@ -362,8 +480,11 @@ func TestPromote(t *testing.T) {
 	if res := f.env.do(asUser(bob), "POST", path, body); res.status != 403 {
 		t.Fatalf("non-member: %d", res.status)
 	}
-	if res := f.env.do(asPipeline("77"), "POST", path, map[string]any{"feed": "locked"}); res.status != 403 {
+	if res := f.env.do(asUser(core.Principal{Subject: "oidc:eve", Groups: []string{"prod-approvers", ""}}), "POST", path, map[string]any{"feed": "locked"}); res.status != 403 {
 		t.Fatalf("empty approver groups: %d", res.status)
+	}
+	if res := f.env.do(asPipeline("77"), "POST", path, body); res.status != 403 || errCode(t, res) != "forbidden" {
+		t.Fatalf("pipeline promote: %d %s", res.status, res.body)
 	}
 	if res := f.env.do(asUser(carol), "POST", path, map[string]any{"feed": "sandbox"}); res.status != 403 {
 		t.Fatalf("sandbox approvers missing: %d", res.status)

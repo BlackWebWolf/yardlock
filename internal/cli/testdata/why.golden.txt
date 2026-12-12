@@ -12,7 +12,8 @@ Feed staging: pending (request 101)
 
 Feed sandbox: requestable
   Not approved in this feed, so the feed does not list it.
-  Request it: yardlock request pkg npm left-pad 1.3.0 --feed sandbox --reason TEXT
+  Request it: yardlock request pkg npm left-pad 1.3.0 --target sandbox --reason TEXT
+              (it is decided feed by feed along the promotion chain up to that feed)
   or open:    http://SERVER/requests/new?feed=sandbox&format=npm&package=left-pad&version=1.3.0
 
 $ yardlock why npm never-seen 1.0.0 --feed prod
@@ -21,7 +22,8 @@ Version: not in the catalog yet (never requested or fetched)
 
 Feed prod: unknown
   Not approved in this feed, so the feed does not list it.
-  Request it: yardlock request pkg npm never-seen 1.0.0 --feed prod --reason TEXT
+  Request it: yardlock request pkg npm never-seen 1.0.0 --target prod --reason TEXT
+              (it is decided feed by feed along the promotion chain up to that feed)
   or open:    http://SERVER/requests/new?feed=prod&format=npm&package=never-seen&version=1.0.0
 
 $ yardlock why npm event-stream 3.3.6 --feed prod

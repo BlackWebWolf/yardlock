@@ -68,9 +68,10 @@ func (p *Pipeline) HandleEvaluate(ctx context.Context, j core.Job) error {
 func (p *Pipeline) evaluate(ctx context.Context, req core.Request, item core.RequestItem, v core.Version, verdicts []core.ScanVerdict) error {
 	st := p.cfg.Store
 	now := p.now()
-	feeds := make([]core.Feed, 0, len(req.Feeds))
-	approved := make(map[string][]core.Version, len(req.Feeds))
-	for _, name := range req.Feeds {
+	names := req.ItemFeeds(item)
+	feeds := make([]core.Feed, 0, len(names))
+	approved := make(map[string][]core.Version, len(names))
+	for _, name := range names {
 		f, err := st.GetFeed(ctx, name)
 		if err != nil {
 			return err
@@ -114,7 +115,7 @@ func (p *Pipeline) apply(ctx context.Context, req core.Request, item core.Reques
 			merged.ExpiresAt = o.ExpiresAt
 		}
 	}
-	missing := core.RequiredMissing(p.cfg.Policy, v.Ref.Format, req.Feeds, verdicts)
+	missing := core.RequiredMissing(p.cfg.Policy, v.Ref.Format, req.ItemFeeds(item), verdicts)
 	switch {
 	case merged.Until != nil:
 		merged.Kind = core.OutcomeHold
@@ -159,15 +160,19 @@ func (p *Pipeline) apply(ctx context.Context, req core.Request, item core.Reques
 			return err
 		}
 	}
+	subject := fmt.Sprintf("Review needed: %s@%s", v.Ref, v.Name)
+	if item.Feed != "" {
+		subject += " in " + item.Feed
+	}
 	p.notify(ctx, core.Notification{Kind: core.NotifyNeedsReview, RequestID: req.ID, VersionID: v.ID,
-		Subject: fmt.Sprintf("Review needed: %s@%s", v.Ref, v.Name), Body: strings.Join(merged.Reasons, "; ")})
+		Subject: subject, Body: strings.Join(merged.Reasons, "; ")})
 	return nil
 }
 
 // decide records a system decision atomically (Store.AutoDecide); an already decided item is done.
 func (p *Pipeline) decide(ctx context.Context, req core.Request, item core.RequestItem, v core.Version, kind core.DecisionKind, o core.Outcome, reason string) error {
 	in := core.DecideInput{RequestID: req.ID, ItemIDs: []core.ID{item.ID}, Kind: kind, Decider: core.SystemPrincipal,
-		Feeds: req.Feeds, Reason: reason, At: p.now()}
+		Feeds: req.ItemFeeds(item), Reason: reason, At: p.now()}
 	if kind == core.DecisionApprove {
 		in.ExpiresAt = o.ExpiresAt
 	}

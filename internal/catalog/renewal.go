@@ -90,7 +90,7 @@ func (c *Catalog) FileRenewals(ctx context.Context, feed string, window time.Dur
 		var added []int64
 		for _, d := range dues {
 			tag, err := tx.Exec(ctx, `INSERT INTO request_items (request_id, version_id, outcome, outcome_reasons, outcome_rule_ids, evaluated_at)
-				VALUES ($1, $2, 'needs_review', $3, '{renewal}', $4) ON CONFLICT (request_id, version_id) DO NOTHING`,
+				VALUES ($1, $2, 'needs_review', $3, '{renewal}', $4) ON CONFLICT DO NOTHING`,
 				res.RequestID, d.id, []string{"approval expires " + d.expires.UTC().Format(time.RFC3339)}, now)
 			if err != nil {
 				return err

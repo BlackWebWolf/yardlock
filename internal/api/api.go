@@ -369,7 +369,7 @@ func ciContext(r *http.Request) *core.CIContext {
 		return nil
 	}
 	return &core.CIContext{ProjectPath: info.ProjectPath, PipelineID: info.PipelineID, JobID: info.JobID,
-		Ref: info.Ref, RefType: info.RefType, RefProtected: info.RefProtected}
+		Ref: info.Ref, RefType: info.RefType, RefProtected: info.RefProtected, UserLogin: info.UserLogin, UserEmail: info.UserEmail}
 }
 
 // requireApprover fails closed: a feed with no approver groups admits nobody.

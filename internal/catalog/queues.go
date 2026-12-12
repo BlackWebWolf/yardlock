@@ -35,11 +35,15 @@ func (c *Catalog) OpenRequestsForVersion(ctx context.Context, versionID core.ID)
 
 // QueueQuery selects undecided request items for an approver.
 type QueueQuery struct {
-	// Feeds are the feeds the caller approves; only requests whose every target feed is among them qualify.
+	// Feeds are the feeds the caller approves; a chain step qualifies when its feed is among them, any other item
+	// when every target feed of its request is.
 	Feeds []string
 	// ExcludeRequester hides the requests this subject asked for, directly or upstream of a promotion.
 	ExcludeRequester string
-	Page             core.Page
+	// ExcludeEmails also hides requests whose origin requesters name a verified email of ExcludeRequester's
+	// identities (a pipeline's triggering user); only the gateway role may read identities.
+	ExcludeEmails bool
+	Page          core.Page
 }
 
 // QueueEntry is one pending item together with the header of its request (Request.Items is empty).
@@ -60,13 +64,15 @@ func (c *Catalog) ApprovalQueue(ctx context.Context, q QueueQuery) ([]QueueEntry
 	limit := pageLimit(q.Page)
 	rows, err := c.pool.Query(ctx, `
 		SELECT r.id, r.requester, r.requester_display, r.reason, r.feeds, r.status, r.kind, r.expires_at, r.created_at, r.updated_at,
-		       i.id, i.version_id, p.format, p.name, v.version, i.status,
-		       i.outcome, i.outcome_until, i.outcome_reasons, i.outcome_rule_ids, i.outcome_expires_at
+		       COALESCE(r.target_feed, ''), i.id, i.version_id, p.format, p.name, v.version, i.status,
+		       i.outcome, i.outcome_until, i.outcome_reasons, i.outcome_rule_ids, i.outcome_expires_at, COALESCE(i.feed, '')
 		FROM request_items i JOIN requests r ON r.id = i.request_id
 		     JOIN versions v ON v.id = i.version_id JOIN packages p ON p.id = v.package_id
 		WHERE r.status = 'needs_review' AND i.status = 'pending' AND r.requester <> $1 AND NOT $1 = ANY(r.origin_requesters)
-		  AND r.feeds <@ $2::text[] AND (NOT $3 OR i.id > $4)
-		ORDER BY i.id LIMIT $5`, q.ExcludeRequester, q.Feeds, hasAfter, after, limit+1)
+		  AND (i.feed IS NULL AND r.feeds <@ $2::text[] OR i.feed = ANY($2)) AND (NOT $3 OR i.id > $4)
+		  AND NOT EXISTS (SELECT 1 FROM user_identities u WHERE $6 AND u.subject = $1 AND u.email_verified AND u.email <> ''
+		      AND 'email:' || u.email = ANY(r.origin_requesters))
+		ORDER BY i.id LIMIT $5`, q.ExcludeRequester, q.Feeds, hasAfter, after, limit+1, q.ExcludeEmails)
 	if err != nil {
 		return nil, "", mapErr(err)
 	}
@@ -77,8 +83,8 @@ func (c *Catalog) ApprovalQueue(ctx context.Context, q QueueQuery) ([]QueueEntry
 		var reasons, ruleIDs []string
 		r, it := &e.Request, &e.Item
 		err = row.Scan(&r.ID, &r.Requester.Subject, &r.Requester.Display, &r.Reason, &r.Feeds, &rstatus, &rkind, &r.ExpiresAt,
-			&r.CreatedAt, &r.UpdatedAt, &it.ID, &it.VersionID, &format, &it.Key.Ref.Name, &it.Key.Version, &istatus,
-			&outcome, &until, &reasons, &ruleIDs, &expires)
+			&r.CreatedAt, &r.UpdatedAt, &r.Target, &it.ID, &it.VersionID, &format, &it.Key.Ref.Name, &it.Key.Version, &istatus,
+			&outcome, &until, &reasons, &ruleIDs, &expires, &it.Feed)
 		r.Status, r.Kind = core.RequestStatus(rstatus), core.RequestKind(rkind)
 		it.RequestID, it.Key.Ref.Format, it.Status = r.ID, core.Format(format), core.ItemStatus(istatus)
 		if outcome != nil {

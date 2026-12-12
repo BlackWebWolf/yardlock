@@ -718,7 +718,10 @@ paths:
     post:
       tags: [requests]
       operationId: decideRequest
-      description: Approve or reject items. The requester cannot decide their own request (403, code self_approval).
+      description: >-
+        Approve or reject items. The requester cannot decide their own request (403, code self_approval), nor can the
+        origin requesters (who asked for the version upstream, or triggered the pipeline that asked); pipelines never
+        decide (403). Approving a chain step approves the version into that feed only and files the next step.
       parameters:
         - $ref: '#/components/parameters/CSRF'
       requestBody:
@@ -900,8 +903,9 @@ paths:
         or reject) nothing is approved: the version becomes a pending item of a new request in the
         target feed, filed by the caller, and the request is returned (202); an open one is reused.
         409 code not_approved if the source approval is missing. Promotion does not wait for the
-        version's blobs to be copied to the approved zone; serving in every feed does. A pipeline promoting into a feed
-        with require_protected_ref needs a protected ref (403 code protected_ref_required).
+        version's blobs to be copied to the approved zone; serving in every feed does. A pending chain step of the
+        version in the target feed is the review request reused, and a promotion settles it (its request advances to
+        the next feed). Pipelines cannot promote (403): CI only asks.
       parameters:
         - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
         - $ref: '#/components/parameters/CSRF'
@@ -935,9 +939,10 @@ paths:
       tags: [approvals]
       operationId: approvalQueue
       description: >-
-        Undecided items of requests in needs_review whose every target feed the caller approves
-        (Me.approver_feeds), oldest item first. The caller's own requests are never listed. Callers who
-        approve no feed, and pipelines, get an empty list.
+        Undecided items of requests in needs_review that the caller may decide (Me.approver_feeds): a chain step
+        in one of those feeds, or an item of an older request whose every target feed is among them; oldest item
+        first. The caller's own requests, and those whose pipeline the caller triggered (verified email), are never
+        listed. Callers who approve no feed, and pipelines, get an empty list.
       parameters:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
@@ -1777,10 +1782,24 @@ components:
 
     CreateRequest:
       type: object
-      required: [items, feeds]
+      required: [items]
       properties:
         items: { type: array, minItems: 1, maxItems: 500, items: { $ref: '#/components/schemas/VersionRef' } }
-        feeds: { type: array, minItems: 1, items: { type: string }, description: Target feeds shared by all items. }
+        feeds:
+          type: array
+          items: { type: string }
+          description: >-
+            Feeds the request is about; they pick the promotion chain. Without `target` the request targets the end of
+            the chain the deepest of them leads to (normally prod); they must all lie on one chain. A fork in the
+            chain, or several chains with no feeds named, need an explicit `target` (400).
+        target:
+          type: string
+          description: >-
+            Last feed the versions should reach. The request is decided in the head of its promotes_from chain first
+            (or the first feed of the chain the version is not yet approved in) and advances feed by feed: each feed's
+            policy (release-age gate, scans, auto-approve rules) and approvers decide its step, and no feed is skipped.
+            Use it for the rare staging-only (or sandbox-only) packages. A pipeline from an unprotected ref may only
+            target a chain without require_protected_ref feeds (403 protected_ref_required).
         reason: { type: string, maxLength: 4000, description: Required (non-blank) for kind break_glass. }
         kind: { $ref: '#/components/schemas/RequestKind' }
         expires_at:
@@ -1802,13 +1821,39 @@ components:
 
     RequestItem:
       type: object
-      description: Decided individually; rejecting one item does not block the others.
+      description: >-
+        Decided individually; rejecting one item does not block the others. In a request with a `target` there is one
+        item per version and chain step (`feed`); the next step's item appears when the previous feed approves.
       required: [id, version, status]
       properties:
         id: { type: integer, format: int64 }
         status: { type: string, enum: [pending, approved, rejected] }
+        feed: { type: [string, 'null'], description: The chain step this item decides; null = every feed of the request (requests filed before promotion chains). }
         version: { $ref: '#/components/schemas/Version' }
         outcome: { oneOf: [ { $ref: '#/components/schemas/Outcome' }, { type: 'null' } ] }
+
+    ChainStep:
+      type: object
+      required: [feed, state, item_id, until, approver_groups]
+      properties:
+        feed: { type: string }
+        state:
+          type: string
+          enum: [approved, evaluating, held, in_review, rejected, waiting, stopped]
+          description: >-
+            approved (also when the version was approved there before the request), evaluating (policy runs), held (the
+            release-age gate holds it until `until`), in_review (waiting for this feed's approvers), rejected, waiting
+            (an earlier feed has not approved yet) or stopped (an earlier feed rejected it).
+        item_id: { type: [integer, 'null'], format: int64 }
+        until: { type: [string, 'null'], format: date-time }
+        approver_groups: { type: array, items: { type: string } }
+
+    RequestChain:
+      type: object
+      required: [version_id, steps]
+      properties:
+        version_id: { type: integer, format: int64 }
+        steps: { type: array, items: { $ref: '#/components/schemas/ChainStep' } }
 
     RequestOutcome:
       type: string
@@ -1840,7 +1885,9 @@ components:
         id: { type: integer, format: int64 }
         requester: { $ref: '#/components/schemas/Principal' }
         reason: { type: string }
-        feeds: { type: array, items: { type: string }, description: Target feeds shared by all items. }
+        feeds: { type: array, items: { type: string }, description: "With a target: the promotion chain from its head to the target. Without (older requests): target feeds shared by all items." }
+        target: { type: [string, 'null'], description: Last feed of the chain; null for requests filed before promotion chains. }
+        chains: { type: array, items: { $ref: '#/components/schemas/RequestChain' }, description: "Per version, where it stands in each feed of the chain; only with a target." }
         status: { $ref: '#/components/schemas/RequestStatus' }
         outcome_summary: { $ref: '#/components/schemas/OutcomeSummary' }
         kind: { $ref: '#/components/schemas/RequestKind' }
@@ -1876,7 +1923,8 @@ components:
         requester: { $ref: '#/components/schemas/Principal' }
         kind: { $ref: '#/components/schemas/RequestKind' }
         reason: { type: string }
-        feeds: { type: array, items: { type: string } }
+        feeds: { type: array, items: { type: string }, description: Feeds a decision on this item approves (its chain step). }
+        target: { type: [string, 'null'] }
         expires_at: { type: [string, 'null'], format: date-time }
         created_at: { type: string, format: date-time }
         item: { $ref: '#/components/schemas/RequestItem' }
@@ -1966,7 +2014,9 @@ components:
         feeds:
           type: array
           items: { type: string }
-          description: Subset of the request's feeds; omitted = all.
+          description: >-
+            Subset of the request's feeds; omitted = all. In a request with a target each item approves only its own
+            chain step, so this picks the steps to decide (without item_ids: every pending step in these feeds).
         expires_at: { type: [string, 'null'], format: date-time, description: "Explicit global expiry; default = earliest default TTL of the decided feeds." }
         reason: { type: string, minLength: 1 }
 
@@ -1982,7 +2032,7 @@ components:
         promotion_mode: { type: string, enum: [manual, auto] }
         promotion_min_age_seconds: { type: integer, format: int64, description: For auto promotion. }
         approver_groups: { type: array, items: { type: string }, description: Groups allowed to approve or promote into this feed; empty = nobody. }
-        require_protected_ref: { type: boolean, description: "Pipelines may promote into this feed, or file seed/break_glass requests for it, only from a protected ref (GitLab ref_protected=true); normal requests and people are unaffected." }
+        require_protected_ref: { type: boolean, description: "Pipelines may file requests whose chain includes this feed only from a protected ref (GitLab ref_protected=true); people are unaffected. Pipelines never promote or decide." }
         created_at: { type: string, format: date-time }
 
     AuditEvent:

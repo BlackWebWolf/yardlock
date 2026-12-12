@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -14,6 +15,11 @@ import (
 )
 
 func asPipelineRef(ref string, protected bool) caller {
+	return asPipelineUser(ref, protected, "")
+}
+
+// asPipelineUser is a pipeline whose job token names the GitLab user who triggered it.
+func asPipelineUser(ref string, protected bool, email string) caller {
 	return func(e *env, r *http.Request) {
 		sig, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: e.key},
 			(&jose.SignerOptions{}).WithType("JWT").WithHeader("kid", "k1"))
@@ -22,9 +28,13 @@ func asPipelineRef(ref string, protected bool) caller {
 		if protected {
 			p = "true"
 		}
-		raw, err := jwt.Signed(sig).Claims(map[string]any{"iss": e.issuer, "sub": "job", "aud": "yardlock",
+		claims := map[string]any{"iss": e.issuer, "sub": "job", "aud": "yardlock",
 			"exp": time.Now().Add(time.Minute).Unix(), "project_id": "77", "project_path": "acme/app",
-			"ref": ref, "ref_type": "branch", "ref_protected": p, "pipeline_id": "9", "job_id": "10"}).Serialize()
+			"ref": ref, "ref_type": "branch", "ref_protected": p, "pipeline_id": "9", "job_id": "10"}
+		if email != "" {
+			claims["user_email"], claims["user_login"] = email, "dev"
+		}
+		raw, err := jwt.Signed(sig).Claims(claims).Serialize()
 		noErr(e.t, err)
 		r.Header.Set("Authorization", "Bearer "+raw)
 	}
@@ -44,6 +54,9 @@ func TestPipelineProtectedRefFeeds(t *testing.T) {
 	create := func(who caller, feed, kind string) result {
 		return e.do(who, "POST", "/requests", map[string]any{"items": []any{ref("1.0.0")}, "feeds": []string{feed}, "kind": kind, "reason": "r"})
 	}
+	createFor := func(who caller, target string) result {
+		return e.do(who, "POST", "/requests", map[string]any{"items": []any{ref("1.0.0")}, "target": target, "reason": "r"})
+	}
 
 	if res := create(asPipelineRef("feature/x", false), "prod", "break_glass"); res.status != 403 || errCode(t, res) != "protected_ref_required" {
 		t.Fatalf("unprotected break_glass into prod: %d %s", res.status, res.body)
@@ -51,10 +64,17 @@ func TestPipelineProtectedRefFeeds(t *testing.T) {
 	if res := create(asPipeline("77"), "staging", "seed"); res.status != 403 || errCode(t, res) != "protected_ref_required" {
 		t.Fatalf("token without ref_protected: %d %s", res.status, res.body)
 	}
-	if res := create(asPipelineRef("feature/x", false), "prod", "normal"); res.status != 201 {
+	if res := create(asPipelineRef("feature/x", false), "prod", "normal"); res.status != 403 || errCode(t, res) != "protected_ref_required" {
 		t.Fatalf("unprotected normal request into prod: %d %s", res.status, res.body)
 	}
-	if res := create(asPipelineRef("feature/x", false), "sandbox", "break_glass"); res.status != 201 {
+	// sandbox leads to prod, so an MR pipeline has to name the sandbox-only target
+	if res := create(asPipelineRef("feature/x", false), "sandbox", "normal"); res.status != 403 {
+		t.Fatalf("unprotected ref, sandbox chain to prod: %d %s", res.status, res.body)
+	}
+	if res := createFor(asPipelineRef("feature/x", false), "staging"); res.status != 403 {
+		t.Fatalf("unprotected ref, staging target: %d %s", res.status, res.body)
+	}
+	if res := createFor(asPipelineRef("feature/x", false), "sandbox"); res.status != 201 {
 		t.Fatalf("unprotected ref into sandbox: %d %s", res.status, res.body)
 	}
 	if res := create(asPipelineRef("main", true), "prod", "seed"); res.status != 201 {
@@ -67,16 +87,28 @@ func TestPipelineProtectedRefFeeds(t *testing.T) {
 	id := cat.addVersion("2.0.0", core.StateApproved)
 	cat.approvals[[2]core.ID{1, id}] = true
 	path := "/versions/" + itoa(int64(id)) + "/promote"
-	if res := e.do(asPipelineRef("feature/x", false), "POST", path, map[string]any{"feed": "staging"}); res.status != 403 ||
-		errCode(t, res) != "protected_ref_required" || cat.approvals[[2]core.ID{2, id}] {
-		t.Fatalf("unprotected promote: %d %s", res.status, res.body)
+	// CI only asks: no pipeline promotes or decides, protected ref or not.
+	for _, who := range []caller{asPipelineRef("feature/x", false), asPipelineRef("main", true)} {
+		if res := e.do(who, "POST", path, map[string]any{"feed": "staging"}); res.status != 403 || errCode(t, res) != "forbidden" ||
+			cat.approvals[[2]core.ID{2, id}] {
+			t.Fatalf("pipeline promote: %d %s", res.status, res.body)
+		}
 	}
-	if res := e.do(asPipelineRef("main", true), "POST", path, map[string]any{"feed": "staging"}); res.status != 200 {
-		t.Fatalf("protected promote: %d %s", res.status, res.body)
+	if res := e.do(asPipelineRef("main", true), "POST", "/requests/101/decision", map[string]any{"kind": "approve", "reason": "ok"}); res.status != 403 {
+		t.Fatalf("pipeline decide: %d %s", res.status, res.body)
 	}
-	d := hook.decisions[len(hook.decisions)-1].Decision
-	if d.CI == nil || d.CI.Ref != "main" || !d.CI.RefProtected || d.CI.ProjectPath != "acme/app" || d.CI.JobID != "10" {
-		t.Fatalf("decision CI = %+v", d.CI)
+	if len(hook.decisions) != 0 {
+		t.Fatalf("pipeline decisions: %+v", hook.decisions)
+	}
+
+	// The user who triggered the pipeline becomes an origin requester of its request (four-eyes).
+	res := createFor(asPipelineUser("main", true, "Dev@Example.com"), "prod")
+	var out reqOut
+	res.json(t, &out)
+	got, err := cat.GetRequest(t.Context(), core.ID(out.ID))
+	noErr(t, err)
+	if res.status != 201 || !slices.Equal(got.OriginRequesters, []string{"email:dev@example.com"}) {
+		t.Fatalf("pipeline user: %d %+v", res.status, got.OriginRequesters)
 	}
 
 	var feeds struct {

@@ -4,6 +4,7 @@ package core
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -238,11 +239,16 @@ func (k RequestKind) Valid() bool {
 
 // Request asks for one version or a batch to be approved into Feeds. All items
 // share the same target feeds; a mixed-feed batch is two requests.
+//
+// A chain request (Target set) names the last feed of a promotes_from chain; Feeds is that chain from its
+// head to Target, and every version is decided feed by feed: one item per version and feed, the next one
+// filed when the previous feed approves. Target empty is a request decided in all of Feeds at once.
 type Request struct {
 	ID        ID
 	Requester Principal
 	Reason    string
 	Feeds     []string
+	Target    string
 	Items     []RequestItem
 	Status    RequestStatus
 	// Kind is RequestNormal when empty.
@@ -262,14 +268,28 @@ func (r Request) RequestedBy(subject string) bool {
 	return r.Requester.Subject == subject || slices.Contains(r.OriginRequesters, subject)
 }
 
+// ItemFeeds are the feeds a decision on it approves: its own step of a chain request, else all of Feeds.
+func (r Request) ItemFeeds(it RequestItem) []string {
+	if it.Feed != "" {
+		return []string{it.Feed}
+	}
+	return r.Feeds
+}
+
+// EmailOrigin is the origin requester recorded for a person known only by email (the user who triggered a
+// pipeline); it blocks every identity that signed in with that verified email.
+func EmailOrigin(email string) string { return "email:" + strings.ToLower(strings.TrimSpace(email)) }
+
 // RequestItem is decided individually; rejecting one never blocks the others.
 type RequestItem struct {
 	ID        ID
 	RequestID ID
 	VersionID ID
 	Key       VersionKey
-	Status    ItemStatus
-	Outcome   *Outcome // latest policy outcome; nil until evaluated
+	// Feed is the chain step this item decides; empty = every feed of its request.
+	Feed    string
+	Status  ItemStatus
+	Outcome *Outcome // latest policy outcome; nil until evaluated
 }
 
 type ItemStatus string
@@ -336,6 +356,9 @@ type CIContext struct {
 	Ref          string
 	RefType      string
 	RefProtected bool
+	// UserLogin and UserEmail name the GitLab user who triggered the pipeline, when the job token says so.
+	UserLogin string
+	UserEmail string
 }
 
 type Severity int

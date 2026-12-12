@@ -50,8 +50,10 @@ type Warning struct {
 type Plan struct {
 	GeneratedAt time.Time `json:"generated_at"`
 	ExpiresAt   time.Time `json:"expires_at"`
-	Entries     []Entry   `json:"entries"`
-	Warnings    []Warning `json:"warnings,omitempty"`
+	// Target is the last feed each request reaches; empty means the end of each entry's promotion chain.
+	Target   string    `json:"target,omitempty"`
+	Entries  []Entry   `json:"entries"`
+	Warnings []Warning `json:"warnings,omitempty"`
 }
 
 // Repo is a local directory to walk. Name prefixes locations (default: base name of Dir).
@@ -82,6 +84,7 @@ type Options struct {
 	Expiry   time.Duration // default DefaultExpiry
 	Now      time.Time     // default time.Now()
 	SkipDirs []string      // added to the built-in skips
+	Target   string        // last feed of the chain to reach; default the end of the chain
 }
 
 type builder struct {
@@ -119,7 +122,7 @@ func Build(opts Options) (*Plan, error) {
 			return nil, err
 		}
 	}
-	p := &Plan{GeneratedAt: opts.Now.UTC(), ExpiresAt: opts.Now.Add(opts.Expiry).UTC(), Warnings: b.warns}
+	p := &Plan{GeneratedAt: opts.Now.UTC(), ExpiresAt: opts.Now.Add(opts.Expiry).UTC(), Target: opts.Target, Warnings: b.warns}
 	for _, k := range sortedKeys(b.entries) {
 		e := b.entries[k]
 		sort.Strings(e.Warnings)
@@ -283,6 +286,9 @@ func (p *Plan) Batches(justification string) ([]Batch, error) {
 	groups := map[string][]lockfile.Item{}
 	for _, e := range p.Entries {
 		k := strings.Join(e.Feeds, ",")
+		if p.Target != "" {
+			k = p.Target // an explicit target names the chain; entry feeds may lie beyond it
+		}
 		groups[k] = append(groups[k], lockfile.Item{Format: e.Format, Package: e.Package, Version: e.Version})
 	}
 	var out []Batch
@@ -295,7 +301,7 @@ func (p *Plan) Batches(justification string) ([]Batch, error) {
 				return nil, err
 			}
 			exp := p.ExpiresAt.UTC()
-			req.Kind, req.ExpiresAt = string(core.RequestSeed), &exp
+			req.Kind, req.ExpiresAt, req.Target = string(core.RequestSeed), &exp, p.Target
 			out = append(out, Batch{ExpiresAt: p.ExpiresAt, Request: req})
 			items = items[n:]
 		}

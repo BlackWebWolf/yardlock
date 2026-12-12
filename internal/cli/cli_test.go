@@ -40,7 +40,7 @@ func newHarness(t *testing.T, opts ...func(*api.Options)) *harness {
 	h := &harness{t: t, cat: cat, tokens: map[string]string{}}
 	for name, p := range map[string]core.Principal{
 		"alice": {Subject: "token:alice", Display: "Alice"},
-		"bob":   {Subject: "token:bob", Display: "Bob", Groups: []string{"prod-approvers", "staging-approvers"}},
+		"bob":   {Subject: "token:bob", Display: "Bob", Groups: []string{"prod-approvers", "staging-approvers", "sandbox-approvers"}},
 	} {
 		tok, err := auth.GenerateToken()
 		if err != nil {
@@ -238,7 +238,13 @@ func TestPromoteAndMe(t *testing.T) {
 		t.Fatalf("promote unapproved: exit %d", code)
 	}
 	h.ok("bob", "approve", "101", "--reason", "ok")
-	h.ok("bob", "promote", "1", "--to", "prod", "--reason", "go")
+	if code, _, _ := h.run("bob", "promote", "1", "--package", "left-pad", "--to", "prod"); code != ExitUsage {
+		t.Fatalf("promote by id and name: exit %d", code)
+	}
+	if code, _, _ := h.run("bob", "promote", "--format", "npm", "--package", "left-pad", "--version", "9.9.9", "--to", "prod"); code != ExitNotFound {
+		t.Fatalf("promote unknown version: exit %d", code)
+	}
+	h.ok("bob", "promote", "--format", "npm", "--package", "left-pad", "--version", "1.3.0", "--to", "prod", "--reason", "go")
 	if code, _, _ := h.run("alice", "promote", "1", "--to", "prod"); code != ExitAuth {
 		t.Fatalf("promote by non-approver: exit %d", code)
 	}

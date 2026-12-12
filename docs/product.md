@@ -87,8 +87,11 @@ the CLI or a CI job. Each request is:
 4. decided by a human where the policy says so. The requester can never approve their own request.
 
 ### 4. Moves versions through environments
-A version approved in `staging` can be **promoted** to `prod` in one action, manually or automatically after a
-minimum time in the source feed. The target feed's own rules are checked again. Approvals **expire**, and a
+Feeds form a chain, `sandbox` → `staging` → `prod`. A request names a **target**, by default the end of the chain,
+and is decided feed by feed: each feed's own rules (release age, scans, auto-approve) and approvers decide its step,
+and no feed is skipped. Approving a step is the promotion into that feed. Approvers can also **promote** an approved
+version into the next feed in one action, and a feed can promote automatically after a minimum time in the source
+feed; the target feed's own rules are checked again. CI only asks: pipelines request, never approve or promote. Approvals **expire**, and a
 version can be **revoked** at any time, which removes it from every feed at once.
 
 ### 5. Keeps evidence

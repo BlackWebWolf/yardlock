@@ -9,6 +9,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Requests target the whole promotion chain and approvers promote. A request names a target feed (`target` in
+  `POST /requests`, `yardlock request --target`, a Target field in the request form); by default it is the end of the
+  chain the named feed leads to, normally prod. The request is decided in the head of the chain first and then advances
+  feed by feed: each feed's policy (release-age gate, scans, auto-approve) and approvers decide its step, approving a
+  step is the promotion into that feed, and no feed is skipped. This closes the gap where a request for prod skipped
+  staging. The request page shows the chain per version (for example sandbox approved, staging held until a date,
+  prod waiting for prod approvers); the approvals queue lists each step under its feed. Four-eyes holds on every step.
+  `yardlock promote` stays the approvers' tool and also takes `--format/--package/--version`. Seed plans state their
+  target (`yardlock seed --target`).
+- CI only asks. Pipelines may request, diff, explain and read; promote and every decision return 403. A pipeline
+  request whose chain reaches a `require_protected_ref` feed (staging, prod) needs a protected ref, for every request
+  kind; merge-request pipelines may request sandbox-only targets. The GitLab job token's `user_email` is recorded as an
+  origin requester, so the person who triggered the pipeline cannot approve its request.
+
+  **Upgrade notes.** Migration 0021 adds `requests.target_feed` and `request_items.feed`; requests filed before it keep
+  their old meaning (decided in all their feeds at once). Behaviour changes for clients:
+  - `feeds: ["sandbox"]` (or `--feed sandbox`) without a target now means "through the chain to prod". Ask for
+    `target: "sandbox"` (`--target sandbox`) to stop in sandbox; the same goes for staging-only tools.
+  - A request for prod now passes sandbox and staging first. Approvers of those feeds decide their steps unless the
+    policy auto-approves them; check that every feed has approver groups.
+  - Pipelines lose promote and approve: remove approver groups from `YARDLOCK_CI_JWT_GROUPS` and move promotion jobs
+    to people or `promotion_mode: auto`. Unprotected-ref pipelines that requested into staging or prod get 403
+    `protected_ref_required`; give them `--target sandbox` or run them on protected refs.
 - `trivy-config` no longer fails a Helm chart by default (`YARDLOCK_TRIVY_CONFIG_FAIL_SEVERITY` default `none`, was
   `critical`). A fail rejects the version and no approver can override it, so operator charts such as cert-manager
   (RBAC on secrets and webhooks) could never be approved. High and critical findings still warn and send the chart to
@@ -83,7 +106,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   unchanged. Chart: `config.scan.largeConcurrency`, `largeMinSize`, `largeFormats`; the KEDA query counts both
   lanes. Upgrade: `yardlock migrate` widens the scan role's row-level security to both queues (the scan worker
   refuses to start until it has); with DBA-managed roles apply the new `migrate --print-roles` SQL first.
-- Feed mode without a restart: a feed's `mode` (shadow/enforce) is stored with the feed (migration 0025), set by
+- Feed mode without a restart: a feed's `mode` (shadow/enforce) is stored with the feed (migration 0022), set by
   `yardlock feeds apply` and picked up by running gateways within `YARDLOCK_FEED_WATCH_INTERVAL`; the change is
   audited as `feed.update` (`mode` before/after). Stored mode wins over `YARDLOCK_FEED_MODES`, which still covers
   feeds whose file sets no mode. `yardlock feeds show` prints the mode.

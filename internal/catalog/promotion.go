@@ -29,14 +29,16 @@ func (c *Catalog) RequestExpiryCap(ctx context.Context, versionID core.ID) (*tim
 	return requestExpiryCap(ctx, c.pool, versionID)
 }
 
-// LatestFeedItem is the newest item for the version in an uncancelled request whose only target is feed.
+// LatestFeedItem is the newest item for the version in an uncancelled request that decides it in feed alone:
+// a chain step in feed, or an item of a request whose only target is feed.
 func (c *Catalog) LatestFeedItem(ctx context.Context, versionID core.ID, feed string) (core.RequestItem, bool, error) {
 	var it core.RequestItem
 	var st string
-	err := c.pool.QueryRow(ctx, `SELECT i.id, i.request_id, i.version_id, i.status FROM request_items i
+	err := c.pool.QueryRow(ctx, `SELECT i.id, i.request_id, i.version_id, i.status, COALESCE(i.feed, '') FROM request_items i
 		JOIN requests r ON r.id = i.request_id
-		WHERE i.version_id = $1 AND r.feeds = ARRAY[$2]::text[] AND r.status <> 'cancelled' AND r.kind <> 'renewal'
-		ORDER BY i.id DESC LIMIT 1`, versionID, feed).Scan(&it.ID, &it.RequestID, &it.VersionID, &st)
+		WHERE i.version_id = $1 AND (i.feed = $2 OR (i.feed IS NULL AND r.feeds = ARRAY[$2]::text[]))
+		  AND r.status <> 'cancelled' AND r.kind <> 'renewal'
+		ORDER BY i.id DESC LIMIT 1`, versionID, feed).Scan(&it.ID, &it.RequestID, &it.VersionID, &st, &it.Feed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return it, false, nil
 	}

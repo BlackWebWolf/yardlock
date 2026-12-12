@@ -2,6 +2,8 @@
 
 Generated 2026-12-08. Proposed expiry 2027-03-08. Nothing is approved by this plan.
 
+Target: the end of each entry's promotion chain (normally prod). Each request is decided feed by feed along the chain, by that feed's seed gate, policy and approvers, up to the target; no manual promote is needed.
+
 Entries: 12
 
 ## By format
@@ -13,7 +15,7 @@ Entries: 12
 | raw | 1 |
 | terraform | 1 |
 
-## By feed
+## By requested feed
 
 | Name | Entries |
 |---|---|

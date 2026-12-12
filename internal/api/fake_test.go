@@ -118,10 +118,24 @@ func (f *fakeCatalog) CreateRequest(_ context.Context, r core.Request) (core.Req
 	for i := range r.Items {
 		f.nextID++
 		r.Items[i].ID, r.Items[i].RequestID, r.Items[i].Status = f.nextID, r.ID, core.ItemPending
+		if r.Target != "" {
+			r.Items[i].Feed = f.firstPendingStep(r.Items[i].VersionID, r.Feeds)
+		}
 	}
 	cp := r
 	f.requests[r.ID] = &cp
 	return r, nil
+}
+
+// firstPendingStep mirrors the catalog: the first chain feed the version is not active in, else the last.
+func (f *fakeCatalog) firstPendingStep(vid core.ID, path []string) string {
+	for _, name := range path {
+		fd, _ := f.GetFeed(context.Background(), name)
+		if !f.approvals[[2]core.ID{fd.ID, vid}] {
+			return name
+		}
+	}
+	return path[len(path)-1]
 }
 
 func (f *fakeCatalog) GetRequest(_ context.Context, id core.ID) (core.Request, error) {
@@ -308,7 +322,11 @@ func (f *fakeCatalog) Decide(ctx context.Context, in core.DecideInput) (core.Dec
 	}
 	var items []core.RequestItem
 	for _, it := range req.Items {
-		if len(in.ItemIDs) == 0 && it.Status == core.ItemPending || slices.Contains(in.ItemIDs, it.ID) {
+		inScope := it.Feed == "" || len(in.Feeds) == 0 || slices.Contains(in.Feeds, it.Feed)
+		if len(in.ItemIDs) == 0 && it.Status == core.ItemPending && inScope || slices.Contains(in.ItemIDs, it.ID) {
+			if !inScope {
+				return core.DecideResult{}, core.ErrInvalid
+			}
 			items = append(items, it)
 		}
 	}
@@ -332,7 +350,10 @@ func (f *fakeCatalog) Decide(ctx context.Context, in core.DecideInput) (core.Dec
 		v, _ := f.GetVersionByID(ctx, it.VersionID)
 		d := core.Decision{RequestItemID: it.ID, VersionID: v.ID, Kind: in.Kind, Decider: in.Decider, Reason: in.Reason, DecidedAt: in.At}
 		if in.Kind == core.DecisionApprove {
-			d.Feeds, d.ExpiresAt = in.Feeds, in.ExpiresAt
+			d.Feeds, d.ExpiresAt = req.ItemFeeds(it), in.ExpiresAt
+			if it.Feed == "" && len(in.Feeds) > 0 {
+				d.Feeds = in.Feeds
+			}
 		}
 		if d, err = f.RecordDecision(ctx, d); err != nil {
 			return res, err
@@ -354,6 +375,9 @@ func (f *fakeCatalog) Decide(ctx context.Context, in core.DecideInput) (core.Dec
 		}
 		v, _ = f.GetVersionByID(ctx, v.ID)
 		res.Items = append(res.Items, core.ItemDecision{Decision: d, Item: it, Version: v})
+		if in.Kind == core.DecisionApprove && it.Feed != "" && it.Feed != req.Target {
+			f.advance(in.RequestID, it)
+		}
 	}
 	req, _ = f.GetRequest(ctx, in.RequestID)
 	if !slices.ContainsFunc(req.Items, func(it core.RequestItem) bool { return it.Status == core.ItemPending }) {
@@ -361,4 +385,22 @@ func (f *fakeCatalog) Decide(ctx context.Context, in core.DecideInput) (core.Dec
 	}
 	res.Request, _ = f.GetRequest(ctx, in.RequestID)
 	return res, nil
+}
+
+// advance files the next chain step after it was approved, as the catalog does.
+func (f *fakeCatalog) advance(rid core.ID, it core.RequestItem) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	r := f.requests[rid]
+	i := slices.Index(r.Feeds, it.Feed)
+	for _, next := range r.Feeds[i+1:] {
+		fd, _ := f.GetFeed(context.Background(), next)
+		if f.approvals[[2]core.ID{fd.ID, it.VersionID}] {
+			continue
+		}
+		f.nextID++
+		r.Items = append(r.Items, core.RequestItem{ID: f.nextID, RequestID: rid, VersionID: it.VersionID, Key: it.Key, Feed: next,
+			Status: core.ItemPending})
+		return
+	}
 }

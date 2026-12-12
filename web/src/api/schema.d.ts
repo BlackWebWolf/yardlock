@@ -411,7 +411,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Approve or reject items. The requester cannot decide their own request (403, code self_approval). */
+        /** @description Approve or reject items. The requester cannot decide their own request (403, code self_approval), nor can the origin requesters (who asked for the version upstream, or triggered the pipeline that asked); pipelines never decide (403). Approving a chain step approves the version into that feed only and files the next step. */
         post: operations["decideRequest"];
         delete?: never;
         options?: never;
@@ -497,7 +497,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Promote an approved version into `feed` from that feed's `promotes_from` feed, where it must hold an active approval. No new scan; the target feed's release-age gate and policy are re-checked over the version's verified verdicts. When they auto-approve, the promotion is a Decision of kind `promotion` (200) and the global expiry becomes the target feed's default, capped by the expires_at of the requests that approved the version. Otherwise (review, hold or reject) nothing is approved: the version becomes a pending item of a new request in the target feed, filed by the caller, and the request is returned (202); an open one is reused. 409 code not_approved if the source approval is missing. Promotion does not wait for the version's blobs to be copied to the approved zone; serving in every feed does. A pipeline promoting into a feed with require_protected_ref needs a protected ref (403 code protected_ref_required). */
+        /** @description Promote an approved version into `feed` from that feed's `promotes_from` feed, where it must hold an active approval. No new scan; the target feed's release-age gate and policy are re-checked over the version's verified verdicts. When they auto-approve, the promotion is a Decision of kind `promotion` (200) and the global expiry becomes the target feed's default, capped by the expires_at of the requests that approved the version. Otherwise (review, hold or reject) nothing is approved: the version becomes a pending item of a new request in the target feed, filed by the caller, and the request is returned (202); an open one is reused. 409 code not_approved if the source approval is missing. Promotion does not wait for the version's blobs to be copied to the approved zone; serving in every feed does. A pending chain step of the version in the target feed is the review request reused, and a promotion settles it (its request advances to the next feed). Pipelines cannot promote (403): CI only asks. */
         post: operations["promoteVersion"];
         delete?: never;
         options?: never;
@@ -512,7 +512,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Undecided items of requests in needs_review whose every target feed the caller approves (Me.approver_feeds), oldest item first. The caller's own requests are never listed. Callers who approve no feed, and pipelines, get an empty list. */
+        /** @description Undecided items of requests in needs_review that the caller may decide (Me.approver_feeds): a chain step in one of those feeds, or an item of an older request whose every target feed is among them; oldest item first. The caller's own requests, and those whose pipeline the caller triggered (verified email), are never listed. Callers who approve no feed, and pipelines, get an empty list. */
         get: operations["approvalQueue"];
         put?: never;
         post?: never;
@@ -1169,8 +1169,10 @@ export interface components {
         };
         CreateRequest: {
             items: components["schemas"]["VersionRef"][];
-            /** @description Target feeds shared by all items. */
-            feeds: string[];
+            /** @description Feeds the request is about; they pick the promotion chain. Without `target` the request targets the end of the chain the deepest of them leads to (normally prod); they must all lie on one chain. A fork in the chain, or several chains with no feeds named, need an explicit `target` (400). */
+            feeds?: string[];
+            /** @description Last feed the versions should reach. The request is decided in the head of its promotes_from chain first (or the first feed of the chain the version is not yet approved in) and advances feed by feed: each feed's policy (release-age gate, scans, auto-approve rules) and approvers decide its step, and no feed is skipped. Use it for the rare staging-only (or sandbox-only) packages. A pipeline from an unprotected ref may only target a chain without require_protected_ref feeds (403 protected_ref_required). */
+            target?: string;
             /** @description Required (non-blank) for kind break_glass. */
             reason?: string;
             kind?: components["schemas"]["RequestKind"];
@@ -1189,14 +1191,34 @@ export interface components {
             reasons?: string[];
             rule_ids?: string[];
         };
-        /** @description Decided individually; rejecting one item does not block the others. */
+        /** @description Decided individually; rejecting one item does not block the others. In a request with a `target` there is one item per version and chain step (`feed`); the next step's item appears when the previous feed approves. */
         RequestItem: {
             /** Format: int64 */
             id: number;
             /** @enum {string} */
             status: "pending" | "approved" | "rejected";
+            /** @description The chain step this item decides; null = every feed of the request (requests filed before promotion chains). */
+            feed?: string | null;
             version: components["schemas"]["Version"];
             outcome?: components["schemas"]["Outcome"] | null;
+        };
+        ChainStep: {
+            feed: string;
+            /**
+             * @description approved (also when the version was approved there before the request), evaluating (policy runs), held (the release-age gate holds it until `until`), in_review (waiting for this feed's approvers), rejected, waiting (an earlier feed has not approved yet) or stopped (an earlier feed rejected it).
+             * @enum {string}
+             */
+            state: "approved" | "evaluating" | "held" | "in_review" | "rejected" | "waiting" | "stopped";
+            /** Format: int64 */
+            item_id: number | null;
+            /** Format: date-time */
+            until: string | null;
+            approver_groups: string[];
+        };
+        RequestChain: {
+            /** Format: int64 */
+            version_id: number;
+            steps: components["schemas"]["ChainStep"][];
         };
         /**
          * @description What the request means for the requester now, from its items: approved (every item approved and in force), partly_approved, rejected (none approved), revoked or lapsed (approved, but no longer in force), scanning or in_review (an item is still pending), cancelled. Show this, not the lifecycle `status`.
@@ -1218,8 +1240,12 @@ export interface components {
             id: number;
             requester: components["schemas"]["Principal"];
             reason?: string;
-            /** @description Target feeds shared by all items. */
+            /** @description With a target: the promotion chain from its head to the target. Without (older requests): target feeds shared by all items. */
             feeds: string[];
+            /** @description Last feed of the chain; null for requests filed before promotion chains. */
+            target?: string | null;
+            /** @description Per version, where it stands in each feed of the chain; only with a target. */
+            chains?: components["schemas"]["RequestChain"][];
             status: components["schemas"]["RequestStatus"];
             outcome_summary: components["schemas"]["OutcomeSummary"];
             kind?: components["schemas"]["RequestKind"];
@@ -1252,7 +1278,9 @@ export interface components {
             requester: components["schemas"]["Principal"];
             kind: components["schemas"]["RequestKind"];
             reason?: string;
+            /** @description Feeds a decision on this item approves (its chain step). */
             feeds: string[];
+            target?: string | null;
             /** Format: date-time */
             expires_at?: string | null;
             /** Format: date-time */
@@ -1340,7 +1368,7 @@ export interface components {
             kind: "approve" | "reject";
             /** @description Items to decide; omitted = all undecided items. */
             item_ids?: number[];
-            /** @description Subset of the request's feeds; omitted = all. */
+            /** @description Subset of the request's feeds; omitted = all. In a request with a target each item approves only its own chain step, so this picks the steps to decide (without item_ids: every pending step in these feeds). */
             feeds?: string[];
             /**
              * Format: date-time
@@ -1368,7 +1396,7 @@ export interface components {
             promotion_min_age_seconds?: number;
             /** @description Groups allowed to approve or promote into this feed; empty = nobody. */
             approver_groups?: string[];
-            /** @description Pipelines may promote into this feed, or file seed/break_glass requests for it, only from a protected ref (GitLab ref_protected=true); normal requests and people are unaffected. */
+            /** @description Pipelines may file requests whose chain includes this feed only from a protected ref (GitLab ref_protected=true); people are unaffected. Pipelines never promote or decide. */
             require_protected_ref?: boolean;
             /** Format: date-time */
             created_at?: string;

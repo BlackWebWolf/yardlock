@@ -132,21 +132,35 @@ func (a *API) requestView(r *http.Request, req core.Request, detail bool) (map[s
 	if err := en.preload(vids); err != nil {
 		return nil, err
 	}
-	now := make([]core.ItemNow, 0, len(req.Items))
-	for _, it := range req.Items {
+	// A chain request has one item per version and step; the latest step says where the version stands.
+	latest := map[core.ID]int{}
+	var order []core.ID
+	for i, it := range req.Items {
+		if _, ok := latest[it.VersionID]; !ok {
+			order = append(order, it.VersionID)
+		}
+		latest[it.VersionID] = i
+	}
+	now := make([]core.ItemNow, 0, len(order))
+	seen := map[core.ID]bool{}
+	for i, it := range req.Items {
 		v, err := a.cat.GetVersionByID(ctx, it.VersionID)
 		if err != nil {
 			return nil, err
 		}
-		now = append(now, core.ItemNow{Status: it.Status, VersionState: v.State})
+		if latest[it.VersionID] == i {
+			now = append(now, core.ItemNow{Status: it.Status, VersionState: v.State})
+		}
 		vv, err := en.version(v)
 		if err != nil {
 			return nil, err
 		}
-		items = append(items, map[string]any{"id": it.ID, "status": string(it.Status), "version": vv, "outcome": outcomeView(it.Outcome)})
-		if !detail {
+		items = append(items, map[string]any{"id": it.ID, "status": string(it.Status), "version": vv, "outcome": outcomeView(it.Outcome),
+			"feed": nullString(it.Feed)})
+		if !detail || seen[v.ID] {
 			continue
 		}
+		seen[v.ID] = true
 		ss, err := a.cat.ListScans(ctx, v.ID)
 		if err != nil {
 			return nil, err
@@ -167,7 +181,14 @@ func (a *API) requestView(r *http.Request, req core.Request, detail bool) (map[s
 	out := map[string]any{
 		"id": req.ID, "requester": principalView(req.Requester), "feeds": orEmpty(req.Feeds), "status": string(req.Status),
 		"items": items, "created_at": req.CreatedAt.UTC(), "updated_at": req.UpdatedAt.UTC(),
-		"outcome_summary": outcomeSummaryView(core.SummariseOutcome(req.Status, now)),
+		"outcome_summary": outcomeSummaryView(core.SummariseOutcome(req.Status, now)), "target": nullString(req.Target),
+	}
+	if req.Target != "" {
+		chains, err := a.chainsView(r, req, order)
+		if err != nil {
+			return nil, err
+		}
+		out["chains"] = chains
 	}
 	if req.Reason != "" {
 		out["reason"] = req.Reason
@@ -194,4 +215,70 @@ func (a *API) requestView(r *http.Request, req core.Request, detail bool) (map[s
 func outcomeSummaryView(s core.OutcomeSummary) map[string]any {
 	return map[string]any{"state": string(s.State), "total": s.Total, "approved": s.Approved, "rejected": s.Rejected,
 		"pending": s.Pending, "revoked": s.Revoked, "lapsed": s.Lapsed}
+}
+
+// chainsView shows, per version of a chain request, where it stands in each feed of the chain (ChainStep).
+func (a *API) chainsView(r *http.Request, req core.Request, order []core.ID) ([]map[string]any, error) {
+	ctx := r.Context()
+	feeds, err := a.cat.ListFeeds(ctx)
+	if err != nil {
+		return nil, err
+	}
+	groups := map[string][]string{}
+	for _, f := range feeds {
+		groups[f.Name] = orEmpty(f.ApproverGroups)
+	}
+	out := make([]map[string]any, 0, len(order))
+	for _, vid := range order {
+		v, err := a.cat.GetVersionByID(ctx, vid)
+		if err != nil {
+			return nil, err
+		}
+		aps, err := a.cat.FeedApprovals(ctx, vid)
+		if err != nil {
+			return nil, err
+		}
+		active := map[string]bool{}
+		for _, ap := range aps {
+			if ap.Active() && v.Approved(a.now()) {
+				active[ap.FeedName] = true
+			}
+		}
+		step := map[string]core.RequestItem{}
+		for _, it := range req.Items {
+			if it.VersionID == vid && it.Feed != "" {
+				step[it.Feed] = it
+			}
+		}
+		steps := make([]map[string]any, 0, len(req.Feeds))
+		stopped := false
+		for _, f := range req.Feeds {
+			s := map[string]any{"feed": f, "item_id": nil, "until": nil, "approver_groups": groups[f]}
+			it, ok := step[f]
+			if ok {
+				s["item_id"] = it.ID
+			}
+			switch {
+			case stopped:
+				s["state"] = "stopped"
+			case ok && it.Status == core.ItemApproved:
+				s["state"] = "approved"
+			case ok && it.Status == core.ItemRejected:
+				s["state"], stopped = "rejected", true
+			case ok && it.Outcome != nil && it.Outcome.Kind == core.OutcomeHold:
+				s["state"], s["until"] = "held", nullTime(it.Outcome.Until)
+			case ok && it.Outcome != nil && it.Outcome.Kind == core.OutcomeNeedsReview:
+				s["state"] = "in_review"
+			case ok:
+				s["state"] = "evaluating"
+			case active[f]:
+				s["state"] = "approved"
+			default:
+				s["state"] = "waiting"
+			}
+			steps = append(steps, s)
+		}
+		out = append(out, map[string]any{"version_id": vid, "steps": steps})
+	}
+	return out, nil
 }

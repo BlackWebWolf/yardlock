@@ -12,7 +12,7 @@ import (
 var seedSpec = spec{
 	name:    "seed",
 	summary: "build a catalog seeding plan from repos, cluster pods and tools (dry run by default)",
-	usage:   "--repo DIR [--repo DIR ...] [--kubectl-pods FILE] [--tools FILE] [--dry-run=true] [--reason TEXT] [--expires 90d]",
+	usage:   "--repo DIR [--repo DIR ...] [--kubectl-pods FILE] [--tools FILE] [--target FEED] [--dry-run=true] [--reason TEXT] [--expires 90d]",
 	flags: func(o *opts, fs *flag.FlagSet) {
 		fs.Var(&o.repos, "repo", "repository directory to scan (repeatable)")
 		fs.StringVar(&o.pods, "kubectl-pods", "", "file with `kubectl get pods -A -o json` output")
@@ -20,6 +20,7 @@ var seedSpec = spec{
 		fs.BoolVar(&o.dryRun, "dry-run", true, "print the plan only; false creates the seed requests")
 		fs.StringVar(&o.reason, "reason", "", "justification (required with --dry-run=false)")
 		fs.StringVar(&o.expires, "expires", "", "proposed approval expiry, e.g. 90d")
+		fs.StringVar(&o.target, "target", "", "last feed to reach (default: the end of each promotion chain)")
 	},
 	run: func(ctx context.Context, r *runner, pos []string) error {
 		if len(pos) != 0 || (len(r.o.repos) == 0 && r.o.pods == "" && r.o.tools == "") {
@@ -28,7 +29,7 @@ var seedSpec = spec{
 		if !r.o.dryRun && strings.TrimSpace(r.o.reason) == "" {
 			return usagef("--reason is required with --dry-run=false")
 		}
-		opts := seed.Options{Now: r.env.Now()}
+		opts := seed.Options{Now: r.env.Now(), Target: r.o.target}
 		for _, d := range r.o.repos {
 			opts.Repos = append(opts.Repos, seed.Repo{Dir: d})
 		}
@@ -79,9 +80,9 @@ var seedSpec = spec{
 			}
 		} else if len(created) > 0 {
 			tw := newTable(r.out)
-			row(tw, "REQUEST", "ITEMS", "FEEDS", "STATUS", "LINK")
+			row(tw, "REQUEST", "ITEMS", "CHAIN", "STATUS", "LINK")
 			for _, rq := range created {
-				row(tw, rq.ID, len(rq.Items), strings.Join(rq.Feeds, ","), rq.outcome(), r.link(rq.ID))
+				row(tw, rq.ID, len(rq.Items), rq.chain(), rq.outcome(), r.link(rq.ID))
 			}
 			_ = tw.Flush()
 		}

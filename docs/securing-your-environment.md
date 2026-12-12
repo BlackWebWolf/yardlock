@@ -173,8 +173,10 @@ spec:
 - Run builds on runners whose only route out is Yardlock. CI produces what ships, so this matters most.
 - Fail builds whose lockfiles resolve elsewhere. For example, every `resolved` URL in `package-lock.json` must start with
   the Yardlock feed URL; `yardlock diff package-lock.json --feed prod` shows what is not approved yet.
-- Pipelines that request or promote packages authenticate with the CI job token; promotions into protected feeds
-  require a protected ref (`require_protected_ref`).
+- Pipelines authenticate with the CI job token and only ask: they may request, diff, explain (`why`) and read, never
+  approve or promote (403). A request whose chain reaches a `require_protected_ref` feed (staging, prod) needs a
+  protected ref; merge-request pipelines may request sandbox-only targets. The user who triggered the pipeline
+  (`user_email` in the job token) is recorded as an origin requester and cannot approve any step of that request.
 
 ## Rollout
 

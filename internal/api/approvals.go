@@ -57,7 +57,8 @@ func (a *API) approvalQueue(w http.ResponseWriter, r *http.Request) {
 	if p.Kind == core.PrincipalPipeline {
 		mine = nil
 	}
-	entries, next, err := a.queries.ApprovalQueue(ctx, catalog.QueueQuery{Feeds: mine, ExcludeRequester: p.Subject, Page: page})
+	entries, next, err := a.queries.ApprovalQueue(ctx, catalog.QueueQuery{Feeds: mine, ExcludeRequester: p.Subject,
+		ExcludeEmails: p.Kind == core.PrincipalUser, Page: page})
 	if err != nil {
 		a.fail(w, r, err)
 		return
@@ -81,8 +82,10 @@ func (a *API) approvalQueue(w http.ResponseWriter, r *http.Request) {
 		}
 		qi := map[string]any{
 			"request_id": e.Request.ID, "requester": principalView(e.Request.Requester), "kind": string(kindOrNormal(e.Request.Kind)),
-			"feeds": orEmpty(e.Request.Feeds), "expires_at": nullTime(e.Request.ExpiresAt), "created_at": e.Request.CreatedAt.UTC(),
-			"item": map[string]any{"id": e.Item.ID, "status": string(e.Item.Status), "version": vv, "outcome": outcomeView(e.Item.Outcome)},
+			"feeds": orEmpty(e.Request.ItemFeeds(e.Item)), "expires_at": nullTime(e.Request.ExpiresAt), "created_at": e.Request.CreatedAt.UTC(),
+			"target": nullString(e.Request.Target),
+			"item": map[string]any{"id": e.Item.ID, "status": string(e.Item.Status), "version": vv, "outcome": outcomeView(e.Item.Outcome),
+				"feed": nullString(e.Item.Feed)},
 		}
 		if e.Request.Reason != "" {
 			qi["reason"] = e.Request.Reason

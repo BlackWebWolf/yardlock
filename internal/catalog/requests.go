@@ -26,6 +26,9 @@ func (c *Catalog) CreateRequest(ctx context.Context, r core.Request) (core.Reque
 	if r.Kind == core.RequestBreakGlass && strings.TrimSpace(r.Reason) == "" {
 		return core.Request{}, invalid("break_glass request needs a reason")
 	}
+	if r.Target != "" && r.Feeds[len(r.Feeds)-1] != r.Target {
+		return core.Request{}, invalid("a chain request's feeds must end at its target")
+	}
 	var id core.ID
 	err := c.inTx(ctx, func(tx pgx.Tx) error {
 		if _, err := feedsByName(ctx, tx, r.Feeds); err != nil {
@@ -33,10 +36,10 @@ func (c *Catalog) CreateRequest(ctx context.Context, r core.Request) (core.Reque
 		}
 		now := c.now().UTC()
 		if err := tx.QueryRow(ctx, `
-			INSERT INTO requests (requester, requester_display, reason, feeds, kind, expires_at, origin_requesters, requester_groups, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9) RETURNING id`,
+			INSERT INTO requests (requester, requester_display, reason, feeds, kind, expires_at, origin_requesters, requester_groups, created_at, updated_at, target_feed)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10) RETURNING id`,
 			r.Requester.Subject, r.Requester.Display, r.Reason, r.Feeds, string(r.Kind), r.ExpiresAt, orEmptyStrings(r.OriginRequesters),
-			orEmptyStrings(r.Requester.Groups), now).Scan(&id); err != nil {
+			orEmptyStrings(r.Requester.Groups), now, nullable(r.Target)).Scan(&id); err != nil {
 			return err
 		}
 		for _, it := range r.Items {
@@ -49,8 +52,17 @@ func (c *Catalog) CreateRequest(ctx context.Context, r core.Request) (core.Reque
 					return mapErr(err)
 				}
 			}
+			var feed *string
+			if r.Target != "" {
+				f, err := firstPendingStep(ctx, tx, vid, r.Feeds, now)
+				if err != nil {
+					return err
+				}
+				feed = &f
+			}
 			var itemID core.ID
-			if err := tx.QueryRow(ctx, `INSERT INTO request_items (request_id, version_id) VALUES ($1, $2) RETURNING id`, id, vid).Scan(&itemID); err != nil {
+			if err := tx.QueryRow(ctx, `INSERT INTO request_items (request_id, version_id, feed) VALUES ($1, $2, $3) RETURNING id`,
+				id, vid, feed).Scan(&itemID); err != nil {
 				return err
 			}
 			if c.queue == nil {
@@ -63,6 +75,9 @@ func (c *Catalog) CreateRequest(ctx context.Context, r core.Request) (core.Reque
 		}
 		subject := fmt.Sprintf("request:%d", id)
 		data := map[string]any{"feeds": r.Feeds, "items": len(r.Items), "reason": r.Reason, "kind": string(r.Kind)}
+		if r.Target != "" {
+			data["target"] = r.Target
+		}
 		if len(r.OriginRequesters) > 0 {
 			data["origin_requesters"] = r.OriginRequesters
 		}
@@ -90,18 +105,22 @@ func (c *Catalog) CreateRequest(ctx context.Context, r core.Request) (core.Reque
 func (c *Catalog) GetRequest(ctx context.Context, id core.ID) (core.Request, error) {
 	var r core.Request
 	var status, subj, kind string
+	var target *string
 	err := c.pool.QueryRow(ctx, `SELECT id, requester, requester_display, reason, feeds, status, kind, expires_at, origin_requesters,
-		requester_groups, created_at, updated_at FROM requests WHERE id = $1`, id).Scan(&r.ID, &subj, &r.Requester.Display, &r.Reason,
-		&r.Feeds, &status, &kind, &r.ExpiresAt, &r.OriginRequesters, &r.Requester.Groups, &r.CreatedAt, &r.UpdatedAt)
+		requester_groups, created_at, updated_at, target_feed FROM requests WHERE id = $1`, id).Scan(&r.ID, &subj, &r.Requester.Display, &r.Reason,
+		&r.Feeds, &status, &kind, &r.ExpiresAt, &r.OriginRequesters, &r.Requester.Groups, &r.CreatedAt, &r.UpdatedAt, &target)
 	if err != nil {
 		return core.Request{}, mapErr(err)
 	}
 	r.Requester.Subject = subj
 	r.Kind = core.RequestKind(kind)
 	r.Status = core.RequestStatus(status)
+	if target != nil {
+		r.Target = *target
+	}
 	rows, err := c.pool.Query(ctx, `
 		SELECT i.id, i.request_id, i.version_id, p.format, p.name, v.version, i.status,
-		       i.outcome, i.outcome_until, i.outcome_reasons, i.outcome_rule_ids, i.outcome_expires_at
+		       i.outcome, i.outcome_until, i.outcome_reasons, i.outcome_rule_ids, i.outcome_expires_at, COALESCE(i.feed, '')
 		FROM request_items i JOIN versions v ON v.id = i.version_id JOIN packages p ON p.id = v.package_id
 		WHERE i.request_id = $1 ORDER BY i.id`, id)
 	if err != nil {
@@ -115,7 +134,7 @@ func (c *Catalog) GetRequest(ctx context.Context, id core.ID) (core.Request, err
 		var expires *time.Time
 		var reasons, ruleIDs []string
 		err := row.Scan(&it.ID, &it.RequestID, &it.VersionID, &format, &it.Key.Ref.Name, &it.Key.Version, &status,
-			&outcome, &until, &reasons, &ruleIDs, &expires)
+			&outcome, &until, &reasons, &ruleIDs, &expires, &it.Feed)
 		it.Key.Ref.Format = core.Format(format)
 		it.Status = core.ItemStatus(status)
 		if outcome != nil {
@@ -304,15 +323,17 @@ func (c *Catalog) checkItemDecision(ctx context.Context, tx pgx.Tx, d *core.Deci
 	var reqFeeds []string
 	var itemVersion core.ID
 	var reqExpires *time.Time
-	var status, kind string
-	err := tx.QueryRow(ctx, `SELECT r.requester, r.origin_requesters, r.feeds, i.version_id, r.expires_at, i.status, r.kind FROM request_items i
+	var status, kind, itemFeed string
+	var target *string
+	err := tx.QueryRow(ctx, `SELECT r.requester, r.origin_requesters, r.feeds, i.version_id, r.expires_at, i.status, r.kind,
+		COALESCE(i.feed, ''), r.target_feed FROM request_items i
 		JOIN requests r ON r.id = i.request_id WHERE i.id = $1 FOR UPDATE OF i`, d.RequestItemID).Scan(&req.Requester.Subject,
-		&req.OriginRequesters, &reqFeeds, &itemVersion, &reqExpires, &status, &kind)
+		&req.OriginRequesters, &reqFeeds, &itemVersion, &reqExpires, &status, &kind, &itemFeed, &target)
 	if err != nil {
 		return err
 	}
-	if req.RequestedBy(d.Decider.Subject) {
-		return core.ErrSelfApproval
+	if err := checkNotRequester(ctx, tx, req, d.Decider); err != nil {
+		return err
 	}
 	// A decided item is final: a late policy job must not overwrite a person's decision (or vice versa).
 	if status != string(core.ItemPending) {
@@ -332,6 +353,9 @@ func (c *Catalog) checkItemDecision(ctx context.Context, tx pgx.Tx, d *core.Deci
 		if !contains(reqFeeds, f) {
 			return invalid("feed %s is not in the request", f)
 		}
+	}
+	if itemFeed != "" && (len(feeds) != 1 || feeds[0] != itemFeed) {
+		return invalid("item %d is decided in feed %s only", d.RequestItemID, itemFeed)
 	}
 	targets, err := feedsByName(ctx, tx, feeds)
 	if err != nil {
@@ -356,7 +380,24 @@ func (c *Catalog) checkItemDecision(ctx context.Context, tx pgx.Tx, d *core.Deci
 	if kind == string(core.RequestRenewal) {
 		return c.renewTx(ctx, tx, d, expires, now)
 	}
+	if target != nil && itemFeed != "" && itemFeed != reqFeeds[0] {
+		return c.stepExpiryTx(ctx, tx, d, expires)
+	}
 	_, err = tx.Exec(ctx, `UPDATE versions SET expires_at = $2 WHERE id = $1 AND state <> 'approved'`, d.VersionID, expires)
+	return err
+}
+
+// stepExpiryTx sets the global expiry when a later chain step approves, as a promotion does (ADR 0007): the
+// step feed's default and the decision bound expires, never past what the approving requests allow.
+func (c *Catalog) stepExpiryTx(ctx context.Context, tx pgx.Tx, d *core.Decision, expires *time.Time) error {
+	capAt, err := requestExpiryCap(ctx, tx, d.VersionID)
+	if err != nil {
+		return err
+	}
+	if capAt != nil && (expires == nil || capAt.Before(*expires)) {
+		expires = capAt
+	}
+	_, err = tx.Exec(ctx, `UPDATE versions SET expires_at = $2 WHERE id = $1`, d.VersionID, expires)
 	return err
 }
 

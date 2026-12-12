@@ -144,7 +144,7 @@ func TestMCPCheckListRequest(t *testing.T) {
 		t.Fatal("short reason accepted")
 	}
 	sc, isErr := toolResult(t, res[7])
-	if isErr || !strings.Contains(sc["url"].(string), "/requests/") || sc["feeds"].([]any)[0] != "prod" {
+	if isErr || !strings.Contains(sc["url"].(string), "/requests/") || sc["feeds"].([]any)[0] != "sandbox" || sc["target"] != "prod" {
 		t.Fatalf("request: %v %v", sc, isErr)
 	}
 	if _, isErr := toolResult(t, res[8]); !isErr {

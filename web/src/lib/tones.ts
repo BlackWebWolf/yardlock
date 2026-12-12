@@ -86,6 +86,16 @@ export const PREFLIGHT_STATE: Record<FeedPreflightState, Look> = {
   revoked: REVOKED,
 }
 
+export const CHAIN_STEP: Record<Schemas['ChainStep']['state'], Look> = {
+  approved: OK,
+  evaluating: ['neutral', 'loader'],
+  held: REVIEW,
+  in_review: REVIEW,
+  rejected: REJECTED,
+  waiting: ['neutral', 'circle'],
+  stopped: ['neutral', 'x'],
+}
+
 export const SEVERITY: Record<Schemas['Severity'], Look> = {
   critical: ['danger', 'alert'],
   high: ['danger', 'alert'],
@@ -106,4 +116,5 @@ export const TONES: Record<string, Look> = {
   ...DECISION_KIND,
   ...PREFLIGHT_STATE,
   ...FEED_CHANGE,
+  ...CHAIN_STEP,
 }

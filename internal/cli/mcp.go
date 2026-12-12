@@ -253,11 +253,12 @@ func mcpTools(readOnly bool) []mcpTool {
 		},
 		{
 			Name: "request_versions", Title: "Request approval of versions",
-			Description: "Files one approval request for up to 500 versions into one or more feeds. Each version is fetched, pinned, checked and then approved by policy or by a person (never by the requester). Give a concrete reason; tell the user the returned link.",
+			Description: "Files one approval request for up to 500 versions. It is decided feed by feed along the promotion chain (e.g. sandbox, then staging, then prod) up to the target. Each version is fetched, pinned, checked and then approved by policy or by a person (never by the requester). Give a concrete reason; tell the user the returned link.",
 			InputSchema: objSchema(map[string]any{
 				"items": map[string]any{"type": "array", "minItems": 1, "maxItems": lockfile.MaxItems, "items": objSchema(
 					map[string]any{"format": propFormat, "name": propName, "version": propVersion}, "format", "name", "version")},
-				"feeds":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Target feeds. Defaults to the server's --feed."},
+				"feeds":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Feeds whose promotion chain the request follows. Defaults to the server's --feed."},
+				"target": strProp("Last feed to reach, e.g. staging for a staging-only tool. Defaults to the end of the chain (normally prod)."),
 				"reason": map[string]any{"type": "string", "minLength": 10, "description": "Why these versions are needed: what for, and why this version."},
 			}, "items", "reason"),
 			Annotations: map[string]any{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false},
@@ -564,8 +565,12 @@ func (r *runner) mcpRequestView(rq request) map[string]any {
 		}
 		items = append(items, v)
 	}
-	return map[string]any{"id": rq.ID, "status": rq.outcome(), "feeds": rq.Feeds, "reason": rq.Reason,
+	out := map[string]any{"id": rq.ID, "status": rq.outcome(), "feeds": rq.Feeds, "reason": rq.Reason,
 		"url": r.link(rq.ID), "items": items}
+	if rq.Target != nil {
+		out["target"] = *rq.Target
+	}
+	return out
 }
 
 func mcpRequestVersions(ctx context.Context, r *runner, raw json.RawMessage) (any, error) {
@@ -574,6 +579,7 @@ func mcpRequestVersions(ctx context.Context, r *runner, raw json.RawMessage) (an
 			Format, Name, Version string
 		} `json:"items"`
 		Feeds  []string `json:"feeds"`
+		Target string   `json:"target"`
 		Reason string   `json:"reason"`
 	}
 	if err := decodeArgs(raw, &a); err != nil {
@@ -586,6 +592,9 @@ func mcpRequestVersions(ctx context.Context, r *runner, raw json.RawMessage) (an
 		return nil, toolError{fmt.Sprintf("items: 1 to %d entries", lockfile.MaxItems)}
 	}
 	feeds := a.Feeds
+	if len(feeds) == 0 && a.Target != "" {
+		feeds = []string{a.Target}
+	}
 	if len(feeds) == 0 {
 		f, err := r.mcpFeed("")
 		if err != nil {
@@ -604,6 +613,7 @@ func mcpRequestVersions(ctx context.Context, r *runner, raw json.RawMessage) (an
 	if err != nil {
 		return nil, toolError{err.Error()}
 	}
+	body.Target = a.Target
 	rq, _, err := fetch[request](ctx, r, "POST", "/requests", nil, body)
 	if isNotFound(err) {
 		return nil, toolError{"Yardlock refused: a package or version does not exist upstream (check the name and the exact version; " +

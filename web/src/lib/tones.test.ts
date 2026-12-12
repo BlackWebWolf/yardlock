@@ -37,6 +37,10 @@ const EXPECTED: Record<string, Tone> = {
   quarantined: 'neutral',
   unknown: 'neutral',
   requestable: 'neutral',
+  held: 'warn',
+  evaluating: 'neutral',
+  waiting: 'neutral',
+  stopped: 'neutral',
 }
 
 function schemaUnions(): { name: string; values: string[] }[] {
