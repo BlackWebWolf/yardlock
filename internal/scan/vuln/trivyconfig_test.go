@@ -62,3 +62,28 @@ func TestTrivyConfigReal(t *testing.T) {
 		t.Fatal("scanned an oci artifact")
 	}
 }
+
+// A fail is a reject no approver can override; operator charts need RBAC the embedded checks rate critical.
+func TestTrivyConfigDefaultNeverFails(t *testing.T) {
+	var fail, warn string
+	for _, s := range TrivyConfigCheck.Settings {
+		switch s.Key {
+		case "TRIVY_CONFIG_FAIL_SEVERITY":
+			fail = s.Default
+		case "TRIVY_CONFIG_WARN_SEVERITY":
+			warn = s.Default
+		}
+	}
+	f, err := ParseThreshold(fail)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := ParseThreshold(warn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	crit := []core.Finding{{ID: "KSV-0041", Severity: core.SeverityCritical}}
+	if got := (Thresholds{Fail: f, Warn: w}).Status(crit); got != core.VerdictWarn {
+		t.Fatalf("critical misconfiguration with default thresholds = %s, want warn", got)
+	}
+}

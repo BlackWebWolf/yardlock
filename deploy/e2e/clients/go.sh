@@ -18,7 +18,7 @@ build() { # feed version -> exit code; output in $out
 	mkdir "$d/app"
 	printf 'module e2e\n\ngo 1.21\n\nrequire %s %s\n' "$GO_MOD" "$2" >"$d/app/go.mod"
 	printf 'package main\n\nimport _ "%s"\n\nfunc main() {}\n' "$GO_PKG" >"$d/app/main.go"
-	out=$(cd "$d/app" && env GOPROXY="$B/$1/go" GOAUTH="command $d/auth.sh" GOFLAGS="-mod=mod -modcacherw" GONOSUMDB= GOPRIVATE= \
+	out=$(cd "$d/app" && env GOPROXY="$B/$1/go" GOAUTH="$d/auth.sh" GOFLAGS="-mod=mod -modcacherw" GONOSUMDB= GOPRIVATE= \
 		GOTOOLCHAIN=local GOPATH="$d/gopath" GOCACHE="$d/cache" CGO_ENABLED=0 go build -o "$d/app.bin" . 2>&1)
 	rc=$?
 	if [ "$rc" = 0 ] && ! grep -q "^$GO_MOD $2 h1:" "$d/app/go.sum"; then

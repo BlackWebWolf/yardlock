@@ -7,6 +7,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- `trivy-config` no longer fails a Helm chart by default (`YARDLOCK_TRIVY_CONFIG_FAIL_SEVERITY` default `none`, was
+  `critical`). A fail rejects the version and no approver can override it, so operator charts such as cert-manager
+  (RBAC on secrets and webhooks) could never be approved. High and critical findings still warn and send the chart to
+  review. Set `critical` to restore the old behaviour.
+
+### Fixed
+
+- Go client docs: `GOAUTH` takes the path of the credential program. `GOAUTH="command ..."` only worked where a
+  `command` binary exists (macOS) and failed with 401 elsewhere.
+- The vuln-db release artifact now includes the OSV Go database (only npm before), so the `osv` check can scan Go
+  modules with the published database.
+
 ### Added
 
 - Audit log export to CSV for evidence: `GET /audit/events?format=csv` with the usual filters, and an

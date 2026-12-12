@@ -24,7 +24,7 @@ var TrivyConfigCheck = check.Descriptor{
 	Formats: []core.Format{core.FormatHelm},
 	Settings: []check.Setting{
 		{Key: "TRIVY_BINARY", Default: "trivy", Doc: "path or PATH name of the trivy binary"},
-		{Key: "TRIVY_CONFIG_FAIL_SEVERITY", Default: "critical", Doc: "lowest misconfiguration severity that fails the verdict; none disables"},
+		{Key: "TRIVY_CONFIG_FAIL_SEVERITY", Default: "none", Doc: "lowest misconfiguration severity that fails the verdict (a reject no approver can override); none disables"},
 		{Key: "TRIVY_CONFIG_WARN_SEVERITY", Default: "high", Doc: "lowest misconfiguration severity that warns; none disables"},
 	},
 	Binaries: []string{"TRIVY_BINARY"},

@@ -147,7 +147,7 @@ non-alphanumeric character replaced by `_` (Docker Hub is `DOCKER_IO`). Read by 
 | `YARDLOCK_TRIVY_BINARY` | `trivy` | | scan, vuln-db | Path or `PATH` name of the trivy binary. |
 | `YARDLOCK_TRIVY_FAIL_SEVERITY` | `critical` | | scan | Lowest finding severity that fails the verdict; `none` disables. |
 | `YARDLOCK_TRIVY_WARN_SEVERITY` | `high` | | scan | Lowest finding severity that warns; `none` disables. |
-| `YARDLOCK_TRIVY_CONFIG_FAIL_SEVERITY` | `critical` | | scan | `trivy-config` (Helm charts): lowest misconfiguration severity that fails the verdict; `none` disables. |
+| `YARDLOCK_TRIVY_CONFIG_FAIL_SEVERITY` | `none` | | scan | `trivy-config` (Helm charts): lowest misconfiguration severity that fails the verdict; `none` disables. A fail is a reject no approver can override, so operator charts (RBAC on secrets and webhooks) would never be usable at `critical`. |
 | `YARDLOCK_TRIVY_CONFIG_WARN_SEVERITY` | `high` | | scan | `trivy-config`: lowest misconfiguration severity that warns; `none` disables. |
 | `YARDLOCK_OSV_BINARY` | `osv-scanner` | | scan, vuln-db | Path or `PATH` name of the osv-scanner binary. |
 | `YARDLOCK_OSV_FAIL_SEVERITY` | `critical` | | scan | As for trivy. |

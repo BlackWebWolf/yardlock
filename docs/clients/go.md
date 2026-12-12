@@ -23,8 +23,11 @@ cat >"$HOME/.config/yardlock-goauth" <<EOF
 printf 'https://yardlock.example.com/\n\nAuthorization: Bearer %s\n\n' "\$YARDLOCK_TOKEN"
 EOF
 chmod 700 "$HOME/.config/yardlock-goauth"
-export GOAUTH="command $HOME/.config/yardlock-goauth"
+export GOAUTH="$HOME/.config/yardlock-goauth"
 ```
+
+`GOAUTH` takes the path of the program itself. The word `command` in `go help goauth` is a placeholder, not a
+keyword: `GOAUTH="command ..."` only works where a `command` binary exists (macOS) and fails elsewhere with 401.
 
 `GOAUTH` headers are only sent over HTTPS. `.netrc` (Basic auth) is not accepted.
 

@@ -85,7 +85,7 @@ recorded as blocked `helm` pulls.
 | Check | Kind | What it does |
 |---|---|---|
 | `integrity` | integrity | index digest (classic) or manifest walk and config media type (OCI); `.prov` signature when a keyring is stored |
-| `trivy-config` | misconfiguration | `trivy config` on the chart with its default values; fails at critical, warns at high (`YARDLOCK_TRIVY_CONFIG_FAIL_SEVERITY`, `YARDLOCK_TRIVY_CONFIG_WARN_SEVERITY`). Uses trivy's embedded checks, no database |
+| `trivy-config` | misconfiguration | `trivy config` on the chart with its default values; warns at high, which sends the chart to a human; never fails by default, since a fail is a reject no approver can override and operators need RBAC the checks rate critical (`YARDLOCK_TRIVY_CONFIG_FAIL_SEVERITY`, `YARDLOCK_TRIVY_CONFIG_WARN_SEVERITY`). Uses trivy's embedded checks, no database |
 | `helm-images` | inventory | images referenced by default values and literal `image:` lines in templates (subcharts included), as info findings |
 
 Image vulnerability and EOL checks do not apply to a chart; require them on the images (`oci`).

@@ -55,13 +55,17 @@ jobs:
           [[ "$tdb" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "bad trivy-db digest: $tdb" >&2; exit 1; }
           trivy image --download-db-only --quiet --disable-telemetry --cache-dir "$root/trivy" \
             --db-repository "ghcr.io/aquasecurity/trivy-db@${tdb}"
-          # One npm package, as in `yardlock vuln-db update`: with none, osv-scanner exits 128 and downloads nothing.
+          # One npm package and one Go module, as in `yardlock vuln-db update`: osv-scanner downloads the database of
+          # each ecosystem it sees (none: exit 128, nothing downloaded).
           printf '{"name":"yardlock-self","lockfileVersion":3,"requires":true,"packages":{"":{"name":"yardlock-self","dependencies":{"yardlock-db-refresh":"0.0.0"}},"node_modules/yardlock-db-refresh":{"version":"0.0.0"}}}\n' > "$RUNNER_TEMP/stub/package-lock.json"
+          mkdir -p "$RUNNER_TEMP/stub/go"
+          printf 'module example.com/yardlock-self\n\ngo 1.21\n\nrequire example.com/yardlock-db-refresh v0.0.0\n' > "$RUNNER_TEMP/stub/go/go.mod"
           rc=0
           OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY="$root/osv" osv-scanner scan source --format json --verbosity error \
             --offline-vulnerabilities --download-offline-databases -r "$RUNNER_TEMP/stub" >/dev/null || rc=$?
           [ "$rc" -le 1 ] || exit "$rc"
-          test -n "$(ls -A "$root/trivy")" && test -n "$(ls -A "$root/osv")"
+          test -n "$(ls -A "$root/trivy")"
+          for eco in npm Go; do test -n "$(find "$root/osv" -path "*/$eco/*.zip" -print -quit)" || { echo "no OSV $eco database" >&2; exit 1; }; done
           cp deploy/vuln-db/NOTICE "$root/NOTICE"
           printf 'trivy-db: ghcr.io/aquasecurity/trivy-db@%s\n' "$tdb" > "$root/SOURCES"
           echo "trivy_db=${tdb}" >> "$GITHUB_OUTPUT"
