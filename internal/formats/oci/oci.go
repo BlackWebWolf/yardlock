@@ -62,16 +62,22 @@ func WithMode(m blocked.Mode) Option { return func(a *Adapter) { a.mode = m } }
 // WithBaseURL is Yardlock's public URL, used for request URLs when AdapterDeps.RequestURL is nil.
 func WithBaseURL(u string) Option { return func(a *Adapter) { a.baseURL = u } }
 
+// WithDefaultFeed serves names whose first element is not a feed from this feed, as Docker Hub names,
+// so the registry works as a Docker registry-mirror ("/v2/library/alpine/..."). A feed name always wins.
+func WithDefaultFeed(feed string) Option { return func(a *Adapter) { a.defaultFeed = feed } }
+
 type Adapter struct {
 	deps       core.AdapterDeps
 	tags       TagSource
 	presignTTL time.Duration
 	mode       blocked.Mode
 	baseURL    string
-	log        *slog.Logger
-	up         *Upstream
-	fetcher    Fetcher
-	auth       *AuthConfig
+	// defaultFeed serves names whose first element is not a feed; empty disables the fallback.
+	defaultFeed string
+	log         *slog.Logger
+	up          *Upstream
+	fetcher     Fetcher
+	auth        *AuthConfig
 }
 
 var _ core.FormatAdapter = (*Adapter)(nil)
@@ -155,6 +161,59 @@ func splitName(name string) (feed, repo string, ok bool) {
 	return feed, repo, ok && feed != "" && repo != ""
 }
 
+var errNameInvalid = errors.New("repository name must be {feed}/{repo}")
+
+// repoPath splits a registry path below "/v2/" into the full repository name, the endpoint kind and its reference.
+func repoPath(rest string) (full, kind, ref string, ok bool) {
+	segs := strings.Split(rest, "/")
+	n := len(segs)
+	if n < 3 {
+		return "", "", "", false
+	}
+	kind, ref, full = segs[n-2], segs[n-1], strings.Join(segs[:n-2], "/")
+	if kind != "tags" && kind != "manifests" && kind != "blobs" || kind == "tags" && ref != "list" {
+		return "", "", "", false
+	}
+	return full, kind, ref, true
+}
+
+// resolveFeed splits a full repository name into its feed and the client name below it. A first element naming
+// a feed always wins; any other name belongs to the default feed when one is set.
+func (a *Adapter) resolveFeed(ctx context.Context, full string) (core.Feed, string, error) {
+	feedName, name, ok := splitName(full)
+	if ok {
+		feed, err := a.deps.Catalog.GetFeed(ctx, feedName)
+		if a.defaultFeed == "" || !errors.Is(err, core.ErrNotFound) {
+			return feed, name, err
+		}
+	} else if a.defaultFeed == "" {
+		return core.Feed{}, "", errNameInvalid
+	}
+	feed, err := a.deps.Catalog.GetFeed(ctx, a.defaultFeed)
+	return feed, full, err
+}
+
+// FeedOf names the feed a registry request reads from, or "" when it names none.
+func (a *Adapter) FeedOf(r *http.Request) string {
+	rest, ok := route(r)
+	if !ok {
+		return ""
+	}
+	full, _, _, ok := repoPath(rest)
+	if !ok {
+		return ""
+	}
+	if a.defaultFeed == "" {
+		feed, _, _ := splitName(full)
+		return feed
+	}
+	feed, _, err := a.resolveFeed(r.Context(), full)
+	if err != nil {
+		return ""
+	}
+	return feed.Name
+}
+
 func (a *Adapter) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Docker-Distribution-API-Version", "registry/2.0")
 	rest, ok := route(r)
@@ -183,37 +242,29 @@ func (a *Adapter) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	segs := strings.Split(rest, "/")
-	n := len(segs)
-	if n < 3 {
-		writeError(w, http.StatusNotFound, "NAME_UNKNOWN", "unsupported path", "")
-		return
-	}
-	kind, ref, full := segs[n-2], segs[n-1], strings.Join(segs[:n-2], "/")
-	if kind != "tags" && kind != "manifests" && kind != "blobs" || kind == "tags" && ref != "list" {
+	full, kind, ref, ok := repoPath(rest)
+	if !ok {
 		writeError(w, http.StatusNotFound, "NAME_UNKNOWN", "unsupported path", "")
 		return
 	}
 	if !a.authorize(w, r, full, false) {
 		return
 	}
-	feedName, name, ok := splitName(full)
-	if !ok {
-		writeError(w, http.StatusBadRequest, "NAME_INVALID", "repository name must be {feed}/{repo}", "")
+	feed, name, err := a.resolveFeed(r.Context(), full)
+	switch {
+	case errors.Is(err, errNameInvalid):
+		writeError(w, http.StatusBadRequest, "NAME_INVALID", err.Error(), "")
 		return
-	}
-	feed, err := a.deps.Catalog.GetFeed(r.Context(), feedName)
-	if err != nil {
-		if errors.Is(err, core.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "NAME_UNKNOWN", "unknown feed", "")
-			return
-		}
+	case errors.Is(err, core.ErrNotFound):
+		writeError(w, http.StatusNotFound, "NAME_UNKNOWN", "unknown feed", "")
+		return
+	case err != nil:
 		a.fail(w, r, err)
 		return
 	}
 	switch kind {
 	case "tags":
-		a.tagList(w, r, feed, name)
+		a.tagList(w, r, feed, name, full)
 	case "manifests":
 		a.manifest(w, r, feed, name, ref)
 	default:
@@ -327,7 +378,7 @@ func linkNext(w http.ResponseWriter, r *http.Request, last string) {
 	w.Header().Set("Link", `<`+u.String()+`>; rel="next"`)
 }
 
-func (a *Adapter) tagList(w http.ResponseWriter, r *http.Request, feed core.Feed, name string) {
+func (a *Adapter) tagList(w http.ResponseWriter, r *http.Request, feed core.Feed, name, full string) {
 	pkg, ok := a.repo(w, r, feed, name, "")
 	if !ok {
 		return
@@ -366,7 +417,7 @@ func (a *Adapter) tagList(w http.ResponseWriter, r *http.Request, feed core.Feed
 		return
 	}
 	linkNext(w, r, next)
-	writeJSON(w, map[string]any{"name": feed.Name + "/" + name, "tags": out})
+	writeJSON(w, map[string]any{"name": full, "tags": out})
 }
 
 func (a *Adapter) catalog(w http.ResponseWriter, r *http.Request) {

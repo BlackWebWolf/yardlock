@@ -112,8 +112,8 @@ Only approved, unexpired, unrevoked versions appear in a feed's metadata or can 
 | Go modules, Helm charts, Terraform modules | | | planned |
 | PyPI, Composer, Maven | | | later |
 
-Planned client conveniences: a default feed so the Docker daemon's `registry-mirrors` setting works without
-rewriting image names, and shadow mode for images.
+An optional default OCI feed lets the Docker daemon's `registry-mirrors` setting (and containerd's `hosts.toml`)
+work without rewriting image names; see [docs/clients/docker.md](clients/docker.md).
 
 ## Non-goals
 

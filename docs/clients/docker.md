@@ -20,9 +20,50 @@ The name is `<feed>/<repository>`; the repository part maps to the upstream:
 | `<host>/prod/alpine/terragrunt:1.0` | `docker.io/alpine/terragrunt` |
 | `<host>/prod/ghcr.io/org/app:v1` | `ghcr.io/org/app` (first segment with a dot or colon, or `localhost`, is a registry host) |
 
-`index.docker.io` and `registry-1.docker.io` are treated as `docker.io`. An unknown feed answers `NAME_UNKNOWN`. `GET /v2/_catalog` lists the `<feed>/<repository>` names that have approved images.
+`index.docker.io` and `registry-1.docker.io` are treated as `docker.io`. An unknown feed answers `NAME_UNKNOWN` unless a default feed is set (see below). `GET /v2/_catalog` lists the `<feed>/<repository>` names that have approved images.
 
 Yardlock only pulls from `docker.io`, `ghcr.io`, `quay.io`, `registry.k8s.io`, `gcr.io`, `public.ecr.aws`, `mcr.microsoft.com` and the hosts named in `YARDLOCK_OCI_ENDPOINTS` (add `registry.corp.example=registry.corp.example` to admit a private registry). Image names are client input; other hosts are refused so a name cannot point the gateway at internal addresses.
+
+## Registry mirror (default feed)
+
+A Docker `registry-mirrors` entry or a containerd mirror sends Docker Hub names without a feed (`/v2/library/alpine/...`).
+Set `YARDLOCK_OCI_DEFAULT_FEED=prod` (Helm `config.oci.defaultFeed`) and Yardlock serves every name whose first element
+is not a feed from that feed, as a Docker Hub name: `library/alpine` and `alpine` both map to `docker.io/library/alpine`.
+
+- A feed name always wins: `/v2/staging/alpine/...` is `docker.io/library/alpine` in `staging`, never `staging/alpine`
+  from Docker Hub. A Docker Hub namespace named like one of your feeds can only be pulled with an explicit feed prefix
+  (`<host>/prod/<namespace>/<image>`).
+- Without the setting nothing changes: an unknown first element answers `NAME_UNKNOWN`.
+- The server refuses to start when the setting names a feed that does not exist.
+- The default feed's mode applies: in shadow it serves and records would-block, in enforce it refuses and records the
+  pull in `/stats/blocked` like any other blocked pull.
+
+Docker daemon (`/etc/docker/daemon.json`, then restart dockerd):
+
+```json
+{
+  "registry-mirrors": ["https://yardlock.example.com"]
+}
+```
+
+The daemon uses mirrors only for Docker Hub images, and it silently falls back to Docker Hub when the mirror refuses an
+image. A blocked image is therefore still recorded in Yardlock but pulled from Docker Hub unless egress to Docker Hub
+is blocked. For enforcement, block `registry-1.docker.io` at the network or use explicit `<host>/<feed>/` names.
+dockerd does not send the `docker login` credentials of the mirror host to the mirror, so a mirror setup in practice
+needs `YARDLOCK_OCI_ANONYMOUS_PULL=true` on a network-restricted gateway.
+
+containerd (`/etc/containerd/certs.d/docker.io/hosts.toml`; with `config_path = "/etc/containerd/certs.d"` set for the
+CRI registry plugin):
+
+```toml
+server = "https://registry-1.docker.io"
+
+[host."https://yardlock.example.com"]
+  capabilities = ["pull", "resolve"]
+```
+
+containerd also falls back to `server` when the mirror refuses an image; the same egress advice applies. Credentials
+for the mirror host come from the CRI registry auth config, or use anonymous pull as with dockerd.
 
 ## BuildKit / Dockerfile
 

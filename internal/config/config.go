@@ -112,7 +112,9 @@ type Config struct {
 	OCIEndpoints     map[string]string
 	OCIPlatforms     []string
 	// OCIPresignTTL > 0 redirects OCI blob GETs to presigned S3 URLs valid this long; clients must reach S3.
-	OCIPresignTTL    time.Duration
+	OCIPresignTTL time.Duration
+	// OCIDefaultFeed serves OCI names whose first element is not a feed (Docker registry-mirror use).
+	OCIDefaultFeed   string
 	RawArtifactsFile string
 	// FeedModes sets blocked.Shadow or blocked.Enforce per feed; feeds not listed enforce.
 	FeedModes map[string]blocked.Mode
@@ -354,6 +356,7 @@ func load(l *loader) (Config, error) {
 		OCIAnonymousPull:       l.boolean("OCI_ANONYMOUS_PULL"),
 		OCIPlatforms:           list(l.str("OCI_PLATFORMS", "")),
 		OCIPresignTTL:          l.optDur("OCI_PRESIGN_TTL"),
+		OCIDefaultFeed:         l.str("OCI_DEFAULT_FEED", ""),
 		RawArtifactsFile:       l.str("RAW_ARTIFACTS_FILE", ""),
 		AllowShadowProtected:   l.boolean("ALLOW_SHADOW_PROTECTED"),
 		ScanKeyFile:            l.str("SCAN_KEY_FILE", ""),
