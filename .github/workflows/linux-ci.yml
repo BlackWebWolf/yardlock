@@ -75,8 +75,8 @@ jobs:
           mkdir -p "$TRIVY_CACHE_DIR" "$OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY"
           trivy image --download-db-only --cache-dir "$TRIVY_CACHE_DIR"
           # Scan result is irrelevant here (it has findings by design); only the DB download matters.
-          osv-scanner scan source --offline-vulnerabilities --download-offline-databases -L web/package-lock.json || true
-          test -n "$(find "$OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY" -name '*.zip' -print -quit)"
+          osv-scanner scan source --offline-vulnerabilities --download-offline-databases -L web/package-lock.json -L go.mod || true
+          for eco in npm Go; do test -n "$(find "$OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY" -path "*/$eco/*.zip" -print -quit)" || { echo "no OSV $eco database"; exit 1; }; done
       - name: e2e + scanner tests
         run: go test -tags "integration e2e scanners" ./...
 
