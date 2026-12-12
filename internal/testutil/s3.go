@@ -4,6 +4,7 @@ package testutil
 
 import (
 	"context"
+	"io"
 	"net"
 	"strings"
 	"testing"
@@ -21,9 +22,13 @@ func StartS3(t *testing.T) (endpoint, accessKey, secretKey string) {
 	accessKey, secretKey = "yardlock", "yardlock-secret"
 	cfg := `{"identities":[{"name":"yardlock","credentials":[{"accessKey":"` + accessKey +
 		`","secretKey":"` + secretKey + `"}],"actions":["Admin","Read","Write","List","Tagging"]}]}`
+	// The image defaults to -volume.max=0 (free disk / 1 GiB) and every bucket grows 7 volumes, so on a small CI disk
+	// later buckets get no volume and PutObject returns 500. Fixed count on a capped tmpfs keeps it host-independent.
 	c, err := testcontainers.Run(ctx, seaweedImage,
-		testcontainers.WithCmd("server", "-s3", "-s3.port=8333", "-s3.config=/etc/seaweedfs/s3.json"),
+		testcontainers.WithCmd("server", "-s3", "-s3.port=8333", "-s3.config=/etc/seaweedfs/s3.json",
+			"-volume.max=100", "-master.volumeSizeLimitMB=64"),
 		testcontainers.WithExposedPorts("8333/tcp"),
+		testcontainers.WithTmpfs(map[string]string{"/data": "size=1g"}),
 		testcontainers.WithFiles(testcontainers.ContainerFile{
 			Reader:            strings.NewReader(cfg),
 			ContainerFilePath: "/etc/seaweedfs/s3.json",
@@ -34,6 +39,13 @@ func StartS3(t *testing.T) (endpoint, accessKey, secretKey string) {
 	)
 	if c != nil {
 		t.Cleanup(func() {
+			if t.Failed() {
+				if rc, lerr := c.Logs(context.Background()); lerr == nil {
+					b, _ := io.ReadAll(rc)
+					_ = rc.Close()
+					t.Logf("s3 logs:\n%s", b)
+				}
+			}
 			if err := testcontainers.TerminateContainer(c); err != nil {
 				t.Logf("terminate s3: %v", err)
 			}

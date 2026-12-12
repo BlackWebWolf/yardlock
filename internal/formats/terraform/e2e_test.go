@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -71,7 +72,7 @@ func TestTerraformInit(t *testing.T) {
 	out := runTF(t, tf, work, []string{"TF_CLI_CONFIG_FILE=" + cli, "SSL_CERT_FILE=" + certPath}, "init", "-no-color", "-input=false")
 	lock, err := os.ReadFile(filepath.Join(work, ".terraform.lock.hcl"))
 	check(t, err)
-	if !strings.Contains(string(lock), `version     = "1.0.0"`) {
+	if !regexp.MustCompile(`(?m)^\s*version\s*=\s*"1\.0\.0"$`).Match(lock) {
 		t.Fatalf("lock file does not pin the approved version:\n%s\ninit output:\n%s", lock, out)
 	}
 }
