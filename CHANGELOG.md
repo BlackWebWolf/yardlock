@@ -26,6 +26,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A `400 invalid` API answer said only `invalid request`; the reason was in the gateway log alone. The body's
   `message` now carries the validation reason (`invalid request: invalid repository name "node"`), and the CLI
   prints it. Other errors keep their fixed messages.
+- `yardlock request Dockerfile` refused a `FROM <yardlock host>/<feed>/<image>@sha256:...` (the Yardlock host was
+  taken for an upstream registry), and `yardlock request pkg oci node 22-alpine` refused the short name. OCI names in
+  requests and parsed files are now mapped to the upstream name like a pull (`node` -> `docker.io/library/node`,
+  `<yardlock host>/<feed>/` dropped; the host is the public URL host, the request's host or the CLI's `--url` host).
 
 ### Added
 

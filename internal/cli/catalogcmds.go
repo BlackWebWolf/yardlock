@@ -137,6 +137,9 @@ func (r *runner) diffLockfile(ctx context.Context, path, feed string, warn func(
 	for _, w := range warns {
 		warn(w)
 	}
+	if items, err = r.upstreamImages(ctx, items); err != nil {
+		return nil, nil, err
+	}
 	type pkgKey struct{ format, name string }
 	var keys []pkgKey
 	byPkg := map[pkgKey][]lockfile.Item{}

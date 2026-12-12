@@ -71,6 +71,13 @@ for the mirror host come from the CRI registry auth config, or use anonymous pul
 FROM yardlock.example.com/prod/golang:1.26-alpine@sha256:<digest> AS build
 ```
 
+Request the images of a Dockerfile with `yardlock request Dockerfile --feed prod --reason ...`. A `FROM` that already
+names Yardlock (`FROM ${REGISTRY}/${FEED}/node@sha256:...` with `REGISTRY` the Yardlock host) is mapped back to the
+upstream name with the rules above: the Yardlock host and the feed are dropped. The Yardlock host is the server's
+public URL host or the host the request was sent to (the CLI's `--url` host). A single image is requested with
+`yardlock request pkg oci node 22-alpine ...`: the name is mapped the same way (`docker.io/library/node`) and a tag is
+resolved to the digest it points to upstream; the approval is for that digest.
+
 Always pin by digest. Approval is per digest; tags are only aliases. When a tag is moved upstream to a new digest, the old approval does not follow it: resolving the tag in a feed only succeeds if the digest it points to is approved there, otherwise the manifest request returns 404 `MANIFEST_UNKNOWN` ("manifest not approved in this feed") with the request URL appended to `errors[0].message` (so `docker pull` and `crane` print it), in `errors[0].detail.request_url` and in `X-Yardlock-Request-URL`. Request the new digest, or keep pulling by the old digest. Tag listing (`/tags/list`) shows only tags whose digest is approved in the feed.
 
 ## Authentication

@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"flag"
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -325,6 +327,35 @@ func TestBatchesAbove500(t *testing.T) {
 	out := h.ok("alice", "request", writeLock(t, pk...), "--feed", "staging", "--reason", "bulk")
 	if n := strings.Count(out, "/requests/"); n != 2 {
 		t.Fatalf("want 2 requests, got %d:\n%s", n, out)
+	}
+}
+
+func TestRequestImageNamesAndReasons(t *testing.T) {
+	var asked []string
+	var h *harness
+	h = newHarness(t, func(o *api.Options) {
+		o.Discover = func(_ context.Context, k core.VersionKey) (core.Version, error) {
+			if k.Version == "bad" {
+				return core.Version{}, fmt.Errorf("%w: invalid reference %q", core.ErrInvalid, k.Version)
+			}
+			asked = append(asked, k.Ref.Name+"@"+k.Version)
+			return *h.cat.version(h.cat.add(k.Ref.Format, k.Ref.Name, k.Version, core.StateDiscovered)), nil
+		}
+	})
+	host := strings.TrimPrefix(h.srv.URL, "http://")
+	digest := "sha256:" + strings.Repeat("ab", 32)
+	df := filepath.Join(t.TempDir(), "Dockerfile")
+	if err := os.WriteFile(df, []byte("ARG REGISTRY="+host+"\nARG FEED=staging\nFROM ${REGISTRY}/${FEED}/node@"+digest+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.ok("alice", "request", df, "--feed", "prod", "--reason", "x")
+	h.ok("alice", "request", "pkg", "oci", "node", "22-alpine", "--feed", "prod", "--reason", "x")
+	if want := []string{"docker.io/library/node@" + digest, "docker.io/library/node@22-alpine"}; !slices.Equal(asked, want) {
+		t.Fatalf("asked = %v, want %v", asked, want)
+	}
+	code, _, errw := h.run("alice", "request", "pkg", "oci", "node", "bad", "--feed", "prod", "--reason", "x")
+	if code == 0 || !strings.Contains(errw, `invalid request: invalid reference "bad"`) {
+		t.Fatalf("exit %d, stderr %s", code, errw)
 	}
 }
 
