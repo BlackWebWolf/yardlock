@@ -154,6 +154,10 @@ External checks may not receive any `YARDLOCK_*` variable in their environment.
 
 | Variable | Default | Required when | Read by | Description |
 | --- | --- | --- | --- | --- |
+| `YARDLOCK_BLOB_GC_ENABLED` | `false` | | jobs | Run the periodic blob garbage collection (unreferenced or rejected-only quarantine blobs). |
+| `YARDLOCK_BLOB_GC_EVERY` | `6h` | | jobs | Interval of the blob garbage collection job. |
+| `YARDLOCK_BLOB_GC_GRACE` | `168h` | | jobs | Minimum age of a blob, and time since rejection, before garbage collection may delete it. |
+| `YARDLOCK_BLOB_GC_APPROVED_RETENTION` | (off) | | jobs | Also delete approved-zone copies of versions rejected, expired or revoked everywhere for this long. |
 | `YARDLOCK_EVALUATE_POLL_INTERVAL` | `2s` | | jobs | How often the jobs worker looks for stored verdicts to evaluate. |
 | `YARDLOCK_EXPIRE_EVERY` | `5m` | | jobs | Interval of the approval expiry job. |
 | `YARDLOCK_PROMOTE_EVERY` | `15m` | | jobs | Interval of the scheduled feed promotion job. |
