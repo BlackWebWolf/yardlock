@@ -57,7 +57,7 @@ func (s *Scheduler) HandleHold(ctx context.Context, j core.Job) error {
 	}
 	outcomes := make([]core.Outcome, 0, len(feeds))
 	for _, f := range feeds {
-		o, err := s.Policy.Evaluate(ctx, core.PolicyInput{Version: v, Feed: f, Requester: req.Requester, Scans: latest, Now: now, Approved: approved})
+		o, err := s.Policy.Evaluate(ctx, core.PolicyInput{Version: v, Feed: f, Requester: req.Requester, RequestKind: req.Kind, RequestedAt: req.CreatedAt, Scans: latest, Now: now, Approved: approved})
 		if err != nil {
 			return err
 		}
