@@ -48,6 +48,10 @@ and `approved/*`; the scan worker reads `quarantine/*` only; the audit anchor re
 `audit-anchors/*` only. Gateway, jobs and audit anchor may `ListBucket` (a missing object is then a 404, not a
 403); the scan worker needs only `GetObject` on `quarantine/*`, `ListBucket` is optional.
 
+Blob GC (`config.blobGC.enabled`, off by default) runs in the jobs pod and needs `s3:ListBucket` plus
+`s3:DeleteObject` on `quarantine/*` (and `approved/*` with `approvedRetention`). On a versioned bucket a
+delete only adds a delete marker: add a lifecycle rule that expires noncurrent versions to reclaim space.
+
 ### Secrets and ConfigMaps the chart expects
 
 Create these in the release namespace before `helm install` (names are the defaults in `values.yaml`):

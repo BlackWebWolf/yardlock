@@ -16,7 +16,10 @@ import (
 
 type Store struct{ root string }
 
-var _ core.BlobStore = (*Store)(nil)
+var (
+	_ core.BlobStore = (*Store)(nil)
+	_ blob.Lister    = (*Store)(nil)
+)
 
 func New(root string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Join(root, ".tmp"), 0o750); err != nil {
@@ -137,6 +140,46 @@ func (s *Store) Delete(_ context.Context, z core.Zone, d core.Digest) error {
 		return err
 	}
 	return nil
+}
+
+func (s *Store) List(ctx context.Context, z core.Zone, fn func(blob.Entry) error) error {
+	dir := filepath.Join(s.root, string(z), "sha256")
+	f, err := os.Open(dir)
+	if errors.Is(err, iofs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		ents, err := f.ReadDir(256)
+		for _, e := range ents {
+			d := core.Digest("sha256:" + e.Name())
+			if _, _, perr := blob.Parse(d); perr != nil || !e.Type().IsRegular() {
+				continue
+			}
+			info, ierr := e.Info()
+			if errors.Is(ierr, iofs.ErrNotExist) {
+				continue
+			}
+			if ierr != nil {
+				return ierr
+			}
+			if ferr := fn(blob.Entry{Digest: d, Size: info.Size(), ModTime: info.ModTime()}); ferr != nil {
+				return ferr
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
 }
 
 // PresignGet is unsupported: the filesystem store has no URL scheme.

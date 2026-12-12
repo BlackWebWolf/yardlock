@@ -221,4 +221,40 @@ func Run(t *testing.T, newStore Factory) {
 			t.Fatalf("status %d body %q", resp.StatusCode, got)
 		}
 	})
+
+	t.Run("list", func(t *testing.T) {
+		s := newStore(t)
+		l, ok := s.(blob.Lister)
+		if !ok {
+			t.Skip("store does not list")
+		}
+		other := []byte("second blob")
+		od := digestOf(other)
+		for _, b := range [][]byte{data, other} {
+			if _, err := s.Put(ctx, "", bytes.NewReader(b)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := s.Promote(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+		list := func(z core.Zone) map[core.Digest]blob.Entry {
+			got := map[core.Digest]blob.Entry{}
+			if err := l.List(ctx, z, func(e blob.Entry) error { got[e.Digest] = e; return nil }); err != nil {
+				t.Fatal(err)
+			}
+			return got
+		}
+		q := list(core.ZoneQuarantine)
+		if len(q) != 2 || q[d].Size != int64(len(data)) || q[od].Size != int64(len(other)) || q[d].ModTime.IsZero() {
+			t.Fatalf("quarantine = %+v", q)
+		}
+		if a := list(core.ZoneApproved); len(a) != 1 || a[d].Size != int64(len(data)) {
+			t.Fatalf("approved = %+v", a)
+		}
+		stop := errors.New("stop")
+		if err := l.List(ctx, core.ZoneQuarantine, func(blob.Entry) error { return stop }); !errors.Is(err, stop) {
+			t.Fatalf("callback error = %v", err)
+		}
+	})
 }

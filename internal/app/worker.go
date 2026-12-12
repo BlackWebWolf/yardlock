@@ -19,6 +19,7 @@ import (
 	"github.com/riverqueue/river"
 
 	"github.com/BlackWebWolf/yardlock/internal/approval"
+	"github.com/BlackWebWolf/yardlock/internal/blobgc"
 	"github.com/BlackWebWolf/yardlock/internal/catalog"
 	"github.com/BlackWebWolf/yardlock/internal/check"
 	"github.com/BlackWebWolf/yardlock/internal/config"
@@ -92,9 +93,11 @@ func NewWorker(ctx context.Context, cfg config.Config, log *slog.Logger, role co
 	}
 	if role == config.RoleJobs {
 		o.Workers = workers
-		o.Periodic = schedule.PeriodicJobs(schedule.PeriodicConfig{
-			ExpireEvery: cfg.ExpireEvery, PromoteEvery: cfg.PromoteEvery, RecheckHour: cfg.RecheckHour,
-		})
+		pc := schedule.PeriodicConfig{ExpireEvery: cfg.ExpireEvery, PromoteEvery: cfg.PromoteEvery, RecheckHour: cfg.RecheckHour}
+		if cfg.BlobGC {
+			pc.BlobGCEvery = cfg.BlobGCEvery
+		}
+		o.Periodic = schedule.PeriodicJobs(pc)
 	}
 	d, err := open(ctx, cfg, role, log, o.Options)
 	if err != nil {
@@ -137,6 +140,10 @@ func (w *Worker) buildJobs(workers *river.Workers, o WorkerOptions) error {
 		return fmt.Errorf("notify: %w", err)
 	}
 	promoter := &approval.Promoter{Store: w.Catalog, Blobs: w.Blobs, Log: w.Log}
+	gc, err := w.blobGC()
+	if err != nil {
+		return err
+	}
 	handlers := []struct {
 		kind core.JobKind
 		h    queue.Handler
@@ -147,6 +154,7 @@ func (w *Worker) buildJobs(workers *river.Workers, o WorkerOptions) error {
 		{core.JobAdvisoryRecheck, func(ctx context.Context, _ core.Job) error { return w.recheck(ctx, s) }},
 		{core.JobNotify, deliver.Handle},
 		{core.JobPromote, promoter.Handle},
+		{core.JobBlobGC, gc},
 	}
 	for _, x := range handlers {
 		if err := queue.Register(workers, x.kind, x.h); err != nil {
@@ -176,6 +184,22 @@ func (w *Worker) buildJobs(workers *river.Workers, o WorkerOptions) error {
 	}
 	w.Log.Info("jobs worker ready")
 	return nil
+}
+
+// blobGC is registered even when disabled, so a blob_gc job left from an enabled run is a no-op.
+func (w *Worker) blobGC() (queue.Handler, error) {
+	cfg := w.Config
+	if !cfg.BlobGC {
+		return func(context.Context, core.Job) error { return nil }, nil
+	}
+	c, err := blobgc.New(blobgc.Config{
+		Catalog: w.Catalog, Blobs: w.Blobs, Audit: w.Audit, Grace: cfg.BlobGCGrace,
+		ApprovedRetention: cfg.BlobGCRetention, Now: w.Now, Logger: w.Log, Registerer: w.reg,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("blob gc: %w", err)
+	}
+	return c.Handle, nil
 }
 
 func (w *Worker) expire(ctx context.Context, s *schedule.Scheduler) error {

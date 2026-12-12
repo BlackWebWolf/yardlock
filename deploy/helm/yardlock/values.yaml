@@ -131,6 +131,13 @@ config:
     expireEvery: 5m
     promoteEvery: 15m
     recheckHour: 2
+  # blob_gc job (jobs role): deletes quarantine blobs that only rejected versions reference, or none, after
+  # gracePeriod. Approved, pending, expired and revoked versions keep their quarantine copies.
+  blobGC:
+    enabled: false
+    every: 6h
+    gracePeriod: 168h
+    approvedRetention: ""  # e.g. 2160h: also delete approved/ copies of versions all rejected/expired/revoked that long; empty = keep
   extraEnv: []            # plain name/value pairs for gateway and jobs (e.g. YARDLOCK_OCI_DOCKER_IO_USERNAME)
 
 # Policy rules (YAML) from a pre-existing ConfigMap; required, hot-reloaded. It must set required_scanners for every

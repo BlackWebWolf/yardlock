@@ -31,7 +31,7 @@ type BlobStore interface {
 	// Stat looks in approved first, then quarantine. ErrNotFound if in neither.
 	Stat(ctx context.Context, d Digest) (BlobInfo, error)
 	// Promote copies quarantine -> approved and is idempotent. The quarantine copy
-	// is kept for rescans; garbage collection is out of scope.
+	// is kept for rescans; only blob GC (internal/blobgc) removes unreferenced copies.
 	Promote(ctx context.Context, d Digest) error
 	// PresignGet returns a time-limited URL for an approved blob only.
 	PresignGet(ctx context.Context, d Digest, ttl time.Duration) (string, error)
@@ -173,7 +173,7 @@ type Catalog interface {
 	// PutFiles records newly added files in one version.files audit event (path, url, digest).
 	PutFiles(ctx context.Context, versionID ID, files []VersionFile) error
 	ListFiles(ctx context.Context, versionID ID) ([]VersionFile, error)
-	// DigestReferenced reports whether any version pins d or lists it as a file.
+	// DigestReferenced reports whether any version pins d or lists it as a file or provenance material.
 	DigestReferenced(ctx context.Context, d Digest) (bool, error)
 	// SetAlias also records the observation in the alias history.
 	SetAlias(ctx context.Context, a VersionAlias) error
@@ -351,6 +351,8 @@ const (
 	JobFeedPromote JobKind = "feed_promote"
 	// JobAdvisoryRecheck enqueues the nightly re-scan of approved versions.
 	JobAdvisoryRecheck JobKind = "advisory_recheck"
+	// JobBlobGC deletes blobs no live version references.
+	JobBlobGC JobKind = "blob_gc"
 )
 
 type Job struct {
