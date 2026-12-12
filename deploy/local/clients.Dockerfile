@@ -24,7 +24,7 @@ RUN set -eu; \
 
 # Same version and sha256 values as hack/tools.env (make verify-tools checks they match); the download is also checked
 # against the release's published .sha256sum.
-FROM node:22-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694 AS helm
+FROM node:26-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS helm
 ARG TARGETARCH
 ARG HELM_VERSION=4.3.3
 ARG HELM_SHA256_AMD64=6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
