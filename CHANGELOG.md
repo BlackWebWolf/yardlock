@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-12
+
 ### Added
 
 - Compliance reports (see `docs/compliance.md`):
@@ -108,6 +110,7 @@ First public release.
 - Helm chart with NetworkPolicies, a separate scanner image and in-cluster vulnerability database refresh, plus
   a Docker Compose local stack. Release images are multi-arch, signed with cosign and carry SBOM attestations.
 
-[Unreleased]: https://github.com/BlackWebWolf/yardlock/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/BlackWebWolf/yardlock/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/BlackWebWolf/yardlock/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/BlackWebWolf/yardlock/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/BlackWebWolf/yardlock/releases/tag/v0.1.0
