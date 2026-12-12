@@ -23,7 +23,7 @@ func (e *env) held(feed string) (core.Version, core.RequestItem, core.Job) {
 	v, item := e.quarantined(t0, feed)
 	hold := t0.Add(7 * 24 * time.Hour)
 	e.check(e.cat.SaveScan(ctx, v.ID, core.ScanVerdict{VersionID: v.ID, Scanner: "osv", Status: core.VerdictPass,
-		StartedAt: t0, FinishedAt: t0}))
+		StartedAt: e.now, FinishedAt: e.now}))
 	e.check(e.cat.SetItemOutcome(ctx, item.ID, core.Outcome{Kind: core.OutcomeHold, Until: &hold}))
 	e.now = hold
 	return v, item, core.Job{Kind: core.JobRecheckHold, RequestItemID: item.ID, VersionID: v.ID}

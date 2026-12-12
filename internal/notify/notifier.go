@@ -166,7 +166,7 @@ func (n *Notifier) OnRequestCreated(ctx context.Context, r core.Request) error {
 	return n.Publish(ctx, e)
 }
 
-func (n *Notifier) OnDecision(ctx context.Context, d api.DecisionEvent) error {
+func (n *Notifier) OnDecision(ctx context.Context, d core.DecisionEvent) error {
 	kind, title := core.NotifyDecided, "Decision recorded"
 	switch d.Decision.Kind {
 	case core.DecisionApprove:

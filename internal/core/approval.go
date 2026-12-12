@@ -76,6 +76,12 @@ func LatestVerdicts(scans []ScanVerdict) []ScanVerdict {
 	return out
 }
 
+// FreshVerdicts keeps the newest run of every scanner that finished after the version entered its
+// current state; older runs no longer describe it.
+func FreshVerdicts(scans []ScanVerdict, v Version) []ScanVerdict {
+	return slices.DeleteFunc(LatestVerdicts(scans), func(s ScanVerdict) bool { return s.FinishedAt.Before(v.StateChangedAt) })
+}
+
 // AutoApproveAllowed re-asserts the policy guarantee (ADR 0006, F10): only an all-pass set of verdicts auto-approves.
 func AutoApproveAllowed(verdicts []ScanVerdict) bool {
 	return len(verdicts) > 0 && !slices.ContainsFunc(verdicts, func(s ScanVerdict) bool { return s.Status != VerdictPass })

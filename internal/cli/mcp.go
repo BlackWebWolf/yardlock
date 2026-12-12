@@ -300,12 +300,14 @@ type preflight struct {
 		RevokedAt string `json:"revoked_at"`
 		Reason    string `json:"reason"`
 	} `json:"revocation"`
-	Feeds []struct {
-		Feed      string `json:"feed"`
-		State     string `json:"state"`
-		RequestID *int64 `json:"request_id"`
-	} `json:"feeds"`
-	CanRequest bool `json:"can_request"`
+	Feeds      []preflightFeed `json:"feeds"`
+	CanRequest bool            `json:"can_request"`
+}
+
+type preflightFeed struct {
+	Feed      string `json:"feed"`
+	State     string `json:"state"`
+	RequestID *int64 `json:"request_id"`
 }
 
 func mcpCheckVersion(ctx context.Context, r *runner, raw json.RawMessage) (any, error) {

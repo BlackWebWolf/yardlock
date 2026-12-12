@@ -89,6 +89,7 @@ type VersionFile struct {
 	Size      int64
 	MediaType string
 	URL       string // upstream source, when known
+	H1        string // Terraform "h1:" hash of the unpacked archive; empty if not computed
 }
 
 type VersionAlias struct {
@@ -304,6 +305,14 @@ type Decision struct {
 	DecidedAt time.Time
 	// CI is the pipeline context of a pipeline Decider; it is written to the audit event, not the decision row.
 	CI *CIContext
+}
+
+// DecisionEvent describes one recorded decision; Request and Item are nil/zero for promotions.
+type DecisionEvent struct {
+	Decision Decision
+	Version  Version
+	Request  *Request
+	Item     RequestItem
 }
 
 // CIContext is what a pipeline JWT says about the job that acted (F05).

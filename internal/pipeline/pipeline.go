@@ -11,7 +11,6 @@ import (
 
 	"github.com/riverqueue/river"
 
-	"github.com/BlackWebWolf/yardlock/internal/api"
 	"github.com/BlackWebWolf/yardlock/internal/core"
 	"github.com/BlackWebWolf/yardlock/internal/queue"
 )
@@ -38,7 +37,7 @@ type Store interface {
 
 // DecisionHook is told about decisions the pipeline takes itself (api.Hooks satisfies it).
 type DecisionHook interface {
-	OnDecision(ctx context.Context, e api.DecisionEvent) error
+	OnDecision(ctx context.Context, e core.DecisionEvent) error
 }
 
 type Config struct {
@@ -134,4 +133,4 @@ func (h RequestHook) OnRequestCreated(ctx context.Context, r core.Request) error
 	return errors.Join(errs...)
 }
 
-func (RequestHook) OnDecision(context.Context, api.DecisionEvent) error { return nil }
+func (RequestHook) OnDecision(context.Context, core.DecisionEvent) error { return nil }

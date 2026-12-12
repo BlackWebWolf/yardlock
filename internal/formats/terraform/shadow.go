@@ -108,7 +108,7 @@ func (a *Adapter) shadowMetadata(w http.ResponseWriter, r *http.Request, t targe
 		if !ok || !isSHA {
 			continue
 		}
-		h1, err := a.h1Of(ctx, f.Digest)
+		h1, err := a.h1Of(ctx, f)
 		if err != nil {
 			a.fail(w, err)
 			return

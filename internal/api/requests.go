@@ -378,11 +378,11 @@ func (a *API) promote(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, err)
 		return
 	}
-	a.fireDecision(r, DecisionEvent{Decision: d, Version: v})
+	a.fireDecision(r, core.DecisionEvent{Decision: d, Version: v})
 	writeJSON(w, http.StatusOK, decisionView(d))
 }
 
-func (a *API) fireDecision(r *http.Request, e DecisionEvent) {
+func (a *API) fireDecision(r *http.Request, e core.DecisionEvent) {
 	if err := a.hooks.OnDecision(r.Context(), e); err != nil {
 		a.log.ErrorContext(r.Context(), "OnDecision hook", "decision", e.Decision.ID, "err", err)
 	}
@@ -482,7 +482,7 @@ func (a *API) decide(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, d := range res.Items {
 		cur := res.Request
-		a.fireDecision(r, DecisionEvent{Decision: d.Decision, Version: d.Version, Request: &cur, Item: d.Item})
+		a.fireDecision(r, core.DecisionEvent{Decision: d.Decision, Version: d.Version, Request: &cur, Item: d.Item})
 	}
 	a.respondRequest(w, r, http.StatusOK, res.Request, true)
 }

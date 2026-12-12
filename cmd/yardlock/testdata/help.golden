@@ -27,5 +27,6 @@ Client commands (server from --url or YARDLOCK_URL, token from --token or YARDLO
   diff                     compare a lockfile with a feed (exit 1 if anything is missing)
   export                   list approved versions of a feed with expiry
   seed                     build a catalog seeding plan from repos, cluster pods and tools (dry run by default)
+  why                      explain why a version is or is not installable, and how to request it
   me                       show the authenticated principal
   mcp                      serve the Model Context Protocol on stdin/stdout for AI coding agents (check, list, request)

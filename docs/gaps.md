@@ -76,6 +76,7 @@ Decided by the owner, 2026-12-12.
 - Effect: one historical `fail` or unsigned row forces reject/review forever. This fails safe but is wrong.
 - Fix: reuse the pipeline's latest-per-scanner selection.
 - Acceptance: a unit test shows an old `fail` followed by a newer `pass` lets the hold auto-approve.
+- Done: the hold re-check and the pipeline share `core.FreshVerdicts` (newest run per scanner, finished after the version entered quarantine). `TestHoldUsesLatestVerdictPerScanner`. Hold verdicts are still not signature-checked as the pipeline's are.
 
 ---
 
@@ -145,6 +146,7 @@ Decided by the owner, 2026-12-12.
 - Evidence: `internal/formats/terraform/h1.go:19-47` downloads every platform zip from S3 on the first `<version>.json` request and caches the result in memory.
 - Fix: compute `h1:` at ingest (pipeline fetch) and store it as provenance or in a column; serve it from the catalog.
 - Acceptance: after a gateway restart, `<version>.json` for a 14-platform provider answers in under 1 s with no S3 GETs.
+- Done: the terraform fetch spools each archive to a temp file while it streams into quarantine and stores its `h1:` in the new `version_files.h1` column (migration `0016_version_file_h1.sql`; a provenance kind would need a blob GET to read back). `<version>.json` serves the stored hash. Files ingested earlier are hashed once from the approved or quarantine copy (blob GC keeps quarantine copies of live versions) and written back. `TestH1StoredAtIngest`: a fresh adapter serves `h1:` with no blob GETs, both after ingest and after the lazy write-back.
 
 ### G-VAL-7 (P2) Shadow mode re-downloads from upstream on every request
 - Evidence: `internal/formats/npm/tarball.go:315` and `internal/formats/raw/adapter.go:230` call `FetchUpstream` on every unapproved tarball request. Terraform and OCI shadow fetches run inline under the request timeout (`terraform/upstream_ops.go:39`).
@@ -186,6 +188,7 @@ Decided by the owner, 2026-12-12.
   - Mention it in the client docs and in npm's `notice` header where supported.
   - Fix `docs/clients/npm.md` "Blocked install" to describe the "no matching version" case.
 - Acceptance: a golden-file test for `yardlock why`; the client docs are updated.
+- Done: `yardlock why <format> <name> <version> [--feed F ...]` (default `YARDLOCK_FEED`) reads `/versions/resolve` and prints the version state and, per feed, the state, the open request's outcome and reasons with its link, the revocation reason, or the `yardlock request pkg` command and request form URL. `--json` prints the raw preflight. Golden file `internal/cli/testdata/why.golden.txt`; listed in `yardlock --help`. `docs/clients/npm.md` describes the filtered-packument `ETARGET` case; `docs/clients/terraform.md` points to `yardlock why`. Not done: an `npm-notice` header on filtered packuments.
 
 ### G-VAL-12 (P3) Tests against real clients are thin for OCI
 - No test runs against a Docker daemon, containerd or BuildKit; there are no large-layer or slow-transfer tests and no yarn/pnpm tests.
@@ -252,6 +255,7 @@ Decided by the owner, 2026-12-12.
 - `internal/pipeline/pipeline.go:14,41` and `evaluate.go:11,198` import `internal/api` only for `api.DecisionEvent`.
 - Fix: move `DecisionEvent` to `internal/core`.
 - Acceptance: `go list -deps ./internal/pipeline | grep internal/api` is empty.
+- Done: `DecisionEvent` lives in `internal/core` (same fields); `pipeline` no longer imports `api`.
 
 ### G-UX-8 (P2) Operator first install is heavy
 - `docs/deploy/kubernetes.md` needs about 15 objects (5 DSNs, session key, OCI key, two Ed25519 keys, OIDC, owner role with `CREATEROLE`, Object Lock bucket). Only local has a generator (`cmd/devidp/secrets.go`).

@@ -274,3 +274,17 @@ func (f *fakeCatalog) GetFeed(_ context.Context, name string) (core.Feed, error)
 func (f *fakeCatalog) LastPulled(context.Context, []core.ID) (map[core.ID]core.PullSummary, error) {
 	return map[core.ID]core.PullSummary{}, nil
 }
+
+func (f *fakeCatalog) OpenRequestsForVersion(_ context.Context, vid core.ID) ([]core.Request, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []core.Request
+	for _, r := range f.requests {
+		if r.Status == core.RequestOpen && slices.ContainsFunc(r.Items, func(it core.RequestItem) bool {
+			return it.VersionID == vid && it.Status == core.ItemPending
+		}) {
+			out = append(out, *r)
+		}
+	}
+	return out, nil
+}

@@ -8,17 +8,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/BlackWebWolf/yardlock/internal/api"
 	"github.com/BlackWebWolf/yardlock/internal/core"
 	"github.com/BlackWebWolf/yardlock/internal/schedule"
 )
 
 const minHold = time.Minute
-
-// freshVerdicts are the latest verdicts that finished after the version entered quarantine.
-func freshVerdicts(scans []core.ScanVerdict, v core.Version) []core.ScanVerdict {
-	return slices.DeleteFunc(core.LatestVerdicts(scans), func(s core.ScanVerdict) bool { return s.FinishedAt.Before(v.StateChangedAt) })
-}
 
 // checked downgrades verdicts that are unsigned, badly signed, or bound to another digest to error (ADR 0006).
 func (p *Pipeline) checked(scans []core.ScanVerdict, v core.Version) []core.ScanVerdict {
@@ -67,7 +61,7 @@ func (p *Pipeline) HandleEvaluate(ctx context.Context, j core.Job) error {
 	}
 	var verdicts []core.ScanVerdict
 	if v.State == core.StateQuarantined {
-		verdicts = freshVerdicts(scans, v)
+		verdicts = core.FreshVerdicts(scans, v)
 		if len(verdicts) == 0 {
 			if p.now().Sub(v.StateChangedAt) < p.cfg.ScanTimeout {
 				return nil
@@ -195,7 +189,7 @@ func (p *Pipeline) decide(ctx context.Context, req core.Request, item core.Reque
 	}
 	for _, d := range res.Items {
 		r := res.Request
-		if err := p.cfg.Hooks.OnDecision(ctx, api.DecisionEvent{Decision: d.Decision, Version: d.Version, Request: &r, Item: d.Item}); err != nil {
+		if err := p.cfg.Hooks.OnDecision(ctx, core.DecisionEvent{Decision: d.Decision, Version: d.Version, Request: &r, Item: d.Item}); err != nil {
 			p.cfg.Log.ErrorContext(ctx, "decision hook", "item", d.Item.ID, "err", err)
 		}
 	}
