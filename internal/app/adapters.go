@@ -43,10 +43,14 @@ func (d *Deps) adapterDeps() core.AdapterDeps {
 }
 
 func (d *Deps) pinningConfig(reg prometheus.Registerer, format string) pinning.Config {
-	return pinning.Config{
+	pc := pinning.Config{
 		Catalog: d.Catalog, Blobs: d.Blobs, Audit: d.Audit, Alerter: d.Notifier, Now: d.Now,
 		Registerer: prometheus.WrapRegistererWith(prometheus.Labels{"fetcher": format}, reg),
 	}
+	if d.lockPool != nil {
+		pc.Locker = pinning.PGLocker{Pool: d.lockPool}
+	}
+	return pc
 }
 
 // buildAdapters constructs every enabled adapter; reg receives their metrics. When any feed runs in

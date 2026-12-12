@@ -134,6 +134,7 @@ type env struct {
 	alert *fakeAlerter
 	blobs core.BlobStore
 	body  atomic.Value
+	hits  atomic.Int32
 	url   string
 }
 
@@ -146,6 +147,7 @@ func setup(t *testing.T, maxSize int64) *env {
 			http.NotFound(w, r)
 			return
 		}
+		e.hits.Add(1)
 		_, _ = w.Write([]byte(e.body.Load().(string)))
 	}))
 	t.Cleanup(srv.Close)
@@ -185,8 +187,11 @@ func TestFirstFetchPins(t *testing.T) {
 		t.Fatalf("fetcher duplicated the catalog's pin event: %v", e.audit.actions)
 	}
 	res, err = e.f.Fetch(context.Background(), e.req())
-	if err != nil || res.Pinned {
+	if err != nil || res.Pinned || res.Info.Digest != sum("original bytes") {
 		t.Fatalf("refetch res=%+v err=%v", res, err)
+	}
+	if n := e.hits.Load(); n != 1 {
+		t.Fatalf("upstream downloads = %d, want 1: a stored pin must be reused", n)
 	}
 }
 
@@ -196,6 +201,13 @@ func TestTamperedRefetch(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.body.Store("tampered bytes!")
+	// The stored blob is served while it exists; once it is gone the refetch must match the pin.
+	if res, err := e.f.Fetch(context.Background(), e.req()); err != nil || res.Info.Digest != sum("original bytes") {
+		t.Fatalf("refetch with blob stored: %+v %v", res, err)
+	}
+	if err := e.blobs.Delete(context.Background(), core.ZoneQuarantine, sum("original bytes")); err != nil {
+		t.Fatal(err)
+	}
 	_, err := e.f.Fetch(context.Background(), e.req())
 	if !errors.Is(err, core.ErrDigestMismatch) {
 		t.Fatalf("err=%v", err)

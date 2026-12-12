@@ -219,23 +219,33 @@ func (a *Adapter) refuse(w http.ResponseWriter, r *http.Request, feed string, k 
 // serveShadow pins an unapproved version through the fetcher, serves it from quarantine and records it as would-block.
 func (a *Adapter) serveShadow(w http.ResponseWriter, r *http.Request, feed string, k core.VersionKey, file, want string) {
 	ctx := r.Context()
-	if v, err := a.deps.Catalog.GetVersion(ctx, k); err == nil && blocked.Denied(v.State) {
+	v, err := a.deps.Catalog.GetVersion(ctx, k)
+	if err == nil && blocked.Denied(v.State) {
 		a.refuse(w, r, feed, k)
 		return
 	}
-	uv, err := a.FetchUpstream(ctx, k)
-	if errors.Is(err, core.ErrNotFound) {
-		a.NotFound(w, r, k, a.requestURL(feed, k))
-		return
-	}
-	if err != nil {
-		a.fail(w, err)
-		return
-	}
 	var f core.VersionFile
-	for _, uf := range uv.Files {
-		if uf.Path == file {
-			f = uf
+	if err == nil {
+		// Bytes pinned by an earlier request are served as stored, without another upstream download.
+		if f, err = a.storedFile(ctx, v.ID, file); err != nil {
+			a.fail(w, err)
+			return
+		}
+	}
+	if f.Digest == "" {
+		uv, err := a.FetchUpstream(ctx, k)
+		if errors.Is(err, core.ErrNotFound) {
+			a.NotFound(w, r, k, a.requestURL(feed, k))
+			return
+		}
+		if err != nil {
+			a.fail(w, err)
+			return
+		}
+		for _, uf := range uv.Files {
+			if uf.Path == file {
+				f = uf
+			}
 		}
 	}
 	if f.Digest == "" {
@@ -250,7 +260,12 @@ func (a *Adapter) serveShadow(w http.ResponseWriter, r *http.Request, feed strin
 		http.Error(w, fmt.Sprintf("expected sha256 %s, pinned %s", want, f.Digest), http.StatusConflict)
 		return
 	}
-	rc, info, err := a.deps.Blobs.Get(ctx, core.ZoneQuarantine, f.Digest)
+	bi, err := a.deps.Blobs.Stat(ctx, f.Digest)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	rc, info, err := a.deps.Blobs.Get(ctx, bi.Zone, f.Digest)
 	if err != nil {
 		a.fail(w, err)
 		return
@@ -265,6 +280,26 @@ func (a *Adapter) serveShadow(w http.ResponseWriter, r *http.Request, feed strin
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("X-Yardlock-Digest", string(f.Digest))
 	blob.Serve(w, r, rc, info.Size)
+}
+
+// storedFile returns the pinned file of the version when its blob is still stored, else a zero file.
+func (a *Adapter) storedFile(ctx context.Context, id core.ID, file string) (core.VersionFile, error) {
+	files, err := a.deps.Catalog.ListFiles(ctx, id)
+	if err != nil {
+		return core.VersionFile{}, err
+	}
+	for _, f := range files {
+		if f.Path != file {
+			continue
+		}
+		if _, err := a.deps.Blobs.Stat(ctx, f.Digest); errors.Is(err, core.ErrNotFound) {
+			return core.VersionFile{}, nil
+		} else if err != nil {
+			return core.VersionFile{}, err
+		}
+		return f, nil
+	}
+	return core.VersionFile{}, nil
 }
 
 // NotFound answers 404 in plain text with the request hint.

@@ -109,6 +109,7 @@ Decided by the owner, 2026-12-12.
   - `internal/formats/npm/client.go:109-111`: the only cache is in memory, per replica, 128 entries, cleared all at once.
 - Fix: build the packument for approved versions from the stored pinned entries (G-SEC-1 makes these trustworthy) whenever upstream fails or times out. Optionally keep a shared last-good packument in Postgres or S3 with its ETag.
 - Acceptance: an integration test approves versions, stops the fake upstream, and `npm install` of approved versions still succeeds.
+- Done: when the upstream packument fails, the gateway serves the last packument this replica saw, else one built from the stored pinned entries of approved versions (dist-tags from catalog aliases, `latest` = highest approved). `TestPackumentServedWhenUpstreamDown` stops upstream and fetches packument plus tarballs. No shared last-good copy.
 
 ### G-VAL-4 (P1) No blob garbage collection or retention
 - Evidence:
@@ -143,11 +144,13 @@ Decided by the owner, 2026-12-12.
 - Evidence: `internal/formats/npm/tarball.go:315` and `internal/formats/raw/adapter.go:230` call `FetchUpstream` on every unapproved tarball request. Terraform and OCI shadow fetches run inline under the request timeout (`terraform/upstream_ops.go:39`).
 - Fix: serve already-pinned quarantine bytes when present; fetch once, single-flight across replicas (e.g. a Postgres advisory lock keyed by version).
 - Acceptance: 10 concurrent shadow requests for one unapproved tarball cause exactly 1 upstream download.
+- Done: raw shadow serves the pinned file while its blob exists (`TestShadowDownloadsOnce`: 10 concurrent requests, 1 download, then served with upstream down). npm and terraform shadow already served pinned files; OCI skips any blob already stored. Concurrent first fetches are single-flighted by G-VAL-8. Terraform/OCI shadow fetches still run inline under the request timeout.
 
 ### G-VAL-8 (P2) Thundering herd on first fetch
 - Evidence: `internal/pinning/pinning.go:375`: the lock is per process only. `pinning.go:150` opens upstream even when a pin already exists, so a waiter downloads again after the lock is released.
 - Fix: after acquiring the lock, check for an existing pin and blob first. Use a cross-replica lock (advisory lock) for first fetch.
 - Acceptance: a concurrency test with 2 gateway instances and 20 requests does 1 upstream download.
+- Done: `pinning.Fetch` takes a Postgres advisory lock per version (`pinning.PGLocker`, on a dedicated 16-connection pool) and reuses an existing pin whose blob is stored instead of downloading. A pinned version whose blob is gone is downloaded and compared against the pin as before. `TestIntegrationFirstFetchSingleFlightAcrossReplicas`: 2 fetchers, 20 requests, 1 download.
 
 ### G-VAL-9 (P2) No hosted/private packages and a single upstream per format
 - Evidence:
