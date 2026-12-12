@@ -1,5 +1,5 @@
 // Package schedule holds the time-driven jobs: release-age hold re-checks, approval expiry,
-// automatic feed promotion (ADR 0007) and the nightly advisory re-scan.
+// automatic feed promotion (ADR 0007), the nightly advisory re-scan and the blob_gc trigger.
 package schedule
 
 import (
@@ -96,6 +96,7 @@ type PeriodicConfig struct {
 	ExpireEvery  time.Duration // default 5m
 	PromoteEvery time.Duration // default 15m
 	RecheckHour  int           // UTC hour of the nightly advisory re-check; default 2
+	BlobGCEvery  time.Duration // 0 = no blob_gc job
 }
 
 type dailyAt struct{ hour int }
@@ -120,11 +121,15 @@ func PeriodicJobs(c PeriodicConfig) []*river.PeriodicJob {
 	if c.RecheckHour <= 0 || c.RecheckHour > 23 {
 		c.RecheckHour = defaultRecheckAt
 	}
-	return []*river.PeriodicJob{
+	jobs := []*river.PeriodicJob{
 		queue.Periodic(river.PeriodicInterval(c.ExpireEvery), core.Job{Kind: core.JobExpire}, nil),
 		queue.Periodic(river.PeriodicInterval(c.PromoteEvery), core.Job{Kind: core.JobFeedPromote}, nil),
 		queue.Periodic(dailyAt{hour: c.RecheckHour}, core.Job{Kind: core.JobAdvisoryRecheck}, nil),
 	}
+	if c.BlobGCEvery > 0 {
+		jobs = append(jobs, queue.Periodic(river.PeriodicInterval(c.BlobGCEvery), core.Job{Kind: core.JobBlobGC}, nil))
+	}
+	return jobs
 }
 
 // ScheduleHold enqueues the re-evaluation of a held request item at until (release time + min age).

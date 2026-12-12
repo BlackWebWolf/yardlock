@@ -69,6 +69,9 @@ Scan worker:
 }
 ```
 
+The gateway policy already covers blob GC in the jobs pod (`s3:ListBucket`, `s3:DeleteObject`); with bucket
+versioning, add a `NoncurrentVersionExpiration` lifecycle rule so deleted blobs are actually reclaimed.
+
 The scan worker needs only `s3:GetObject` on `quarantine/*`; `s3:ListBucket` is optional (without it a missing key answers 403 instead of 404, which its readiness probe accepts).
 
 Audit anchor (add `s3:PutObjectRetention` only if `config.auditAnchor.retention` is set):

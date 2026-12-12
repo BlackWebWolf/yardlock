@@ -23,6 +23,18 @@ type ZoneStatter interface {
 	StatZone(ctx context.Context, z core.Zone, d core.Digest) (core.BlobInfo, error)
 }
 
+// Entry is one listed blob.
+type Entry struct {
+	Digest  core.Digest
+	Size    int64
+	ModTime time.Time
+}
+
+// Lister is implemented by stores that can enumerate a zone; keys that are not valid digests are skipped.
+type Lister interface {
+	List(ctx context.Context, z core.Zone, fn func(Entry) error) error
+}
+
 // Probe reports whether s answers; a missing probe blob counts as answering.
 func Probe(ctx context.Context, s core.BlobStore) error {
 	if p, ok := s.(Prober); ok {

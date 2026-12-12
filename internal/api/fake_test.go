@@ -259,7 +259,7 @@ func (f *fakeCatalog) Promote(_ context.Context, d core.Decision) (core.Decision
 
 type recorder struct {
 	mu        sync.Mutex
-	decisions []DecisionEvent
+	decisions []core.DecisionEvent
 	created   []core.Request
 	completed []core.Request
 }
@@ -278,7 +278,7 @@ func (h *recorder) OnRequestCreated(_ context.Context, r core.Request) error {
 	return nil
 }
 
-func (h *recorder) OnDecision(_ context.Context, e DecisionEvent) error {
+func (h *recorder) OnDecision(_ context.Context, e core.DecisionEvent) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.decisions = append(h.decisions, e)

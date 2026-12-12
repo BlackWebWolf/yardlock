@@ -42,6 +42,7 @@ func (s *Scheduler) HandleHold(ctx context.Context, j core.Job) error {
 	if err != nil {
 		return err
 	}
+	latest := core.FreshVerdicts(scans, v)
 	feeds := make([]core.Feed, 0, len(req.Feeds))
 	approved := make(map[string][]core.Version, len(req.Feeds))
 	for _, name := range req.Feeds {
@@ -56,14 +57,13 @@ func (s *Scheduler) HandleHold(ctx context.Context, j core.Job) error {
 	}
 	outcomes := make([]core.Outcome, 0, len(feeds))
 	for _, f := range feeds {
-		o, err := s.Policy.Evaluate(ctx, core.PolicyInput{Version: v, Feed: f, Requester: req.Requester, Scans: scans, Now: now, Approved: approved})
+		o, err := s.Policy.Evaluate(ctx, core.PolicyInput{Version: v, Feed: f, Requester: req.Requester, Scans: latest, Now: now, Approved: approved})
 		if err != nil {
 			return err
 		}
 		outcomes = append(outcomes, o)
 	}
 
-	latest := core.LatestVerdicts(scans)
 	missing := core.RequiredMissing(s.Policy, v.Ref.Format, req.Feeds, latest)
 	var until *time.Time
 	allApprove, allReject := true, true

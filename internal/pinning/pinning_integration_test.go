@@ -65,9 +65,14 @@ func newITEnv(t *testing.T) *itEnv {
 
 func (e *itEnv) fetcher(t *testing.T) *pinning.Fetcher {
 	t.Helper()
+	return e.fetcherWith(t, nil)
+}
+
+func (e *itEnv) fetcherWith(t *testing.T, l pinning.Locker) *pinning.Fetcher {
+	t.Helper()
 	f, err := pinning.New(pinning.Config{
 		Catalog: e.cat, Blobs: e.blobs, Audit: e.log, Alerter: e.alert, Registerer: prometheus.NewRegistry(),
-		HTTP: e.up.Server.Client(),
+		HTTP: e.up.Server.Client(), Locker: l,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -120,6 +125,16 @@ func TestIntegrationPinAndTamper(t *testing.T) {
 	}
 
 	e.up.SetTampered(true)
+	if res, err = f.Fetch(ctx, e.req()); err != nil || res.Info.Digest != pinned {
+		t.Fatalf("refetch with blob stored: %+v %v", res, err)
+	}
+	if n := e.up.Downloads.Load(); n != 1 {
+		t.Fatalf("upstream downloads = %d, want 1", n)
+	}
+	// Bytes are compared against the pin again once the stored blob is gone.
+	if err := e.blobs.Delete(ctx, core.ZoneQuarantine, pinned); err != nil {
+		t.Fatal(err)
+	}
 	_, err = f.Fetch(ctx, e.req())
 	if !errors.Is(err, core.ErrDigestMismatch) {
 		t.Fatalf("tampered refetch err=%v", err)
@@ -136,14 +151,6 @@ func TestIntegrationPinAndTamper(t *testing.T) {
 	v, _ = e.cat.GetVersionByID(ctx, e.vid)
 	if v.Digest != pinned {
 		t.Fatal("pin moved")
-	}
-	rc, info, err := e.blobs.Get(ctx, core.ZoneQuarantine, pinned)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = rc.Close() }()
-	if _, err := io.Copy(io.Discard, rc); err != nil || info.Digest != pinned {
-		t.Fatalf("pinned blob: %v %+v", err, info)
 	}
 	if _, err := e.blobs.Stat(ctx, e.alert.ms[0].Actual); !errors.Is(err, core.ErrNotFound) {
 		t.Fatalf("tampered blob stored: %v", err)
@@ -214,5 +221,42 @@ func TestIntegrationVerifyFailureDeletesBlob(t *testing.T) {
 	}
 	if _, err := e.blobs.Stat(ctx, d); err != nil {
 		t.Fatalf("pinned blob deleted: %v", err)
+	}
+}
+
+// Two replicas, each with its own lock pool, and 20 concurrent first requests download the file once.
+func TestIntegrationFirstFetchSingleFlightAcrossReplicas(t *testing.T) {
+	ctx := context.Background()
+	e := newITEnv(t)
+	replicas := make([]*pinning.Fetcher, 2)
+	for i := range replicas {
+		pool, err := pgxpool.NewWithConfig(ctx, e.pool.Config())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		replicas[i] = e.fetcherWith(t, pinning.PGLocker{Pool: pool})
+	}
+	const n = 20
+	var wg sync.WaitGroup
+	errs := make([]error, n)
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, errs[i] = replicas[i%2].Fetch(ctx, e.req())
+		}()
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := e.up.Downloads.Load(); got != 1 {
+		t.Fatalf("upstream downloads = %d, want 1", got)
+	}
+	if e.count(t, "version.pin") != 1 {
+		t.Fatalf("pin events %d", e.count(t, "version.pin"))
 	}
 }

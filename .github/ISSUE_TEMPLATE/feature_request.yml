@@ -1,0 +1,28 @@
+name: Feature request
+description: Suggest a new capability or a change to existing behaviour.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do, and what gets in the way today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: How you would like Yardlock to behave. Mention the formats, feeds or roles involved.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Workarounds you use now, or other designs you thought about.
+  - type: textarea
+    id: security
+    attributes:
+      label: Security impact
+      description: Could this weaken the approval gate, digest pinning, four-eyes approval or the audit trail? If so, how would that be contained?

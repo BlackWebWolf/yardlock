@@ -58,7 +58,7 @@ func (e Env) Commands() []Command {
 	}
 	var cmds []Command
 	for _, s := range []spec{requestSpec, statusSpec, approveSpec, rejectSpec, promoteSpec, revokeSpec,
-		diffSpec, exportSpec, seedSpec, meSpec, mcpSpec} {
+		diffSpec, exportSpec, seedSpec, whySpec, meSpec, mcpSpec} {
 		cmds = append(cmds, e.command(s))
 	}
 	return cmds

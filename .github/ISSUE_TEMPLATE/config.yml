@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/BlackWebWolf/yardlock/security/advisories/new
+    about: Report vulnerabilities privately, never in a public issue. See SECURITY.md.
+  - name: Security policy
+    url: https://github.com/BlackWebWolf/yardlock/security/policy
+    about: Supported versions, response times and image verification.

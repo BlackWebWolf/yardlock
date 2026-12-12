@@ -227,8 +227,8 @@ func (c *Catalog) PutFiles(ctx context.Context, versionID core.ID, files []core.
 				return invalid("file path and digest required")
 			}
 			tag, err := tx.Exec(ctx, `
-				INSERT INTO version_files (version_id, path, digest, size, media_type, url) VALUES ($1, $2, $3, $4, $5, $6)
-				ON CONFLICT (version_id, path) DO NOTHING`, versionID, f.Path, string(f.Digest), f.Size, f.MediaType, f.URL)
+				INSERT INTO version_files (version_id, path, digest, size, media_type, url, h1) VALUES ($1, $2, $3, $4, $5, $6, $7)
+				ON CONFLICT (version_id, path) DO NOTHING`, versionID, f.Path, string(f.Digest), f.Size, f.MediaType, f.URL, f.H1)
 			if err != nil {
 				return err
 			}
@@ -244,6 +244,12 @@ func (c *Catalog) PutFiles(ctx context.Context, versionID core.ID, files []core.
 			if have != string(f.Digest) {
 				return core.ErrDigestMismatch
 			}
+			if f.H1 != "" {
+				if _, err := tx.Exec(ctx, `UPDATE version_files SET h1 = $3 WHERE version_id = $1 AND path = $2 AND h1 = ''`,
+					versionID, f.Path, f.H1); err != nil {
+					return err
+				}
+			}
 		}
 		if len(added) == 0 {
 			return nil
@@ -257,7 +263,7 @@ func (c *Catalog) PutFiles(ctx context.Context, versionID core.ID, files []core.
 }
 
 func (c *Catalog) ListFiles(ctx context.Context, versionID core.ID) ([]core.VersionFile, error) {
-	rows, err := c.pool.Query(ctx, `SELECT version_id, path, digest, size, media_type, url FROM version_files
+	rows, err := c.pool.Query(ctx, `SELECT version_id, path, digest, size, media_type, url, h1 FROM version_files
 		WHERE version_id = $1 ORDER BY path`, versionID)
 	if err != nil {
 		return nil, mapErr(err)
@@ -265,18 +271,71 @@ func (c *Catalog) ListFiles(ctx context.Context, versionID core.ID) ([]core.Vers
 	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (core.VersionFile, error) {
 		var f core.VersionFile
 		var d string
-		err := r.Scan(&f.VersionID, &f.Path, &d, &f.Size, &f.MediaType, &f.URL)
+		err := r.Scan(&f.VersionID, &f.Path, &d, &f.Size, &f.MediaType, &f.URL, &f.H1)
 		f.Digest = core.Digest(d)
 		return f, err
 	})
 	return out, mapErr(err)
 }
 
+// SetFileH1 records the Terraform h1: hash of a version file that was stored without one.
+func (c *Catalog) SetFileH1(ctx context.Context, versionID core.ID, path, h1 string) error {
+	_, err := c.pool.Exec(ctx, `UPDATE version_files SET h1 = $3 WHERE version_id = $1 AND path = $2 AND h1 = ''`,
+		versionID, path, h1)
+	return mapErr(err)
+}
+
 func (c *Catalog) DigestReferenced(ctx context.Context, d core.Digest) (bool, error) {
 	var ok bool
 	err := c.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM versions WHERE digest = $1)
-		OR EXISTS (SELECT 1 FROM version_files WHERE digest = $1)`, string(d)).Scan(&ok)
+		OR EXISTS (SELECT 1 FROM version_files WHERE digest = $1)
+		OR EXISTS (SELECT 1 FROM version_provenance WHERE digest = $1)`, string(d)).Scan(&ok)
 	return ok, mapErr(err)
+}
+
+// DigestUsage summarises the versions that reference a digest (pin, file or provenance material).
+type DigestUsage struct {
+	// Live is true when some referencing version is in a state outside the dead set.
+	Live bool
+	// LastChange is the latest state change among the referencing versions.
+	LastChange time.Time
+}
+
+// DigestUsage returns the usage of each of ds that any version references; absent digests are unreferenced.
+func (c *Catalog) DigestUsage(ctx context.Context, ds []core.Digest, dead []core.VersionState) (map[core.Digest]DigestUsage, error) {
+	if len(ds) == 0 {
+		return map[core.Digest]DigestUsage{}, nil
+	}
+	keys := make([]string, len(ds))
+	for i, d := range ds {
+		keys[i] = string(d)
+	}
+	states := make([]string, len(dead))
+	for i, s := range dead {
+		states[i] = string(s)
+	}
+	rows, err := c.pool.Query(ctx, `
+		WITH refs AS (
+			SELECT digest, id AS version_id FROM versions WHERE digest = ANY($1)
+			UNION ALL SELECT digest, version_id FROM version_files WHERE digest = ANY($1)
+			UNION ALL SELECT digest, version_id FROM version_provenance WHERE digest = ANY($1))
+		SELECT r.digest, bool_or(v.state <> ALL($2::text[])), max(v.state_changed_at)
+		FROM refs r JOIN versions v ON v.id = r.version_id
+		GROUP BY r.digest`, keys, states)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	out := make(map[core.Digest]DigestUsage, len(ds))
+	for rows.Next() {
+		var d string
+		var u DigestUsage
+		if err := rows.Scan(&d, &u.Live, &u.LastChange); err != nil {
+			rows.Close()
+			return nil, mapErr(err)
+		}
+		out[core.Digest(d)] = u
+	}
+	return out, mapErr(rows.Err())
 }
 
 func (c *Catalog) SetAlias(ctx context.Context, a core.VersionAlias) error {

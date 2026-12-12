@@ -29,7 +29,22 @@ A package or version that is not approved in the feed gives HTTP 404 with:
 {"error": "version 4.17.99 of lodash is not approved in this feed; request it at https://yardlock.example.com/requests/new?feed=prod&format=npm&package=lodash&version=4.17.99", "request_url": "https://yardlock.example.com/requests/new?..."}
 ```
 
-and the header `X-Yardlock-Request-URL`. npm prints the `error` text after `404 Not Found - GET <tarball url>`, so the request URL appears in the install output; open it to request approval. When no version of the package is approved the message reads `no approved version of <name> in this feed`. Semver ranges resolve only among approved versions, so a range can silently stay on an older version.
+and the header `X-Yardlock-Request-URL`. npm prints the `error` text after `404 Not Found - GET <url>`, so the request URL appears in the install output; open it to request approval. You see this message when no version of the package is approved (`no approved version of <name> in this feed`), or when a tarball of an unapproved version is fetched directly (for example from an existing lockfile).
+
+When some versions of the package are approved, the feed serves a packument that lists only those versions. `npm install lodash@4.17.99` then fails before any tarball request, with npm's own message and no Yardlock text:
+
+```
+npm error code ETARGET
+npm error notarget No matching version found for lodash@4.17.99.
+```
+
+Semver ranges also resolve only among approved versions, so a range can silently stay on an older version. To find out why a version is missing and how to request it, run:
+
+```sh
+yardlock why npm lodash 4.17.99 --feed prod
+```
+
+It prints the version's state in each feed: approved, pending (with the request link and the policy's reasons, such as a release-age hold), rejected, expired, revoked or not yet requested. When the version can be requested, it also prints the `yardlock request pkg ...` command and the request form URL. Set `YARDLOCK_URL`, `YARDLOCK_TOKEN` and, to skip `--feed`, `YARDLOCK_FEED`.
 
 Status: mounted by `yardlock serve` under `/<feed>/npm/`. Pin registry keys with `YARDLOCK_NPM_KEYS_FILE` (a `/-/npm/v1/keys` document); `YARDLOCK_NPM_ALLOW_UNSIGNED=true` accepts unsigned versions (integrity is still enforced).
 

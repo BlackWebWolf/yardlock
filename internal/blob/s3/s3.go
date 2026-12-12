@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -27,6 +28,7 @@ var (
 	_ core.BlobStore   = (*Store)(nil)
 	_ blob.Prober      = (*Store)(nil)
 	_ blob.ZoneStatter = (*Store)(nil)
+	_ blob.Lister      = (*Store)(nil)
 )
 
 // New wraps an S3 client. For S3-compatible stores (SeaweedFS, Ceph RGW, Garage) use a client with BaseEndpoint and UsePathStyle set.
@@ -236,6 +238,27 @@ func (s *Store) Delete(ctx context.Context, z core.Zone, d core.Digest) error {
 		return nil
 	}
 	return err
+}
+
+func (s *Store) List(ctx context.Context, z core.Zone, fn func(blob.Entry) error) error {
+	prefix := string(z) + "/sha256/"
+	p := awss3.NewListObjectsV2Paginator(s.client, &awss3.ListObjectsV2Input{Bucket: &s.bucket, Prefix: &prefix})
+	for p.HasMorePages() {
+		page, err := p.NextPage(ctx)
+		if err != nil {
+			return err
+		}
+		for _, o := range page.Contents {
+			d := core.Digest("sha256:" + strings.TrimPrefix(aws.ToString(o.Key), prefix))
+			if _, _, err := blob.Parse(d); err != nil {
+				continue
+			}
+			if err := fn(blob.Entry{Digest: d, Size: aws.ToInt64(o.Size), ModTime: aws.ToTime(o.LastModified)}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func notFound(err error) error {

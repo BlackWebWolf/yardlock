@@ -76,6 +76,7 @@ Decided by the owner, 2026-12-12.
 - Effect: one historical `fail` or unsigned row forces reject/review forever. This fails safe but is wrong.
 - Fix: reuse the pipeline's latest-per-scanner selection.
 - Acceptance: a unit test shows an old `fail` followed by a newer `pass` lets the hold auto-approve.
+- Done: the hold re-check and the pipeline share `core.FreshVerdicts` (newest run per scanner, finished after the version entered quarantine). `TestHoldUsesLatestVerdictPerScanner`. Hold verdicts are still not signature-checked as the pipeline's are.
 
 ---
 
@@ -114,6 +115,7 @@ Decided by the owner, 2026-12-12.
   - `internal/formats/npm/client.go:109-111`: the only cache is in memory, per replica, 128 entries, cleared all at once.
 - Fix: build the packument for approved versions from the stored pinned entries (G-SEC-1 makes these trustworthy) whenever upstream fails or times out. Optionally keep a shared last-good packument in Postgres or S3 with its ETag.
 - Acceptance: an integration test approves versions, stops the fake upstream, and `npm install` of approved versions still succeeds.
+- Done: when the upstream packument fails, the gateway serves the last packument this replica saw, else one built from the stored pinned entries of approved versions (dist-tags from catalog aliases, `latest` = highest approved). `TestPackumentServedWhenUpstreamDown` stops upstream and fetches packument plus tarballs. No shared last-good copy.
 
 ### G-VAL-4 (P1) No blob garbage collection or retention
 - Evidence:
@@ -126,6 +128,7 @@ Decided by the owner, 2026-12-12.
   - A shared digest is kept.
   - The run is audited.
   - There are metrics for bytes reclaimed.
+- Done: `internal/blobgc` runs as the periodic `blob_gc` job in the jobs role (`YARDLOCK_BLOB_GC_ENABLED`, `_EVERY`, `_GRACE`, `_APPROVED_RETENTION`; chart `config.blobGC`, off by default). Quarantine blobs are deleted when unreferenced, or referenced only by versions rejected for longer than the grace; references count pins, files and provenance material. Approved/pending/expired/revoked versions keep their quarantine copy. Approved copies are collected only with a retention set. Each run that deletes or fails writes one `blob.gc` audit event with per-zone counts; metrics `yardlock_blob_gc_deleted_blobs_total`, `yardlock_blob_gc_reclaimed_bytes_total`, `yardlock_blob_gc_delete_errors_total`. Both blob backends list via `blob.Lister`. Integration test: `internal/blobgc/blobgc_integration_test.go`.
 
 ### G-VAL-5 (P1) Day-one adoption: no baseline import, mass re-approval yearly
 - Evidence:
@@ -143,16 +146,19 @@ Decided by the owner, 2026-12-12.
 - Evidence: `internal/formats/terraform/h1.go:19-47` downloads every platform zip from S3 on the first `<version>.json` request and caches the result in memory.
 - Fix: compute `h1:` at ingest (pipeline fetch) and store it as provenance or in a column; serve it from the catalog.
 - Acceptance: after a gateway restart, `<version>.json` for a 14-platform provider answers in under 1 s with no S3 GETs.
+- Done: the terraform fetch spools each archive to a temp file while it streams into quarantine and stores its `h1:` in the new `version_files.h1` column (migration `0016_version_file_h1.sql`; a provenance kind would need a blob GET to read back). `<version>.json` serves the stored hash. Files ingested earlier are hashed once from the approved or quarantine copy (blob GC keeps quarantine copies of live versions) and written back. `TestH1StoredAtIngest`: a fresh adapter serves `h1:` with no blob GETs, both after ingest and after the lazy write-back.
 
 ### G-VAL-7 (P2) Shadow mode re-downloads from upstream on every request
 - Evidence: `internal/formats/npm/tarball.go:315` and `internal/formats/raw/adapter.go:230` call `FetchUpstream` on every unapproved tarball request. Terraform and OCI shadow fetches run inline under the request timeout (`terraform/upstream_ops.go:39`).
 - Fix: serve already-pinned quarantine bytes when present; fetch once, single-flight across replicas (e.g. a Postgres advisory lock keyed by version).
 - Acceptance: 10 concurrent shadow requests for one unapproved tarball cause exactly 1 upstream download.
+- Done: raw shadow serves the pinned file while its blob exists (`TestShadowDownloadsOnce`: 10 concurrent requests, 1 download, then served with upstream down). npm and terraform shadow already served pinned files; OCI skips any blob already stored. Concurrent first fetches are single-flighted by G-VAL-8. Terraform/OCI shadow fetches still run inline under the request timeout.
 
 ### G-VAL-8 (P2) Thundering herd on first fetch
 - Evidence: `internal/pinning/pinning.go:375`: the lock is per process only. `pinning.go:150` opens upstream even when a pin already exists, so a waiter downloads again after the lock is released.
 - Fix: after acquiring the lock, check for an existing pin and blob first. Use a cross-replica lock (advisory lock) for first fetch.
 - Acceptance: a concurrency test with 2 gateway instances and 20 requests does 1 upstream download.
+- Done: `pinning.Fetch` takes a Postgres advisory lock per version (`pinning.PGLocker`, on a dedicated 16-connection pool) and reuses an existing pin whose blob is stored instead of downloading. A pinned version whose blob is gone is downloaded and compared against the pin as before. `TestIntegrationFirstFetchSingleFlightAcrossReplicas`: 2 fetchers, 20 requests, 1 download.
 
 ### G-VAL-9 (P2) No hosted/private packages and a single upstream per format
 - Evidence:
@@ -182,6 +188,7 @@ Decided by the owner, 2026-12-12.
   - Mention it in the client docs and in npm's `notice` header where supported.
   - Fix `docs/clients/npm.md` "Blocked install" to describe the "no matching version" case.
 - Acceptance: a golden-file test for `yardlock why`; the client docs are updated.
+- Done: `yardlock why <format> <name> <version> [--feed F ...]` (default `YARDLOCK_FEED`) reads `/versions/resolve` and prints the version state and, per feed, the state, the open request's outcome and reasons with its link, the revocation reason, or the `yardlock request pkg` command and request form URL. `--json` prints the raw preflight. Golden file `internal/cli/testdata/why.golden.txt`; listed in `yardlock --help`. `docs/clients/npm.md` describes the filtered-packument `ETARGET` case; `docs/clients/terraform.md` points to `yardlock why`. Not done: an `npm-notice` header on filtered packuments.
 
 ### G-VAL-12 (P3) Tests against real clients are thin for OCI
 - No test runs against a Docker daemon, containerd or BuildKit; there are no large-layer or slow-transfer tests and no yarn/pnpm tests.
@@ -248,6 +255,7 @@ Decided by the owner, 2026-12-12.
 - `internal/pipeline/pipeline.go:14,41` and `evaluate.go:11,198` import `internal/api` only for `api.DecisionEvent`.
 - Fix: move `DecisionEvent` to `internal/core`.
 - Acceptance: `go list -deps ./internal/pipeline | grep internal/api` is empty.
+- Done: `DecisionEvent` lives in `internal/core` (same fields); `pipeline` no longer imports `api`.
 
 ### G-UX-8 (P2) Operator first install is heavy
 - `docs/deploy/kubernetes.md` needs about 15 objects (5 DSNs, session key, OCI key, two Ed25519 keys, OIDC, owner role with `CREATEROLE`, Object Lock bucket). Only local has a generator (`cmd/devidp/secrets.go`).
@@ -270,6 +278,7 @@ Decided by the owner, 2026-12-12.
 - Add `CONTRIBUTING.md` (build, test tiers, `make ci-local`, commit style, DCO or CLA decision) and `CODE_OF_CONDUCT.md`.
 - Add `.github/ISSUE_TEMPLATE/` (bug, feature), `.github/pull_request_template.md`, `CHANGELOG.md` (start at v0.1.0) and `.github/dependabot.yml` (gomod, npm, github-actions, docker).
 - Acceptance: the files exist and GitHub's community profile is complete.
+- Done: `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1), issue forms + `config.yml`, PR template, `CHANGELOG.md` (0.1.0, 0.1.1, Unreleased) and `dependabot.yml` (weekly, minor/patch grouped). Contributor terms: no CLA, no DCO sign-off (one line in `CONTRIBUTING.md`, owner can change it). Owner still has to turn on private vulnerability reporting (Settings → Code security), which `SECURITY.md` and the code-of-conduct contact rely on.
 
 ### G-OSS-2 (P1) Commit identity: decided 2026-12-12
 - Decision (owner): every commit is authored and committed as `michal.kajszczak <michal.kajszczak@gmail.com>`.
@@ -295,6 +304,9 @@ Decided by the owner, 2026-12-12.
 - `go test ./...` walks into `web/node_modules` (it picked up `web/node_modules/flatted/golang/pkg/flatted`). Harmless, but exclude it or document it.
 - `web/screenshots/` holds 7.4 MB of PNGs in Git. Keep only what the README uses, or move them to Git LFS or releases.
 - Secrets: `gitleaks git` over the full history is clean. Its 2 hits are public npm signing keys in `deploy/local/npm-keys.json`; add them to `.gitleaksignore`. Add a gitleaks step to CI.
+- Done: `go.mod` has `ignore ./web/node_modules` (Go 1.25+ directive), so `./...` no longer lists npm-shipped Go packages; `web/` stays outside any Go module build.
+- Done: `.gitleaksignore` holds the npm key fingerprints (both history commits plus the `gitleaks dir` form); the `ci` workflow has a `secrets` job running gitleaks over the full history (version and sha256 pinned in `hack/tools.env`). Because `ci.yml` skips docs-only pushes, docs-only commits are scanned on the next code change.
+- Screenshots (not changed): no file in `web/screenshots/after/` is referenced by README. README uses `docs/images/approvals-{light,dark}.png`; `docs/images/` also holds identical copies of `package-detail-oci-*` and `request-new-from-client-link-*`. The 64 PNGs (7.4 MB) are referenced only by `web/screenshots/after/README.md` (index) and, as a directory, by `docs/ui-design.md`.
 
 ---
 

@@ -1071,4 +1071,9 @@ func testFileAndPinAudit(t *testing.T, h *harness) {
 	if !must(h.cat.DigestReferenced(ctx, fd)) {
 		t.Fatal("file digest not referenced")
 	}
+	pd := core.Digest("sha256:" + strings.Repeat("c", 64))
+	ok(t, h.cat.PutProvenance(ctx, v.ID, []core.Provenance{{Kind: core.ProvNPMVersion, Digest: pd, Size: 3}}))
+	if !must(h.cat.DigestReferenced(ctx, pd)) {
+		t.Fatal("provenance digest not referenced")
+	}
 }

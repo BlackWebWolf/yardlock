@@ -329,7 +329,7 @@ func (a *API) revoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d, nv := res.Decision, res.Version
-	a.fireDecision(r, DecisionEvent{Decision: d, Version: nv})
+	a.fireDecision(r, core.DecisionEvent{Decision: d, Version: nv})
 	out, err := a.enricher(ctx).version(nv)
 	if err != nil {
 		a.fail(w, r, err)

@@ -15,37 +15,56 @@ import (
 	"github.com/BlackWebWolf/yardlock/internal/core"
 )
 
-// h1Of returns Terraform's h1: hash (dirhash "h1" of the unpacked archive), cached per digest.
-func (a *Adapter) h1Of(ctx context.Context, d core.Digest) (string, error) {
-	if v, ok := a.h1.Load(d); ok {
+// H1Store records a file's h1: hash computed after ingest; *catalog.Catalog implements it.
+type H1Store interface {
+	SetFileH1(ctx context.Context, versionID core.ID, path, h1 string) error
+}
+
+// h1Of returns the h1: hash stored with f. Files ingested before it was stored are hashed from the
+// blob once and the result is written back (or cached per process if the catalog cannot store it).
+func (a *Adapter) h1Of(ctx context.Context, f core.VersionFile) (string, error) {
+	if f.H1 != "" {
+		return f.H1, nil
+	}
+	if v, ok := a.h1.Load(f.Digest); ok {
 		return v.(string), nil
 	}
-	rc, _, err := a.deps.Blobs.Get(ctx, core.ZoneApproved, d)
+	rc, _, err := a.deps.Blobs.Get(ctx, core.ZoneApproved, f.Digest)
 	if errors.Is(err, core.ErrNotFound) {
-		rc, _, err = a.deps.Blobs.Get(ctx, core.ZoneQuarantine, d)
+		rc, _, err = a.deps.Blobs.Get(ctx, core.ZoneQuarantine, f.Digest)
 	}
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = rc.Close() }()
+	h, err := hashZipStream(rc)
+	if err != nil {
+		return "", err
+	}
+	if st, ok := a.deps.Catalog.(H1Store); ok {
+		if err := st.SetFileH1(ctx, f.VersionID, f.Path, h); err != nil {
+			return "", err
+		}
+	}
+	a.h1.Store(f.Digest, h)
+	return h, nil
+}
+
+// hashZipStream spools r to a temporary file (zip needs random access) and hashes it.
+func hashZipStream(r io.Reader) (string, error) {
 	tmp, err := os.CreateTemp("", "yardlock-h1-*.zip")
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = os.Remove(tmp.Name()) }()
-	_, err = io.Copy(tmp, rc)
+	_, err = io.Copy(tmp, r)
 	if cerr := tmp.Close(); err == nil {
 		err = cerr
 	}
 	if err != nil {
 		return "", err
 	}
-	h, err := hashZipH1(tmp.Name())
-	if err != nil {
-		return "", err
-	}
-	a.h1.Store(d, h)
-	return h, nil
+	return hashZipH1(tmp.Name())
 }
 
 func hashZipH1(path string) (string, error) {

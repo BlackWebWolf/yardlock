@@ -2,6 +2,9 @@ module github.com/BlackWebWolf/yardlock
 
 go 1.26.12
 
+// web/ is the UI's npm project; some npm packages ship Go sources that ./... would otherwise build.
+ignore ./web/node_modules
+
 tool (
 	github.com/golangci/golangci-lint/v2/cmd/golangci-lint
 	github.com/google/go-licenses/v2

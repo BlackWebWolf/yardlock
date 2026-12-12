@@ -341,7 +341,7 @@ func (m multiHooks) OnRequestCompleted(ctx context.Context, r core.Request) erro
 	return errors.Join(errs...)
 }
 
-func (m multiHooks) OnDecision(ctx context.Context, e api.DecisionEvent) error {
+func (m multiHooks) OnDecision(ctx context.Context, e core.DecisionEvent) error {
 	var errs []error
 	for _, h := range m {
 		errs = append(errs, h.OnDecision(ctx, e))

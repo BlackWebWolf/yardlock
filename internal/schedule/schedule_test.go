@@ -201,6 +201,33 @@ func TestHoldApprovesWhenOldEnough(t *testing.T) {
 	}
 }
 
+type rejectOnFail struct{}
+
+func (rejectOnFail) Evaluate(_ context.Context, in core.PolicyInput) (core.Outcome, error) {
+	for _, sc := range in.Scans {
+		if sc.Status == core.VerdictFail {
+			return core.Outcome{Kind: core.OutcomeReject, Reasons: []string{sc.Scanner + " failed"}}, nil
+		}
+	}
+	return core.Outcome{Kind: core.OutcomeAutoApprove}, nil
+}
+
+func TestHoldUsesLatestVerdictPerScanner(t *testing.T) {
+	s, cat, _, now := holdSetup()
+	s.Policy = rejectOnFail{}
+	cat.scans = map[core.ID][]core.ScanVerdict{1: {
+		{Scanner: "osv", Status: core.VerdictFail, FinishedAt: t0.Add(time.Hour)},
+		{Scanner: "osv", Status: core.VerdictPass, FinishedAt: t0.Add(2 * time.Hour)},
+	}}
+	*now = t0.Add(7 * 24 * time.Hour)
+	if err := s.HandleHold(context.Background(), core.Job{Kind: core.JobRecheckHold, RequestItemID: 5}); err != nil {
+		t.Fatal(err)
+	}
+	if len(cat.decided) != 1 || cat.decided[0].Kind != core.DecisionApprove {
+		t.Fatalf("decided = %+v", cat.decided)
+	}
+}
+
 func TestHoldIgnoresNonQuarantined(t *testing.T) {
 	s, cat, q, now := holdSetup()
 	*now = t0.Add(30 * 24 * time.Hour)
@@ -325,6 +352,9 @@ func TestExpireUsesClock(t *testing.T) {
 func TestPeriodicJobsAndSchedule(t *testing.T) {
 	if n := len(PeriodicJobs(PeriodicConfig{})); n != 3 {
 		t.Fatalf("periodic jobs = %d", n)
+	}
+	if n := len(PeriodicJobs(PeriodicConfig{BlobGCEvery: time.Hour})); n != 4 {
+		t.Fatalf("periodic jobs with blob gc = %d", n)
 	}
 	w := river.NewWorkers()
 	if err := (&Scheduler{}).Register(w); err != nil {

@@ -13,7 +13,6 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/BlackWebWolf/yardlock/internal/api"
 	"github.com/BlackWebWolf/yardlock/internal/catalog"
 	"github.com/BlackWebWolf/yardlock/internal/core"
 	"github.com/BlackWebWolf/yardlock/internal/pipeline"
@@ -81,7 +80,7 @@ type hooks struct {
 	completed []core.Request
 }
 
-func (h *hooks) OnDecision(context.Context, api.DecisionEvent) error {
+func (h *hooks) OnDecision(context.Context, core.DecisionEvent) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.decisions++

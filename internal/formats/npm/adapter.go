@@ -157,16 +157,25 @@ func (a *Adapter) servePackage(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, err)
 		return
 	}
-	body, etag, err := a.cl.Packument(ctx, name)
-	if err != nil {
-		if errors.Is(err, core.ErrNotFound) {
-			a.refuse(w, r, feed, k)
-			return
-		}
-		a.fail(w, err)
+	body, etag, upErr := a.cl.Packument(ctx, name)
+	var pkg core.Package
+	var err error
+	switch {
+	case upErr == nil:
+		pkg, err = a.record(ctx, ref, body, etag)
+	case errors.Is(upErr, core.ErrNotFound):
+		a.refuse(w, r, feed, k)
 		return
+	case errors.Is(upErr, core.ErrInvalid):
+		err = upErr
+	default:
+		// Upstream down or slow: approved versions are still served from what was stored at ingest.
+		a.log.Warn("npm: upstream packument unavailable, serving stored metadata", "package", name, "err", upErr)
+		body = a.cl.Cached(name)
+		if pkg, err = a.deps.Catalog.GetPackage(ctx, ref); errors.Is(err, core.ErrNotFound) {
+			err = upErr
+		}
 	}
-	pkg, err := a.record(ctx, ref, body, etag)
 	if err != nil {
 		a.fail(w, err)
 		return
@@ -186,7 +195,12 @@ func (a *Adapter) servePackage(w http.ResponseWriter, r *http.Request) {
 		a.refuse(w, r, feed, k)
 		return
 	}
-	served, err := a.pin(ctx, name, body, approved)
+	var served []byte
+	if body != nil {
+		served, err = a.pin(ctx, name, body, approved)
+	} else {
+		served, err = a.storedPackument(ctx, name, pkg.ID, approved, upErr)
+	}
 	if err != nil {
 		a.fail(w, err)
 		return

@@ -54,6 +54,13 @@ type Config struct {
 	Registerer prometheus.Registerer
 	MaxSize    int64 // 0 = DefaultMaxSize
 	Now        func() time.Time
+	// Locker serialises fetches of one version across replicas; nil serialises within this process only.
+	Locker Locker
+}
+
+// Locker takes a lock shared by every replica (PGLocker does).
+type Locker interface {
+	Lock(ctx context.Context, key string) (unlock func(), err error)
 }
 
 // Request is one upstream file of a version. Primary files also pin versions.digest.
@@ -136,6 +143,13 @@ func (f *Fetcher) Fetch(ctx context.Context, req Request, opts ...Option) (Resul
 	}
 	unlock := f.locks.lock(req.VersionID)
 	defer unlock()
+	if f.cfg.Locker != nil {
+		release, err := f.cfg.Locker.Lock(ctx, fmt.Sprintf("yardlock.pin:%d", req.VersionID))
+		if err != nil {
+			return Result{}, fmt.Errorf("pin lock: %w", err)
+		}
+		defer release()
+	}
 
 	v, err := f.cfg.Catalog.GetVersionByID(ctx, req.VersionID)
 	if err != nil {
@@ -144,6 +158,12 @@ func (f *Fetcher) Fetch(ctx context.Context, req Request, opts ...Option) (Resul
 	pinned, err := f.pinned(ctx, req)
 	if err != nil {
 		return Result{}, err
+	}
+	if pinned != "" {
+		// Pinned bytes already stored are reused: a waiter must not download them again.
+		if res, ok, err := f.reuse(ctx, v, req, pinned, o); ok || err != nil {
+			return res, err
+		}
 	}
 
 	body, err := f.open(ctx, req)
@@ -204,8 +224,32 @@ func (f *Fetcher) Fetch(ctx context.Context, req Request, opts ...Option) (Resul
 	return Result{Info: info, Pinned: won}, nil
 }
 
+// reuse returns the stored blob of an existing pin; ok is false when the blob is gone and must be fetched again.
+func (f *Fetcher) reuse(ctx context.Context, v core.Version, req Request, pinned core.Digest, o options) (Result, bool, error) {
+	info, err := f.cfg.Blobs.Stat(ctx, pinned)
+	if errors.Is(err, core.ErrNotFound) {
+		return Result{}, false, nil
+	}
+	if err != nil {
+		return Result{}, true, err
+	}
+	if o.expected != "" && o.expected != pinned {
+		return Result{}, true, f.reject(ctx, v, req, o.expected, pinned, info.Size, true)
+	}
+	if o.verify != nil {
+		if err := f.verify(ctx, info, o.verify); err != nil {
+			return Result{}, true, err
+		}
+	}
+	return Result{Info: info}, true, nil
+}
+
 func (f *Fetcher) verify(ctx context.Context, info core.BlobInfo, fn VerifyFunc) error {
-	rc, _, err := f.cfg.Blobs.Get(ctx, core.ZoneQuarantine, info.Digest)
+	zone := info.Zone
+	if zone == "" {
+		zone = core.ZoneQuarantine
+	}
+	rc, _, err := f.cfg.Blobs.Get(ctx, zone, info.Digest)
 	if err != nil {
 		return err
 	}

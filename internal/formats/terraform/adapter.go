@@ -161,7 +161,7 @@ func (a *Adapter) versionJSON(w http.ResponseWriter, r *http.Request, t target, 
 		if !servable {
 			continue
 		}
-		h1, err := a.h1Of(ctx, f.Digest)
+		h1, err := a.h1Of(ctx, f)
 		if err != nil {
 			a.fail(w, err)
 			return

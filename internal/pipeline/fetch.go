@@ -49,7 +49,7 @@ func (p *Pipeline) HandleFetch(ctx context.Context, j core.Job) error {
 	if err != nil {
 		return err
 	}
-	if len(freshVerdicts(scans, v)) > 0 {
+	if len(core.FreshVerdicts(scans, v)) > 0 {
 		return p.enqueueEvaluate(ctx, item, nil, fmt.Sprintf("evaluate:%d", item.ID))
 	}
 	err = p.cfg.Queue.Enqueue(ctx, core.Job{Kind: core.JobScan, VersionID: v.ID, RequestItemID: item.ID},

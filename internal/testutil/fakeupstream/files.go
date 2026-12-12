@@ -3,6 +3,7 @@ package fakeupstream
 import (
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 )
 
@@ -14,8 +15,10 @@ type Files struct {
 	Server   *httptest.Server
 	URL      string
 	Tampered switches
-	dir      string
-	tb       testing.TB
+	// Downloads counts GETs of the binary.
+	Downloads atomic.Int64
+	dir       string
+	tb        testing.TB
 }
 
 func NewFiles(tb testing.TB) *Files {
@@ -23,6 +26,7 @@ func NewFiles(tb testing.TB) *Files {
 	f := &Files{dir: fixtureDir("files"), tb: tb}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /"+FileName, func(w http.ResponseWriter, r *http.Request) {
+		f.Downloads.Add(1)
 		b := readFixture(tb, f.dir, FileName)
 		if f.Tampered.on(FileName) {
 			b = tamper(b)

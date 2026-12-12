@@ -1,0 +1,7 @@
+# Public npm registry signing keys (registry.npmjs.org/-/npm/v1/keys), not secrets.
+31ea45ef739c9bc296e27d482880acdd9875bc04:deploy/local/npm-keys.json:generic-api-key:8
+31ea45ef739c9bc296e27d482880acdd9875bc04:deploy/local/npm-keys.json:generic-api-key:15
+703d5f966d070300c88a0c38d4b2820c90515715:deploy/local/npm-keys.json:generic-api-key:8
+703d5f966d070300c88a0c38d4b2820c90515715:deploy/local/npm-keys.json:generic-api-key:15
+deploy/local/npm-keys.json:generic-api-key:8
+deploy/local/npm-keys.json:generic-api-key:15
