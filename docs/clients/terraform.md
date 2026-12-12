@@ -64,6 +64,13 @@ plan:
 
 `CI_JOB_JWT_V2` (older GitLab) works too if its `aud` matches; prefer `id_tokens`. Pipeline principals are identified as `gitlab:project/<project_id>`.
 
+CI only asks. A pipeline may request (`yardlock request`), `diff`, `why` and read; approving, rejecting and promoting
+are for people and return 403 to a pipeline, so `YARDLOCK_CI_JWT_GROUPS` needs no approver groups. A request targets the
+end of the promotion chain (normally prod) and is decided feed by feed; when that chain reaches a feed with
+`require_protected_ref` (staging and prod by default), the pipeline must run on a protected ref. A merge-request
+pipeline can still ask for a sandbox-only version with `--target sandbox`. When the job token carries the triggering
+user (`user_email`), that user is recorded as an origin requester and cannot approve any step of the request.
+
 Status: mounted by `yardlock serve` under `/<feed>/terraform/`; every request must authenticate.
 
 A feed in shadow mode serves unapproved versions and only records them; see [shadow mode](../runbooks/shadow-mode.md).

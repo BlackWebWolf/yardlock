@@ -31,6 +31,25 @@ Moving an existing single-DSN install:
 
 River's daily reindexer needs index ownership, so under the jobs role it logs a permission error once a day; reindex as the owner during maintenance if the River indexes bloat.
 
+### Request chains (migration 0021)
+
+Migration 0021 adds `requests.target_feed` (with a check that it is the last feed of `requests.feeds`) and
+`request_items.feed`, and replaces the unique key on `(request_id, version_id)` with `(request_id, version_id, feed)`.
+Existing rows keep NULL in both columns and keep their meaning, so open requests finish as before. The previous
+gateway can still read and decide old requests during the rollout, but it would decide a new chain request's item in
+every chain feed at once, and an old jobs worker fails renewal requests (its `ON CONFLICT` names the dropped key): roll
+the gateway and the jobs worker together and avoid deciding requests on old pods.
+Before the upgrade:
+
+1. Give every feed of each chain (`sandbox`, `staging`, `prod`) approver groups: requests for prod now wait for each
+   feed in turn unless its policy auto-approves.
+2. Drop approver groups from `YARDLOCK_CI_JWT_GROUPS`; pipelines no longer promote or approve. Move CI promotion
+   jobs to approvers (`yardlock promote`) or `promotion_mode: auto`.
+3. Pipelines on unprotected refs that request into staging or prod now get 403 `protected_ref_required`; have them
+   request `--target sandbox` or run on protected refs.
+4. Scripts that request `--feed sandbox` (or `feeds: ["sandbox"]`) for sandbox only must add `--target sandbox`
+   (`target: "sandbox"`); without it the request continues to prod.
+
 Write migrations expand-then-contract so the previous gateway works against the new schema during the rollout. Roll back by redeploying the old image only if no contracting migration ran.
 
 ## Worker

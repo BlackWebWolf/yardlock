@@ -86,7 +86,7 @@ The `_FILE` forms are `YARDLOCK_DATABASE_DSN_FILE`, `YARDLOCK_DATABASE_DSN_MIGRA
 | `YARDLOCK_CI_JWT_ISSUER` | | CI pipeline auth | serve | Issuer of CI job JWTs (e.g. GitLab); set together with the audience. |
 | `YARDLOCK_CI_JWT_AUDIENCE` | | CI pipeline auth | serve | Expected `aud` of CI job JWTs. |
 | `YARDLOCK_CI_JWT_NAMESPACES` | | CI issuer set | serve | Project namespaces whose pipelines are accepted. |
-| `YARDLOCK_CI_JWT_GROUPS` | | | serve | Groups granted to every verified pipeline principal. |
+| `YARDLOCK_CI_JWT_GROUPS` | | | serve | Groups granted to every verified pipeline principal. Pipelines never approve or promote, so approver groups here grant nothing. |
 
 ## Formats and upstreams
 
@@ -128,7 +128,7 @@ non-alphanumeric character replaced by `_` (Docker Hub is `DOCKER_IO`). Read by 
 | `YARDLOCK_FEEDS_FILE` | | | serve, jobs | YAML declaring every feed (approvers, TTLs, promotion, mode, protected ref); its mode and protected-ref settings must agree with the two variables below when both are set. |
 | `YARDLOCK_FEED_MODES` | (all `enforce`) | | serve, jobs | `feed=shadow\|enforce,...`; a shadow feed serves unapproved bytes and records what it would have blocked. |
 | `YARDLOCK_ALLOW_SHADOW_PROTECTED` | `false` | | serve, jobs | Allow shadow mode on protected-ref feeds. |
-| `YARDLOCK_REQUIRE_PROTECTED_REF_FEEDS` | `staging,prod` | | serve, jobs | Feeds a pipeline may only promote into, or file seed/break-glass requests for, from a protected ref; `none` for no feed. |
+| `YARDLOCK_REQUIRE_PROTECTED_REF_FEEDS` | `staging,prod` | | serve, jobs | Feeds a pipeline may only request into from a protected ref: a pipeline request whose promotion chain (up to its target) includes one of them needs a protected ref. Merge-request pipelines may still request sandbox-only targets. `none` for no feed. |
 | `YARDLOCK_NOTIFY_SINKS_FILE` | | notifications | serve, jobs | JSON list of notification sinks (Slack incoming webhooks, signed webhooks); see [notifications.md](notifications.md). |
 | `YARDLOCK_FEED_WATCH_INTERVAL` | `5s` | | serve | How often the gateway polls for feed changes. |
 

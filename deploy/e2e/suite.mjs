@@ -146,13 +146,18 @@ async function pick(s) {
   throw new Error(`every candidate of ${s.format}:${s.name} is revoked; add versions to SLOTS in deploy/e2e/suite.mjs`);
 }
 
-async function createRequest(user, feeds, items, reason) {
-  const r = await api(user, 'POST', '/requests', { items, feeds, reason });
+// createRequest files a request; with a target it is decided feed by feed along the promotion chain up to it.
+async function createRequest(user, feeds, items, reason, target) {
+  const r = await api(user, 'POST', '/requests', { items, reason, ...(feeds ? { feeds } : {}), ...(target ? { target } : {}) });
   if (r.status !== 201) throw new Error(`create request: ${r.status} ${r.text.slice(0, 300)}`);
   return r.json;
 }
 
-// waitDecided polls until no item is pending; needs_review items are decided by `approver` (if given).
+// Who decides a chain step in each feed (deploy/local/users.json).
+const STEP_APPROVER = { sandbox: 'bob', staging: 'bob', prod: 'carol' };
+
+// waitDecided polls until no item is pending; needs_review items are decided by `approver` (if given): a user, or
+// STEP_APPROVER to decide each chain step by its feed's approver.
 async function waitDecided(id, approver, kind = 'approve') {
   const deadline = Date.now() + WAIT_MS;
   const decided = new Set();
@@ -161,10 +166,11 @@ async function waitDecided(id, approver, kind = 'approve') {
     const pending = (r.json?.items || []).filter((it) => it.status === 'pending');
     if (pending.length === 0) return r.json;
     const review = pending.filter((it) => it.outcome?.kind === 'needs_review' && !decided.has(it.id));
-    if (approver && review.length) {
-      const d = await api(approver, 'POST', `/requests/${id}/decision`, { kind, reason: `e2e ${kind}`, item_ids: review.map((it) => it.id) });
-      if (d.status !== 200) throw new Error(`${approver} ${kind}: ${d.status} ${d.text.slice(0, 200)}`);
-      review.forEach((it) => decided.add(it.id));
+    for (const it of approver ? review : []) {
+      const by = typeof approver === 'string' ? approver : approver[it.feed];
+      const d = await api(by, 'POST', `/requests/${id}/decision`, { kind, reason: `e2e ${kind}`, item_ids: [it.id] });
+      if (d.status !== 200) throw new Error(`${by} ${kind}: ${d.status} ${d.text.slice(0, 200)}`);
+      decided.add(it.id);
     }
     if (Date.now() > deadline) {
       throw new Error(`request ${id} still pending: ${JSON.stringify(pending.map((it) => [it.version.version, it.version.state, it.outcome?.kind]))}`);
@@ -319,14 +325,14 @@ async function waitingForAccess() {
     `${reset.status} live groups=${(gone.json?.groups || []).join(',')}`);
 }
 
-// sandboxFlow requests a slot version into sandbox (unless already approved there) and returns the decided item.
+// sandboxFlow requests a slot version for sandbox only (unless already approved there) and returns the decided item.
 async function sandboxFlow(label, s, version, pre) {
   if (pre.state.sandbox === 'approved') {
     record(`${label}: ${s.name} ${version} already approved in sandbox (earlier run)`, 'PASS', 'request skipped');
     remember(pre.resolved.id, `${s.format}:${s.name}@${version}`);
     return { versionId: pre.resolved.id, digest: pre.resolved.digest, version: pre.resolved.version };
   }
-  const req = await createRequest('alice', ['sandbox'], [{ format: s.format, package: s.name, version }], `e2e ${label}`);
+  const req = await createRequest('alice', null, [{ format: s.format, package: s.name, version }], `e2e ${label}`, 'sandbox');
   const pend = await preflight('alice', s, version, ['sandbox']);
   if (pend.state.sandbox === 'pending') check(`${label}: preflight shows "pending" with the open request`, pend.feeds[0].request_id === req.id, `request ${req.id}`);
   const done = await waitDecided(req.id, 'bob');
@@ -339,36 +345,98 @@ async function sandboxFlow(label, s, version, pre) {
   return { versionId: it.version.id, digest: it.version.digest || it.version.version, version: it.version.version };
 }
 
-// promoteStep promotes into `feed` as an approver of that feed; a promotion the policy sends to review becomes a
-// request filed by the promoter, which a second approver (grace) must decide (four-eyes).
-async function promoteStep(label, versionId, feed, by, outsider) {
+// stepOf polls until the request's step in `feed` exists and is decided or waits for a person.
+async function stepOf(id, feed) {
+  const deadline = Date.now() + WAIT_MS;
+  for (;;) {
+    const r = await api('alice', 'GET', `/requests/${id}`);
+    const it = (r.json?.items || []).find((x) => x.feed === feed);
+    if (it && (it.status !== 'pending' || it.outcome?.kind === 'needs_review')) return { req: r.json, it };
+    if (Date.now() > deadline) throw new Error(`request ${id}, ${feed} step: ${JSON.stringify(r.json?.chains)}`);
+    await sleep(2000);
+  }
+}
+
+// decideStep lets the feed's approver approve the step if its policy left it for a person.
+async function decideStep(label, id, feed) {
+  let { req, it } = await stepOf(id, feed);
+  if (it.status === 'pending') {
+    const by = STEP_APPROVER[feed];
+    const d = await api(by, 'POST', `/requests/${id}/decision`, { kind: 'approve', reason: `e2e ${feed} step`, item_ids: [it.id] });
+    check(`${label}: ${by} approves the ${feed} step`, d.status === 200, `${d.status} ${d.json?.code || ''}`);
+    ({ req, it } = await stepOf(id, feed));
+  }
+  check(`${label}: approved in ${feed} (${how(req, it, STEP_APPROVER[feed])})`, it.status === 'approved', `${it.outcome?.kind} -> ${it.status}`);
+  return { req, it };
+}
+
+// promoteStep promotes into `feed` as an approver of that feed. A promotion the policy sends to review reuses the
+// request's pending step there (or files a request by the promoter), which a second approver (grace) decides.
+async function promoteStep(label, versionId, feed, by, outsider, chainId) {
   const r = await api(by, 'POST', `/versions/${versionId}/promote`, { feed, reason: 'e2e promotion' });
   if (r.status === 200) return check(`${label}: ${by} promotes into ${feed} (auto-approved by policy)`, true, r.json?.kind || '');
+  if (r.status === 409 && r.json?.code === 'already_exists') return check(`${label}: ${feed} step already approved by its policy`, true, '');
   if (r.status !== 202) return check(`${label}: ${by} promotes into ${feed}`, false, `${r.status} ${r.json?.code || r.text.slice(0, 120)}`);
-  const own = await api(by, 'POST', `/requests/${r.json.id}/decision`, { kind: 'approve', reason: 'self' });
-  check(`${label}: ${by} cannot approve their own ${feed} promotion (403 self_approval)`, own.status === 403 && own.json?.code === 'self_approval', `${own.status} ${own.json?.code}`);
+  if (r.json.id === chainId) {
+    check(`${label}: the promotion is the request's own ${feed} step`, true, `request ${chainId}`);
+  } else {
+    const own = await api(by, 'POST', `/requests/${r.json.id}/decision`, { kind: 'approve', reason: 'self' });
+    check(`${label}: ${by} cannot approve their own ${feed} promotion (403 self_approval)`, own.status === 403 && own.json?.code === 'self_approval', `${own.status} ${own.json?.code}`);
+  }
   if (outsider) {
-    const o = await api(outsider, 'POST', `/requests/${r.json.id}/decision`, { kind: 'approve', reason: 'not my feed' });
+    const o = await api(outsider, 'POST', `/requests/${r.json.id}/decision`, { kind: 'approve', reason: 'not my feed', feeds: [feed] });
     check(`${label}: ${outsider} (not a ${feed} approver) cannot approve it (403)`, o.status === 403, `${o.status} ${o.json?.code}`);
   }
   const done = await waitDecided(r.json.id, 'grace');
   return check(`${label}: grace approves the ${feed} promotion`, done.items.every((x) => x.status === 'approved'),
-    `${done.items[0]?.outcome?.kind} -> ${done.outcome_summary?.state}`);
+    `${done.items.at(-1)?.outcome?.kind} -> ${done.outcome_summary?.state}`);
 }
 
-async function promoteFlow(label, s, version, v) {
-  const before = await preflight('alice', s, version);
-  if (before.state.staging !== 'approved') {
-    check(`${label}: preflight shows staging "requestable" before promotion`, ['requestable', 'expired', 'rejected'].includes(before.state.staging), before.state.staging);
-    const alice = await api('alice', 'POST', `/versions/${v.versionId}/promote`, { feed: 'staging', reason: 'not an approver' });
-    check(`${label}: a requester cannot promote (403)`, alice.status === 403, `${alice.status} ${alice.json?.code}`);
-    const skipped = await api('carol', 'POST', `/versions/${v.versionId}/promote`, { feed: 'prod', reason: 'skip staging' });
-    check(`${label}: promotion follows promotes_from (prod straight from sandbox refused)`, skipped.status >= 400 && skipped.status !== 403,
-      `${skipped.status} ${skipped.json?.code}`);
-    await promoteStep(label, v.versionId, 'staging', 'bob', 'carol');
+// chainFlow requests a slot version once, with target prod: sandbox, staging and prod each decide their step (policy
+// or that feed's approvers, never the requester), and an approver's explicit promote stays a way to take a step.
+async function chainFlow(label, s, version, pre) {
+  const done = (versionId, digest, v) => ({ versionId, digest, version: v });
+  if (ALL_FEEDS.every((f) => pre.state[f] === 'approved')) {
+    record(`${label}: ${s.name} ${version} already approved in every feed (earlier run)`, 'PASS', 'request skipped');
+    remember(pre.resolved.id, `${s.format}:${s.name}@${version}`);
+    return done(pre.resolved.id, pre.resolved.digest, pre.resolved.version);
   }
-  const mid = await preflight('alice', s, version);
-  if (mid.state.prod !== 'approved') await promoteStep(label, v.versionId, 'prod', 'carol', 'bob');
+  const req = await createRequest('alice', null, [{ format: s.format, package: s.name, version }], `e2e ${label}`, 'prod');
+  check(`${label}: one request, target prod, follows the chain`, req.target === 'prod' && req.feeds.at(-1) === 'prod' && req.items.length === 1,
+    `${req.feeds.join(' > ')}, first step ${req.items[0]?.feed}`);
+  const first = req.items[0]?.feed;
+  if (first === 'sandbox') {
+    const pend = await preflight('alice', s, version, ['sandbox']);
+    if (pend.state.sandbox === 'pending') check(`${label}: preflight shows "pending" with the open request`, pend.feeds[0].request_id === req.id, `request ${req.id}`);
+    const { it } = await stepOf(req.id, 'sandbox');
+    if (it.status === 'pending') {
+      const own = await api('alice', 'POST', `/requests/${req.id}/decision`, { kind: 'approve', reason: 'self' });
+      check(`${label}: the requester cannot approve any step (403 self_approval)`, own.status === 403 && own.json?.code === 'self_approval', `${own.status} ${own.json?.code}`);
+      const carol = await api('carol', 'POST', `/requests/${req.id}/decision`, { kind: 'approve', reason: 'not my feed', item_ids: [it.id] });
+      check(`${label}: carol (prod only) cannot approve the sandbox step (403)`, carol.status === 403, `${carol.status} ${carol.json?.code}`);
+    }
+    const sb = await decideStep(label, req.id, 'sandbox');
+    const scans = (sb.req.scans || []).filter((v) => v.version_id === sb.it.version.id).map((v) => `${v.scanner}=${v.status}`).join(' ');
+    check(`${label}: ${s.name} ${version} fetched, scanned and evaluated`, sb.it.status === 'approved', scans);
+    requireScanners(label, sb.it, sb.req, 'bob');
+  }
+  const { it: v0 } = await stepOf(req.id, first);
+  const vid = v0.version.id;
+  if (pre.state.staging !== 'approved') {
+    const alice = await api('alice', 'POST', `/versions/${vid}/promote`, { feed: 'staging', reason: 'not an approver' });
+    check(`${label}: a requester cannot promote (403)`, alice.status === 403, `${alice.status} ${alice.json?.code}`);
+    const skipped = await api('carol', 'POST', `/versions/${vid}/promote`, { feed: 'prod', reason: 'skip staging' });
+    check(`${label}: no feed is skipped (promote into prod straight from sandbox refused)`, skipped.status >= 400 && skipped.status !== 403,
+      `${skipped.status} ${skipped.json?.code}`);
+    const early = await api('carol', 'POST', `/requests/${req.id}/decision`, { kind: 'approve', reason: 'skip staging', feeds: ['prod'] });
+    check(`${label}: no feed is skipped (the prod step cannot be approved before staging)`, early.status >= 400, `${early.status} ${early.json?.code}`);
+    await decideStep(label, req.id, 'staging');
+  }
+  await promoteStep(label, vid, 'prod', 'carol', 'bob', req.id);
+  const final = await waitDecided(req.id, STEP_APPROVER);
+  check(`${label}: the request is approved after its last step`, final.outcome_summary?.state === 'approved' && final.status === 'decided',
+    `${final.status} ${final.outcome_summary?.state}`);
+  remember(vid, `${s.format}:${s.name}@${version}`);
   // "approved" means servable: it follows the promote job copying the blobs, which may still run.
   let after = await preflight('alice', s, version);
   for (const deadline = Date.now() + WAIT_MS; !ALL_FEEDS.every((f) => after.state[f] === 'approved') && Date.now() < deadline;) {
@@ -376,44 +444,38 @@ async function promoteFlow(label, s, version, v) {
     after = await preflight('alice', s, version);
   }
   check(`${label}: approved in sandbox, staging and prod`, ALL_FEEDS.every((f) => after.state[f] === 'approved'), JSON.stringify(after.state));
+  return done(vid, v0.version.digest || v0.version.version, v0.version.version);
 }
-
 
 async function packages() {
   const npm = await pick(SLOTS.npm);
-  ctx.npm = { ...npm, ...(await sandboxFlow('npm', SLOTS.npm, npm.version, npm.pre)) };
-  await promoteFlow('npm', SLOTS.npm, npm.version, ctx.npm);
+  ctx.npm = { ...npm, ...(await chainFlow('npm', SLOTS.npm, npm.version, npm.pre)) };
 
   const tf = await pick(SLOTS.tf);
-  ctx.tf = { ...tf, ...(await sandboxFlow('terraform', SLOTS.tf, tf.version, tf.pre)) };
-  await promoteFlow('terraform', SLOTS.tf, tf.version, ctx.tf);
+  ctx.tf = { ...tf, ...(await chainFlow('terraform', SLOTS.tf, tf.version, tf.pre)) };
 
   const tfmod = await pick(SLOTS.tfmod);
-  ctx.tfmod = { ...tfmod, ...(await sandboxFlow('terraform module', SLOTS.tfmod, tfmod.version, tfmod.pre)) };
-  await promoteFlow('terraform module', SLOTS.tfmod, tfmod.version, ctx.tfmod);
+  ctx.tfmod = { ...tfmod, ...(await chainFlow('terraform module', SLOTS.tfmod, tfmod.version, tfmod.pre)) };
 
   const oci = await pick(SLOTS.oci);
   SLOTS.oci.tag = oci.version;
-  ctx.oci = { ...oci, ...(await sandboxFlow('oci', SLOTS.oci, oci.version, oci.pre)) };
-  await promoteFlow('oci', SLOTS.oci, oci.version, ctx.oci);
+  ctx.oci = { ...oci, ...(await chainFlow('oci', SLOTS.oci, oci.version, oci.pre)) };
 
   const gomod = await pick(SLOTS.go);
-  ctx.go = { ...gomod, ...(await sandboxFlow('go', SLOTS.go, gomod.version, gomod.pre)) };
-  await promoteFlow('go', SLOTS.go, gomod.version, ctx.go);
+  ctx.go = { ...gomod, ...(await chainFlow('go', SLOTS.go, gomod.version, gomod.pre)) };
 
   const chart = await pick(SLOTS.helm);
-  ctx.helm = { ...chart, ...(await sandboxFlow('helm', SLOTS.helm, chart.version, chart.pre)) };
-  await promoteFlow('helm', SLOTS.helm, chart.version, ctx.helm);
+  ctx.helm = { ...chart, ...(await chainFlow('helm', SLOTS.helm, chart.version, chart.pre)) };
 }
 
 async function eolImage() {
   const pre = await preflight('alice', EOL, EOL.version, ['prod']);
   if (!pre.can_request) { skip('end-of-life image rejected in prod', `${EOL.name}@${EOL.version.slice(0, 19)} is revoked here`); return; }
-  const req = await createRequest('alice', ['prod'], [{ format: 'oci', package: EOL.name, version: EOL.version }], 'e2e: end-of-life image');
-  const done = await waitDecided(req.id, null);
-  const it = done.items[0];
-  check('node:14-alpine (linux/arm64) is rejected in prod by policy', it.status === 'rejected' && done.outcome_summary?.state === 'rejected',
-    `${it.status} rules=${(it.outcome?.rule_ids || []).join(',')}`);
+  const req = await createRequest('alice', null, [{ format: 'oci', package: EOL.name, version: EOL.version }], 'e2e: end-of-life image', 'prod');
+  const done = await waitDecided(req.id, STEP_APPROVER);
+  const it = done.items.find((x) => x.status === 'rejected') || done.items.at(-1);
+  check('node:14-alpine (linux/arm64) is rejected by policy on its way to prod', it.status === 'rejected' && done.outcome_summary?.state === 'rejected',
+    `${it.feed}: ${it.status} rules=${(it.outcome?.rule_ids || []).join(',')}`);
   // trivy also reports critical CVEs in this image, so reject-failed-scan may win over scan.eol; both reject.
   check('the rejection comes from the scan verdict (scan.eol or reject-failed-scan)',
     (it.outcome?.rule_ids || []).some((r) => r === 'scan.eol' || r === 'reject-failed-scan'), `${(it.outcome?.rule_ids || []).join(',')}: ${reasons(it)}`);
@@ -424,10 +486,10 @@ async function eolImage() {
 }
 
 async function rejection() {
-  const req = await createRequest('alice', ['staging'], [{ format: REJECT.format, package: REJECT.name, version: REJECT.version }], 'e2e: reject me');
+  const req = await createRequest('alice', null, [{ format: REJECT.format, package: REJECT.name, version: REJECT.version }], 'e2e: reject me', 'staging');
   const done = await waitDecided(req.id, 'bob', 'reject');
   const it = done.items[0];
-  check(`${REJECT.name} ${REJECT.version} rejected in staging by bob`, it.status === 'rejected', `${it.outcome?.kind} -> ${it.status}`);
+  check(`${REJECT.name} ${REJECT.version} (target staging) rejected by bob in its ${it.feed} step`, it.status === 'rejected', `${it.outcome?.kind} -> ${it.status}`);
   const pf = await preflight('alice', REJECT, REJECT.version, ['staging']);
   check('preflight shows "rejected" (may be requested again)', pf.state.staging === 'rejected' && pf.can_request, JSON.stringify(pf.state));
 }
@@ -456,7 +518,7 @@ async function rules() {
   const feeds = await api('alice', 'GET', '/feeds');
   const f = Object.fromEntries((feeds.json?.items || []).map((x) => [x.name, x.require_protected_ref]));
   check('protected refs required for pipelines in staging and prod, not sandbox', f.staging === true && f.prod === true && f.sandbox === false, JSON.stringify(f));
-  skip('pipeline from an unprotected ref cannot promote into staging/prod (403 protected_ref_required)',
+  skip('pipelines never promote or decide (403); an unprotected ref may request sandbox-only targets only (403 protected_ref_required)',
     'needs a CI JWT issuer (YARDLOCK_CI_JWT_*), which this target does not configure; covered by internal/api and internal/pipeline tests');
   skip('missing required scanner sends the item to review',
     'every scanner the policy requires runs on this target; needs a worker without one (internal/approval TestPromotionNeedsRequiredScanners, internal/policy tests)');
