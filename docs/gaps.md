@@ -146,6 +146,7 @@ Decided by the owner, 2026-12-12.
 - Evidence: `internal/formats/terraform/h1.go:19-47` downloads every platform zip from S3 on the first `<version>.json` request and caches the result in memory.
 - Fix: compute `h1:` at ingest (pipeline fetch) and store it as provenance or in a column; serve it from the catalog.
 - Acceptance: after a gateway restart, `<version>.json` for a 14-platform provider answers in under 1 s with no S3 GETs.
+- Done: the terraform fetch spools each archive to a temp file while it streams into quarantine and stores its `h1:` in the new `version_files.h1` column (migration `0016_version_file_h1.sql`; a provenance kind would need a blob GET to read back). `<version>.json` serves the stored hash. Files ingested earlier are hashed once from the approved or quarantine copy (blob GC keeps quarantine copies of live versions) and written back. `TestH1StoredAtIngest`: a fresh adapter serves `h1:` with no blob GETs, both after ingest and after the lazy write-back.
 
 ### G-VAL-7 (P2) Shadow mode re-downloads from upstream on every request
 - Evidence: `internal/formats/npm/tarball.go:315` and `internal/formats/raw/adapter.go:230` call `FetchUpstream` on every unapproved tarball request. Terraform and OCI shadow fetches run inline under the request timeout (`terraform/upstream_ops.go:39`).

@@ -109,6 +109,12 @@ func (f *fixture) seed(version string, platforms []string, feeds ...string) (cor
 	if len(feeds) == 0 {
 		return v, zips
 	}
+	return f.approve(v, feeds...), zips
+}
+
+// approve walks a discovered version to approved in feeds.
+func (f *fixture) approve(v core.Version, feeds ...string) core.Version {
+	t := f.t
 	step := func(from, to core.VersionState) {
 		var err error
 		v, err = f.cat.Transition(ctx, core.TransitionInput{VersionID: v.ID, From: from, To: to, Actor: reviewer})
@@ -125,12 +131,16 @@ func (f *fixture) seed(version string, platforms []string, feeds ...string) (cor
 	for _, name := range feeds {
 		check(t, f.cat.ApproveInFeed(ctx, core.FeedApproval{FeedID: f.feeds[name].ID, VersionID: v.ID, DecisionID: d.ID}))
 	}
-	return v, zips
+	return v
 }
 
 func (f *fixture) handler(baseURL string) http.Handler {
+	return f.handlerWith(baseURL, f.blobs)
+}
+
+func (f *fixture) handlerWith(baseURL string, blobs core.BlobStore) http.Handler {
 	a := terraform.New(terraform.Config{BaseURL: baseURL}, core.AdapterDeps{
-		Catalog: f.cat, Blobs: f.blobs, Now: func() time.Time { return f.now }})
+		Catalog: f.cat, Blobs: blobs, Now: func() time.Time { return f.now }})
 	r := chi.NewRouter()
 	a.Mount(r)
 	return r

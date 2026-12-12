@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
 
@@ -106,6 +107,11 @@ func provenanceInputs(dl *upstream.Download) []core.ProvenanceInput {
 }
 
 func (a *Adapter) fetchPlatform(ctx context.Context, ns, typ, version string, p upstream.Platform) (core.VersionFile, *upstream.Download, error) {
+	spool, err := os.CreateTemp("", "yardlock-tf-*.zip")
+	if err != nil {
+		return core.VersionFile{}, nil, err
+	}
+	defer func() { _ = spool.Close(); _ = os.Remove(spool.Name()) }()
 	pr, pw := io.Pipe()
 	type putResult struct {
 		info core.BlobInfo
@@ -117,7 +123,7 @@ func (a *Adapter) fetchPlatform(ctx context.Context, ns, typ, version string, p 
 		_, _ = io.Copy(io.Discard, pr)
 		done <- putResult{info, err}
 	}()
-	dl, err := a.cfg.Upstream.Fetch(ctx, ns, typ, version, p, pw)
+	dl, err := a.cfg.Upstream.Fetch(ctx, ns, typ, version, p, io.MultiWriter(pw, spool))
 	_ = pw.CloseWithError(err)
 	res := <-done
 	if err != nil {
@@ -130,7 +136,14 @@ func (a *Adapter) fetchPlatform(ctx context.Context, ns, typ, version string, p 
 	if res.info.Digest != d {
 		return core.VersionFile{}, nil, fmt.Errorf("%w: stored %s, verified %s", core.ErrDigestMismatch, res.info.Digest, d)
 	}
-	return core.VersionFile{Path: dl.Filename, Digest: d, Size: dl.Size, MediaType: "application/zip"}, dl, nil
+	if err := spool.Close(); err != nil {
+		return core.VersionFile{}, nil, err
+	}
+	h1, err := hashZipH1(spool.Name())
+	if err != nil {
+		return core.VersionFile{}, nil, fmt.Errorf("h1 of %s: %w", dl.Filename, err)
+	}
+	return core.VersionFile{Path: dl.Filename, Digest: d, Size: dl.Size, MediaType: "application/zip", H1: h1}, dl, nil
 }
 
 // FilterMetadata keeps only approved versions in a registry "versions" document.

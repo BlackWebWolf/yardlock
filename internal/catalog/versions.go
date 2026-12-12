@@ -227,8 +227,8 @@ func (c *Catalog) PutFiles(ctx context.Context, versionID core.ID, files []core.
 				return invalid("file path and digest required")
 			}
 			tag, err := tx.Exec(ctx, `
-				INSERT INTO version_files (version_id, path, digest, size, media_type, url) VALUES ($1, $2, $3, $4, $5, $6)
-				ON CONFLICT (version_id, path) DO NOTHING`, versionID, f.Path, string(f.Digest), f.Size, f.MediaType, f.URL)
+				INSERT INTO version_files (version_id, path, digest, size, media_type, url, h1) VALUES ($1, $2, $3, $4, $5, $6, $7)
+				ON CONFLICT (version_id, path) DO NOTHING`, versionID, f.Path, string(f.Digest), f.Size, f.MediaType, f.URL, f.H1)
 			if err != nil {
 				return err
 			}
@@ -244,6 +244,12 @@ func (c *Catalog) PutFiles(ctx context.Context, versionID core.ID, files []core.
 			if have != string(f.Digest) {
 				return core.ErrDigestMismatch
 			}
+			if f.H1 != "" {
+				if _, err := tx.Exec(ctx, `UPDATE version_files SET h1 = $3 WHERE version_id = $1 AND path = $2 AND h1 = ''`,
+					versionID, f.Path, f.H1); err != nil {
+					return err
+				}
+			}
 		}
 		if len(added) == 0 {
 			return nil
@@ -257,7 +263,7 @@ func (c *Catalog) PutFiles(ctx context.Context, versionID core.ID, files []core.
 }
 
 func (c *Catalog) ListFiles(ctx context.Context, versionID core.ID) ([]core.VersionFile, error) {
-	rows, err := c.pool.Query(ctx, `SELECT version_id, path, digest, size, media_type, url FROM version_files
+	rows, err := c.pool.Query(ctx, `SELECT version_id, path, digest, size, media_type, url, h1 FROM version_files
 		WHERE version_id = $1 ORDER BY path`, versionID)
 	if err != nil {
 		return nil, mapErr(err)
@@ -265,11 +271,18 @@ func (c *Catalog) ListFiles(ctx context.Context, versionID core.ID) ([]core.Vers
 	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (core.VersionFile, error) {
 		var f core.VersionFile
 		var d string
-		err := r.Scan(&f.VersionID, &f.Path, &d, &f.Size, &f.MediaType, &f.URL)
+		err := r.Scan(&f.VersionID, &f.Path, &d, &f.Size, &f.MediaType, &f.URL, &f.H1)
 		f.Digest = core.Digest(d)
 		return f, err
 	})
 	return out, mapErr(err)
+}
+
+// SetFileH1 records the Terraform h1: hash of a version file that was stored without one.
+func (c *Catalog) SetFileH1(ctx context.Context, versionID core.ID, path, h1 string) error {
+	_, err := c.pool.Exec(ctx, `UPDATE version_files SET h1 = $3 WHERE version_id = $1 AND path = $2 AND h1 = ''`,
+		versionID, path, h1)
+	return mapErr(err)
 }
 
 func (c *Catalog) DigestReferenced(ctx context.Context, d core.Digest) (bool, error) {

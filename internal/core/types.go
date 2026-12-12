@@ -89,6 +89,7 @@ type VersionFile struct {
 	Size      int64
 	MediaType string
 	URL       string // upstream source, when known
+	H1        string // Terraform "h1:" hash of the unpacked archive; empty if not computed
 }
 
 type VersionAlias struct {
