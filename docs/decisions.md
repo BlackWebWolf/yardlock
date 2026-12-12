@@ -2,7 +2,7 @@
 
 | Topic | Decision |
 |---|---|
-| Language | Go (go directive 1.26), single binary `cmd/yardlock` |
+| Language | Go (go directive 1.27), single binary `cmd/yardlock` |
 | Module path | `github.com/BlackWebWolf/yardlock` |
 | Layout | `cmd/yardlock`, `internal/{core,catalog,blob,policy,audit,queue,auth,scan,server}`, `internal/formats/{terraform,npm,oci,raw}`, `internal/testutil`, `web/` (React+TS+Vite, later), `deploy/helm`, `api/openapi.yaml`, `migrations/`, `testdata/` |
 | Libraries | chi router, pgx v5 + sqlc, River (Postgres queue), aws-sdk-go-v2, go-containerregistry, ProtonMail/go-crypto, log/slog, OpenTelemetry |

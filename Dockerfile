@@ -10,7 +10,7 @@ COPY web/ ./
 COPY api/ /src/api/
 RUN npm run build
 
-FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine@sha256:d8fb4fff81351d1107e8cf6e1e542e556dcb78bb55e70631c65813e4a4e685dd AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS build
 ARG VERSION=dev
 ARG TARGETOS
 ARG TARGETARCH
@@ -24,7 +24,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldfl
 # fetches the TARGETARCH binaries. hack/fetch-tools.sh checks the sha256 pins in hack/tools.env and the upstream
 # signatures (trivy: cosign bundle, osv-scanner: SLSA provenance, grype: cosign-signed checksums); the build fails if
 # any check fails.
-FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine@sha256:d8fb4fff81351d1107e8cf6e1e542e556dcb78bb55e70631c65813e4a4e685dd AS scanner-tools
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS scanner-tools
 ARG TARGETARCH
 COPY hack/ /hack/
 RUN sh /hack/fetch-tools.sh "${TARGETARCH}" /out
@@ -38,7 +38,7 @@ ENTRYPOINT ["/usr/local/bin/yardlock"]
 
 # Dev OIDC provider for the local stack and throwaway test installs (chart testIdentityProvider); never part of
 # the yardlock binary. Separate build: only cmd/devidp and internal/devidp, with the devidp tag.
-FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine@sha256:d8fb4fff81351d1107e8cf6e1e542e556dcb78bb55e70631c65813e4a4e685dd AS devidp-build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS devidp-build
 ARG VERSION=dev
 ARG TARGETOS
 ARG TARGETARCH
