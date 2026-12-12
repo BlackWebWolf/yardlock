@@ -263,6 +263,23 @@ Full examples are in [`examples/policy/`](examples/policy/); the available check
 3. **Enforce per feed.** Switch `sandbox` first, then `staging`, then `prod`. Promotion moves approved versions
    along the path.
 
+## How to secure your environment
+
+Yardlock only helps if clients cannot go around it: `GOPROXY=...,direct`, Docker's mirror fallback and a one-off
+`npm config set registry` all skip it. Enforce it in layers:
+
+1. **Network egress:** block the public registries (npm, Go proxy and checksum database, Docker Hub, GHCR, the
+   Terraform registry, Helm repositories, GitHub codeload) for laptops (secure web gateway enforced by MDM), clusters
+   (private subnets, egress allowlist, NetworkPolicies) and CI. Only Yardlock reaches upstream.
+2. **Client configuration:** ship the npmrc, `GOPROXY`, `.terraformrc`, Helm repositories and image names through MDM,
+   golden images and CI base images, so the gateway is the default.
+3. **Kubernetes:** containerd on every node resolves Docker Hub through Yardlock with no fallback, and an admission
+   policy (Kyverno or Gatekeeper) only admits digest-pinned images from the feed that matches the namespace.
+4. **CI:** runners whose only route out is Yardlock, and a lockfile check that fails builds resolving elsewhere.
+
+Roll it out as shadow mode, seed, enforce per feed, then close the network. Full guide with configuration snippets and
+a Kyverno policy: [docs/securing-your-environment.md](docs/securing-your-environment.md).
+
 ## Deploy
 
 - **Kubernetes (any cluster):** Helm chart in [`deploy/helm/yardlock`](deploy/helm/yardlock) →
@@ -291,7 +308,8 @@ decisions are recorded as ADRs in [docs/adr/](docs/adr/), and the threat model a
 | | |
 |---|---|
 | Product overview | [docs/product.md](docs/product.md) |
-| Client setup | [npm](docs/clients/npm.md) · [Terraform](docs/clients/terraform.md) · [Docker/OCI](docs/clients/docker.md) · [raw](docs/clients/raw.md) · [AI coding agents (MCP)](docs/clients/ai-agents.md) |
+| Securing your environment | [docs/securing-your-environment.md](docs/securing-your-environment.md) |
+| Client setup | [npm](docs/clients/npm.md) · [Go](docs/clients/go.md) · [Helm](docs/clients/helm.md) · [Terraform](docs/clients/terraform.md) · [Docker/OCI](docs/clients/docker.md) · [raw](docs/clients/raw.md) · [AI coding agents (MCP)](docs/clients/ai-agents.md) |
 | Deployment | [Kubernetes](docs/deploy/kubernetes.md) · [EKS](docs/deploy/eks.md) |
 | Checks and policy | [docs/checks.md](docs/checks.md) · [examples/policy](examples/policy/) |
 | Operations | [runbooks](docs/runbooks/): break-glass, restore, upgrade, key rotation, digest mismatch, shadow mode |
