@@ -9,6 +9,7 @@ import (
 	"github.com/BlackWebWolf/yardlock/internal/scan/eol"
 	"github.com/BlackWebWolf/yardlock/internal/scan/external"
 	"github.com/BlackWebWolf/yardlock/internal/scan/grype"
+	"github.com/BlackWebWolf/yardlock/internal/scan/helmimages"
 	"github.com/BlackWebWolf/yardlock/internal/scan/integrity"
 	"github.com/BlackWebWolf/yardlock/internal/scan/noop"
 	"github.com/BlackWebWolf/yardlock/internal/scan/npmheur"
@@ -24,6 +25,8 @@ func descriptors() []check.Descriptor {
 		vuln.TrivyCheck,
 		vuln.OSVCheck,
 		grype.Check,
+		vuln.TrivyConfigCheck,
+		helmimages.Check,
 	}
 }
 

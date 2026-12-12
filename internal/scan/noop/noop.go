@@ -11,7 +11,7 @@ import (
 // Check is inert: it never satisfies a policy requirement (F11).
 var Check = check.Descriptor{
 	Name:    "noop",
-	Formats: []core.Format{core.FormatTerraform, core.FormatNPM, core.FormatOCI, core.FormatRaw},
+	Formats: []core.Format{core.FormatTerraform, core.FormatNPM, core.FormatOCI, core.FormatRaw, core.FormatHelm},
 	Doc:     "test check that always passes; satisfies no requirement",
 	Inert:   true,
 	New:     func(check.Deps) (core.Scanner, error) { return Scanner{}, nil },

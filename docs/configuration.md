@@ -29,7 +29,7 @@ The Helm chart sets these from `values.yaml` (`config.*`, `secrets.*`); see [Kub
 | `YARDLOCK_REQUEST_TIMEOUT` | `60s` | | serve | Bound on API and manifest requests; a blob download is cut only when no bytes flow for this long. |
 | `YARDLOCK_SHUTDOWN_TIMEOUT` | `30s` | | serve | Grace period for in-flight requests on shutdown. |
 | `YARDLOCK_TRUSTED_PROXIES` | | behind a proxy | serve | CIDRs or addresses whose `X-Forwarded-For` names the client for per-IP sign-in limits. |
-| `YARDLOCK_FORMATS` | `terraform,npm,oci,raw` | | serve, jobs | Package formats to enable. |
+| `YARDLOCK_FORMATS` | `terraform,npm,oci,raw,helm` | | serve, jobs | Package formats to enable. |
 
 ## Database
 
@@ -104,6 +104,8 @@ The `_FILE` forms are `YARDLOCK_DATABASE_DSN_FILE`, `YARDLOCK_DATABASE_DSN_MIGRA
 | `YARDLOCK_OCI_DEFAULT_FEED` | (off) | | serve | Feed that serves OCI names whose first element is not a known feed, as Docker Hub names, so the gateway can act as a `registry-mirrors` entry; must name an existing feed. |
 | `YARDLOCK_OCI_PRESIGN_TTL` | (off) | | serve | Redirect OCI blob GETs to presigned S3 URLs valid this long; needs backend `s3` and clients that reach S3. |
 | `YARDLOCK_RAW_ARTIFACTS_FILE` | | raw format used | serve, jobs | File declaring the raw download artifacts. |
+| `YARDLOCK_HELM_REPOSITORIES` | | Helm HTTP repositories used | serve, jobs | `alias=url,...`: upstream chart repositories (the URL holding `index.yaml`); clients use `<public>/<feed>/helm/<alias>`, packages are `<alias>/<chart>` (docs/clients/helm.md). |
+| `YARDLOCK_HELM_KEYRING_FILE` | | | serve, jobs | PGP public keyring (armored or GnuPG legacy binary); when set, a chart `.prov` file must verify against it or the version is refused. Charts without `.prov` are still accepted. |
 | `YARDLOCK_UPSTREAM_ALLOW_CIDRS` | | internal mirrors | serve, jobs | Private ranges upstream fetches may reach despite the default deny. |
 | `YARDLOCK_UPSTREAM_DENY_CIDRS` | | | serve, jobs | Extra ranges upstream fetches refuse (e.g. cluster service CIDRs). |
 | `YARDLOCK_UPSTREAM_ALLOW_HTTP_HOSTS` | | | serve, jobs | Upstream hosts that may be fetched over plain `http`. |
@@ -140,6 +142,8 @@ non-alphanumeric character replaced by `_` (Docker Hub is `DOCKER_IO`). Read by 
 | `YARDLOCK_TRIVY_BINARY` | `trivy` | | scan, vuln-db | Path or `PATH` name of the trivy binary. |
 | `YARDLOCK_TRIVY_FAIL_SEVERITY` | `critical` | | scan | Lowest finding severity that fails the verdict; `none` disables. |
 | `YARDLOCK_TRIVY_WARN_SEVERITY` | `high` | | scan | Lowest finding severity that warns; `none` disables. |
+| `YARDLOCK_TRIVY_CONFIG_FAIL_SEVERITY` | `critical` | | scan | `trivy-config` (Helm charts): lowest misconfiguration severity that fails the verdict; `none` disables. |
+| `YARDLOCK_TRIVY_CONFIG_WARN_SEVERITY` | `high` | | scan | `trivy-config`: lowest misconfiguration severity that warns; `none` disables. |
 | `YARDLOCK_OSV_BINARY` | `osv-scanner` | | scan, vuln-db | Path or `PATH` name of the osv-scanner binary. |
 | `YARDLOCK_OSV_FAIL_SEVERITY` | `critical` | | scan | As for trivy. |
 | `YARDLOCK_OSV_WARN_SEVERITY` | `high` | | scan | As for trivy. |

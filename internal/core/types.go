@@ -14,11 +14,12 @@ const (
 	FormatNPM       Format = "npm"
 	FormatOCI       Format = "oci"
 	FormatRaw       Format = "raw"
+	FormatHelm      Format = "helm"
 )
 
 func (f Format) Valid() bool {
 	switch f {
-	case FormatTerraform, FormatNPM, FormatOCI, FormatRaw:
+	case FormatTerraform, FormatNPM, FormatOCI, FormatRaw, FormatHelm:
 		return true
 	}
 	return false
@@ -26,7 +27,8 @@ func (f Format) Valid() bool {
 
 // PackageRef identifies a package independent of version. Name is the format's
 // canonical name: "hashicorp/aws", "lodash", "@scope/pkg", "docker.io/library/alpine",
-// or the normalised URL for raw.
+// the normalised URL for raw, "<repo-alias>/<chart>" for a Helm HTTP repository chart or
+// "<registry>/<path>/<chart>" for a Helm chart stored in an OCI registry.
 type PackageRef struct {
 	Format Format
 	Name   string

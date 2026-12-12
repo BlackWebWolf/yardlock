@@ -142,6 +142,15 @@ func (g *Gateway) build(ctx context.Context, o GatewayOptions) error {
 				}
 			}
 		})
+		if ad, ok := g.Adapters[core.FormatHelm]; ok {
+			r.Group(func(r chi.Router) {
+				if spa != nil {
+					r.Use(uiFirst(spa))
+				}
+				r.Use(basicAsBearer, routes.Auth.Middleware)
+				ad.Mount(r)
+			})
+		}
 		if ad, ok := g.Adapters[core.FormatOCI]; ok {
 			ad.Mount(r)
 		}

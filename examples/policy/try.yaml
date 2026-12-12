@@ -7,6 +7,7 @@ required_scanners:
   npm: [integrity, malware]
   terraform: [integrity]
   raw: [integrity]
+  helm: [integrity]
 
 rules:
   - id: reject-failed-scan

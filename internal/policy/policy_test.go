@@ -486,7 +486,7 @@ func TestExamplesDirAllValid(t *testing.T) {
 	}
 }
 
-const requiredAll = "required_scanners: {oci: [integrity], npm: [integrity], terraform: [integrity], raw: [integrity]}\n"
+const requiredAll = "required_scanners: {oci: [integrity], npm: [integrity], terraform: [integrity], raw: [integrity], helm: [integrity]}\n"
 const policyA = requiredAll + "rules:\n  - {id: a, action: auto-approve}\ndefault: {action: review}\n"
 const policyB = requiredAll + "rules:\n  - {id: b, action: reject}\ndefault: {action: review}\n"
 

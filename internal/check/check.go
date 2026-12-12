@@ -23,6 +23,10 @@ const (
 	KindMalware       Kind = "malware"
 	KindEOL           Kind = "eol"
 	KindLicense       Kind = "license"
+	// KindMisconfiguration: deployment manifests checked against security rules (Helm charts).
+	KindMisconfiguration Kind = "misconfiguration"
+	// KindInventory lists what an artifact references (images of a Helm chart) without judging it.
+	KindInventory Kind = "inventory"
 )
 
 // Setting is one environment variable a check reads, without the YARDLOCK_ prefix.

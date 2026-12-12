@@ -13,6 +13,7 @@ import (
 
 	"github.com/BlackWebWolf/yardlock/internal/catalog"
 	"github.com/BlackWebWolf/yardlock/internal/core"
+	"github.com/BlackWebWolf/yardlock/internal/formats/helm"
 	"github.com/BlackWebWolf/yardlock/internal/formats/npm"
 	"github.com/BlackWebWolf/yardlock/internal/scan/integrity"
 )
@@ -35,6 +36,7 @@ type Store struct {
 var (
 	_ core.ProvenanceRecorder = (*Store)(nil)
 	_ integrity.Source        = (*Store)(nil)
+	_ integrity.HelmSource    = (*Store)(nil)
 )
 
 func New(cat Catalog, blobs core.BlobStore) *Store { return &Store{cat: cat, blobs: blobs} }
@@ -207,5 +209,28 @@ func (s *Store) Raw(ctx context.Context, v core.Version, f core.VersionFile) (in
 	}
 	pub, err := m.read(ctx, core.ProvRawPublisherKey, "")
 	out.PublisherKey = string(pub)
+	return out, err
+}
+
+func (s *Store) Helm(ctx context.Context, v core.Version) (integrity.HelmMaterial, error) {
+	var out integrity.HelmMaterial
+	m, err := s.load(ctx, v.ID)
+	if err != nil {
+		return out, err
+	}
+	entry, err := m.read(ctx, core.ProvHelmIndexEntry, "")
+	if err != nil {
+		return out, err
+	}
+	if entry != nil {
+		var doc struct {
+			Digest string `json:"digest"`
+		}
+		if err := json.Unmarshal(entry, &doc); err != nil {
+			return out, fmt.Errorf("%w: stored helm index entry: %v", core.ErrInvalid, err)
+		}
+		out.IndexDigest = helm.Entry{"digest": doc.Digest}.Digest()
+	}
+	out.Keyring, err = m.read(ctx, core.ProvHelmKeyring, "")
 	return out, err
 }

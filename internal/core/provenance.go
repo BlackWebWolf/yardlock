@@ -16,12 +16,16 @@ const (
 	ProvRawChecksum     ProvenanceKind = "raw_checksum"
 	ProvRawSignature    ProvenanceKind = "raw_signature"
 	ProvRawPublisherKey ProvenanceKind = "raw_publisher_key"
+	ProvHelmIndexEntry  ProvenanceKind = "helm_index_entry"
+	ProvHelmKeyring     ProvenanceKind = "helm_keyring"
 )
 
 func (k ProvenanceKind) Valid() bool {
 	switch k {
 	case ProvTFShasums, ProvTFShasumsSig, ProvTFSigningKey, ProvNPMVersion, ProvNPMRegistryKeys,
 		ProvRawChecksum, ProvRawSignature, ProvRawPublisherKey:
+		return true
+	case ProvHelmIndexEntry, ProvHelmKeyring:
 		return true
 	}
 	return false

@@ -111,6 +111,10 @@ func (d *Deps) buildAdapterSet(reg prometheus.Registerer, ociAuth *oci.AuthConfi
 			StoredProvenance: d.Catalog,
 		})
 	}
+	helmVerify, err := d.helmVerifier()
+	if err != nil {
+		return nil, err
+	}
 	if cfg.HasFormat("oci") {
 		up, err := oci.NewUpstream(oci.UpstreamConfig{Endpoints: cfg.OCIEndpoints, Platforms: cfg.OCIPlatforms, Registerer: reg})
 		if err != nil {
@@ -131,6 +135,9 @@ func (d *Deps) buildAdapterSet(reg prometheus.Registerer, ociAuth *oci.AuthConfi
 		}
 		if cfg.OCIPresignTTL > 0 {
 			opts = append(opts, oci.WithPresign(cfg.OCIPresignTTL))
+		}
+		if cfg.HasFormat("helm") {
+			opts = append(opts, oci.WithCharts(helmVerify.Check))
 		}
 		out[core.FormatOCI] = oci.New(deps, d.Catalog, opts...)
 	}
@@ -156,6 +163,13 @@ func (d *Deps) buildAdapterSet(reg prometheus.Registerer, ociAuth *oci.AuthConfi
 			return nil, fmt.Errorf("raw: %w", err)
 		}
 		out[core.FormatRaw] = a
+	}
+	if cfg.HasFormat("helm") {
+		a, err := d.helmAdapter(reg, mode, helmVerify, out[core.FormatOCI])
+		if err != nil {
+			return nil, err
+		}
+		out[core.FormatHelm] = a
 	}
 	return out, nil
 }
