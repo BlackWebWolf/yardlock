@@ -7,7 +7,6 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"strings"
 
 	"github.com/BlackWebWolf/yardlock/internal/app"
 	"github.com/BlackWebWolf/yardlock/internal/catalog"
@@ -18,63 +17,124 @@ import (
 
 var version = "dev"
 
-func usage() string {
-	names := []string{"version", "serve", "migrate [--print-roles]", "worker --role=scan|jobs", "audit verify|anchor", "shadow-report", "feeds apply|show", "vuln-db update"}
-	for _, c := range cli.Commands() {
-		names = append(names, c.Name)
-	}
-	return "usage: yardlock " + strings.Join(names, "|")
+// command is one top-level subcommand; help holds its help lines as {usage, summary}.
+type command struct {
+	name string
+	help [][2]string
+	run  func(args []string, stdout, stderr io.Writer) int
 }
 
-func main() {
-	os.Exit(run(os.Args[1:]))
+func operatorCommands() []command {
+	return []command{
+		{"serve", [][2]string{{"serve", "run the gateway: package endpoints, API and web UI"}}, func(_ []string, _, stderr io.Writer) int {
+			return result(stderr, "serve", serve())
+		}},
+		{"migrate", [][2]string{
+			{"migrate", "apply database migrations and create the runtime roles"},
+			{"migrate --print-roles", "print the role SQL instead, for DBAs who manage roles themselves"},
+		}, func(args []string, stdout, stderr io.Writer) int {
+			if len(args) > 0 && args[0] == "--print-roles" {
+				return printRoles(stdout, stderr)
+			}
+			return result(stderr, "migrate", migrate())
+		}},
+		{"worker", [][2]string{
+			{"worker --role=scan", "run the scan worker"},
+			{"worker --role=jobs", "run the jobs worker: evaluation, expiry, promotion, rechecks, notifications"},
+		}, func(args []string, _, stderr io.Writer) int {
+			role, err := parseRole(args, stderr)
+			if err != nil {
+				return 2
+			}
+			return result(stderr, "worker", worker(role))
+		}},
+		{"audit", [][2]string{
+			{"audit verify", "verify the audit log hash chain (--from N, --to N, --anchors)"},
+			{"audit anchor", "sign the audit chain head and store it in the blob store"},
+		}, auditCmd},
+		{"feeds", [][2]string{
+			{"feeds apply --file FILE", "apply a feeds file to the database (--dry-run, --prune)"},
+			{"feeds show", "print the stored feeds (--format yaml|json)"},
+		}, feedsCmd},
+		{"shadow-report", [][2]string{{"shadow-report", "report what shadow-mode feeds would have blocked (--feed, --since, --format)"}}, shadowReportCmd},
+		{"vuln-db", [][2]string{{"vuln-db update", "download the offline vulnerability databases into the scan cache"}}, vulnDBCmd},
+		{"version", [][2]string{{"version", "print the version"}}, func(_ []string, stdout, _ io.Writer) int {
+			_, _ = fmt.Fprintln(stdout, version)
+			return 0
+		}},
+		{"help", [][2]string{{"help", "show this help"}}, func(_ []string, stdout, _ io.Writer) int {
+			printHelp(stdout)
+			return 0
+		}},
+	}
 }
 
-func run(args []string) int {
-	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, usage())
-		return 2
-	}
+func clientCommands() []command {
+	var out []command
 	for _, c := range cli.Commands() {
-		if args[0] == c.Name {
-			return c.Run(context.Background(), args[1:], os.Stdout, os.Stderr)
-		}
+		out = append(out, command{c.Name, [][2]string{{c.Name, c.Summary}}, func(args []string, stdout, stderr io.Writer) int {
+			return c.Run(context.Background(), args, stdout, stderr)
+		}})
 	}
-	var err error
-	switch args[0] {
-	case "version":
-		fmt.Println(version)
-		return 0
-	case "audit":
-		return auditCmd(args[1:], os.Stdout, os.Stderr)
-	case "shadow-report":
-		return shadowReportCmd(args[1:], os.Stdout, os.Stderr)
-	case "feeds":
-		return feedsCmd(args[1:], os.Stdout, os.Stderr)
-	case "vuln-db":
-		return vulnDBCmd(args[1:], os.Stdout, os.Stderr)
-	case "serve":
-		err = serve()
-	case "migrate":
-		if len(args) > 1 && args[1] == "--print-roles" {
-			return printRoles(os.Stdout, os.Stderr)
-		}
-		err = migrate()
-	case "worker":
-		role, perr := parseRole(args[1:], os.Stderr)
-		if perr != nil {
-			return 2
-		}
-		err = worker(role)
-	default:
-		fmt.Fprintln(os.Stderr, usage())
-		return 2
-	}
+	return out
+}
+
+func result(stderr io.Writer, name string, err error) int {
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "%s: %v\n", args[0], err)
+		_, _ = fmt.Fprintf(stderr, "%s: %v\n", name, err)
 		return 1
 	}
 	return 0
+}
+
+func printHelp(w io.Writer) {
+	groups := []struct {
+		title string
+		cmds  []command
+	}{
+		{"Server and operator commands (configured by YARDLOCK_* variables, see docs/configuration.md):", operatorCommands()},
+		{"Client commands (server from --url or YARDLOCK_URL, token from --token or YARDLOCK_TOKEN; --help for flags):", clientCommands()},
+	}
+	width := 0
+	for _, g := range groups {
+		for _, c := range g.cmds {
+			for _, h := range c.help {
+				width = max(width, len(h[0]))
+			}
+		}
+	}
+	_, _ = fmt.Fprint(w, "yardlock: approval-gated package gateway\n\nUsage: yardlock <command> [arguments]\n")
+	for _, g := range groups {
+		_, _ = fmt.Fprintf(w, "\n%s\n", g.title)
+		for _, c := range g.cmds {
+			for _, h := range c.help {
+				_, _ = fmt.Fprintf(w, "  %-*s  %s\n", width, h[0], h[1])
+			}
+		}
+	}
+}
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+func run(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		printHelp(stderr)
+		return 2
+	}
+	if args[0] == "--help" || args[0] == "-h" {
+		printHelp(stdout)
+		return 0
+	}
+	for _, c := range append(clientCommands(), operatorCommands()...) {
+		if args[0] == c.name {
+			return c.run(args[1:], stdout, stderr)
+		}
+	}
+	_, _ = fmt.Fprintf(stderr, "yardlock: unknown command %q\n\n", args[0])
+	printHelp(stderr)
+	return 2
 }
 
 func parseRole(args []string, stderr io.Writer) (config.Role, error) {
