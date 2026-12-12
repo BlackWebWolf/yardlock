@@ -70,7 +70,7 @@ flowchart LR
 - Approvals expire. Versions can be revoked, and a revoked version leaves every feed at once.
 - Break-glass requests for incidents: fast, but still audited, flagged and approved by someone else.
 - **Shadow mode:** put a feed in front of real builds, serve everything, and get a report of what *would* have
-  been blocked before you enforce (npm, Terraform and raw today; images planned).
+  been blocked before you enforce (npm, Terraform, raw and images).
 
 **Supply-chain integrity**
 - Content-addressed blob storage with digest pinning, plus upstream signature verification: npm registry

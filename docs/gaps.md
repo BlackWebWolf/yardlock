@@ -61,6 +61,8 @@ Decided by the owner, 2026-12-12.
 - Acceptance: an integration test covers the scenario above and expects 409 `self_approval` for A, while another prod approver succeeds.
 
 ### G-SEC-3 (P2) OCI shadow mode never takes effect
+- Done: the feed-mode router asks the OCI adapter for the feed (`FeedOf`: first element of the name, or the default
+  feed); `TestOCIFeedModes` covers shadow serving, would-block records, `shadow-report` and an enforce feed.
 - Evidence:
   - `internal/formats/oci/oci.go:95-99` mounts `/v2/*` with no `{feed}` path value.
   - `internal/app/feedmodes.go:41` reads `PathValue("feed")`, gets `""`, and always routes to enforce.
@@ -95,6 +97,9 @@ Decided by the owner, 2026-12-12.
   - A `Range` request returns 206.
 
 ### G-VAL-2 (P1) Docker `registry-mirrors` cannot work
+- Done: `YARDLOCK_OCI_DEFAULT_FEED` (Helm `config.oci.defaultFeed`) serves names whose first element is not a feed from
+  that feed as Docker Hub names; a feed name always wins; unset = unchanged. Mirror blocks land in `/stats/blocked`
+  (`TestDefaultFeedMirror`). `daemon.json`/`hosts.toml` in `docs/clients/docker.md`. A real-daemon e2e is still open.
 - Evidence:
   - `internal/formats/oci/oci.go:152` takes the feed from the first path segment, so `/v2/library/alpine/...` becomes feed `library` and returns `NAME_UNKNOWN`. The daemon then silently falls back to Docker Hub.
   - `docs/product.md:27` promises registry-mirrors.

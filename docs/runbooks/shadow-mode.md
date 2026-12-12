@@ -22,7 +22,7 @@ YARDLOCK_FEED_MODES=sandbox=shadow,staging=enforce,prod=enforce
 - Feeds not listed enforce. An unknown mode, a duplicate entry or a feed that does not exist is a startup error.
 - The feeds in `YARDLOCK_REQUIRE_PROTECTED_REF_FEEDS` (default `staging,prod`; chart `config.requireProtectedRefFeeds`) must not run in shadow: the process refuses to start. `YARDLOCK_ALLOW_SHADOW_PROTECTED=true` (Helm: `config.allowShadowProtected`) overrides this knowingly; shadow on a protected feed serves unapproved bytes to production builds.
 - All adapters receive the public URL (`YARDLOCK_PUBLIC_URL`), so enforce-mode refusals carry the request link in `X-Yardlock-Request-URL`.
-- Each format adapter has one mode, so when any feed is in shadow the gateway builds a second, shadow-mode instance of each adapter and routes by the `{feed}` path segment. The shadow instances' pinning and upstream metrics are not exported.
+- Each format adapter has one mode, so when any feed is in shadow the gateway builds a second, shadow-mode instance of each adapter and routes by the `{feed}` path segment (OCI: the first element of the repository name, or `YARDLOCK_OCI_DEFAULT_FEED` for registry-mirror names). The shadow instances' pinning and upstream metrics are not exported.
 
 ## Rollout
 

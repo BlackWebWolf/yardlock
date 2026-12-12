@@ -11,10 +11,15 @@ import (
 
 // feedModeAdapter serves shadow-mode feeds from a second adapter instance. Adapters take one Mode
 // each and read the feed from the path, so routing on {feed} avoids duplicating them per feed.
+// Adapters whose routes carry no {feed} (OCI serves "/v2/<feed>/<repo>") name it through feedNamer.
 type feedModeAdapter struct {
 	core.FormatAdapter
 	shadow      core.FormatAdapter
 	shadowFeeds map[string]bool
+}
+
+type feedNamer interface {
+	FeedOf(r *http.Request) string
 }
 
 type routeCapture struct {
@@ -31,6 +36,10 @@ func (a *feedModeAdapter) Mount(r core.Router) {
 	enforce, shadow := &routeCapture{handlers: map[string]http.Handler{}}, &routeCapture{handlers: map[string]http.Handler{}}
 	a.FormatAdapter.Mount(enforce)
 	a.shadow.Mount(shadow)
+	feedOf := func(r *http.Request) string { return r.PathValue("feed") }
+	if fn, ok := a.FormatAdapter.(feedNamer); ok {
+		feedOf = fn.FeedOf
+	}
 	for _, p := range enforce.patterns {
 		eh, sh := enforce.handlers[p], shadow.handlers[p]
 		if sh == nil {
@@ -38,7 +47,7 @@ func (a *feedModeAdapter) Mount(r core.Router) {
 			continue
 		}
 		r.Handle(p, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			if a.shadowFeeds[req.PathValue("feed")] {
+			if a.shadowFeeds[feedOf(req)] {
 				sh.ServeHTTP(w, req)
 				return
 			}
@@ -47,9 +56,13 @@ func (a *feedModeAdapter) Mount(r core.Router) {
 	}
 }
 
-// checkFeedModes fails when FEED_MODES names a feed that does not exist.
+// checkFeedModes fails when FEED_MODES or OCI_DEFAULT_FEED names a feed that does not exist.
 func (d *Deps) checkFeedModes(ctx context.Context) error {
-	if len(d.Config.FeedModes) == 0 {
+	ociDefault := d.Config.OCIDefaultFeed
+	if !d.Config.HasFormat("oci") {
+		ociDefault = ""
+	}
+	if len(d.Config.FeedModes) == 0 && ociDefault == "" {
 		return nil
 	}
 	feeds, err := d.Catalog.ListFeeds(ctx)
@@ -64,6 +77,9 @@ func (d *Deps) checkFeedModes(ctx context.Context) error {
 		if !slices.Contains(known, name) {
 			return fmt.Errorf("YARDLOCK_FEED_MODES: unknown feed %q (feeds: %v)", name, known)
 		}
+	}
+	if ociDefault != "" && !slices.Contains(known, ociDefault) {
+		return fmt.Errorf("YARDLOCK_OCI_DEFAULT_FEED: unknown feed %q (feeds: %v)", ociDefault, known)
 	}
 	return nil
 }
