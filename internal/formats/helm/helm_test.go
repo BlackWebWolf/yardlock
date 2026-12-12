@@ -2,15 +2,14 @@ package helm
 
 import (
 	"bytes"
-
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"github.com/ProtonMail/go-crypto/openpgp"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/ProtonMail/go-crypto/openpgp"
 	"go.yaml.in/yaml/v3"
 
 	"github.com/BlackWebWolf/yardlock/internal/core"
