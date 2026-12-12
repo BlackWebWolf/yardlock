@@ -20,6 +20,7 @@ required_scanners:
   raw: [integrity]
   go: [integrity]
   terraform-module: [integrity]
+  helm: [integrity]
 feeds:
   prod: {eol: fail}
 rules:
@@ -115,7 +116,7 @@ func TestKindRequirements(t *testing.T) {
 func TestKindRequirementValidation(t *testing.T) {
 	base := "rules: []\ndefault: {action: review}\n"
 	doc := func(oci string) string {
-		return "required_scanners: {oci: " + oci + ", npm: [integrity], terraform: [integrity], raw: [integrity], go: [integrity], terraform-module: [integrity]}\n" + base
+		return "required_scanners: {oci: " + oci + ", npm: [integrity], terraform: [integrity], raw: [integrity], go: [integrity], terraform-module: [integrity], helm: [integrity]}\n" + base
 	}
 	cases := []struct{ name, oci, want string }{
 		{"kind without provider for format", "[malware]", "0 check(s) of kind malware scan oci"},
@@ -148,7 +149,7 @@ func TestPolicyValidatesAgainstGivenRegistry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc := "required_scanners: {oci: [integrity, acme-scan, license], npm: [integrity], terraform: [integrity], raw: [integrity], go: [integrity], terraform-module: [integrity]}\n" +
+	doc := "required_scanners: {oci: [integrity, acme-scan, license], npm: [integrity], terraform: [integrity], raw: [integrity], go: [integrity], terraform-module: [integrity], helm: [integrity]}\n" +
 		"rules: []\ndefault: {action: review}\n"
 	if _, errs := CompileFile([]byte(doc)); len(errs) == 0 {
 		t.Fatal("built-in registry accepted an external check")

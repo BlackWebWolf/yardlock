@@ -17,11 +17,12 @@ const (
 	FormatGo        Format = "go"
 	// FormatTerraformModule is a module registry module; names are "<namespace>/<name>/<system>".
 	FormatTerraformModule Format = "terraform-module"
+	FormatHelm            Format = "helm"
 )
 
 func (f Format) Valid() bool {
 	switch f {
-	case FormatTerraform, FormatNPM, FormatOCI, FormatRaw, FormatGo, FormatTerraformModule:
+	case FormatTerraform, FormatNPM, FormatOCI, FormatRaw, FormatGo, FormatTerraformModule, FormatHelm:
 		return true
 	}
 	return false
@@ -29,7 +30,8 @@ func (f Format) Valid() bool {
 
 // PackageRef identifies a package independent of version. Name is the format's
 // canonical name: "hashicorp/aws", "lodash", "@scope/pkg", "docker.io/library/alpine",
-// the normalised URL for raw, or the module path for go.
+// the normalised URL for raw, the module path for go, "<repo-alias>/<chart>" for a Helm HTTP repository chart or
+// "<registry>/<path>/<chart>" for a Helm chart stored in an OCI registry.
 type PackageRef struct {
 	Format Format
 	Name   string

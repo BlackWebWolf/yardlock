@@ -114,6 +114,10 @@ func (d *Deps) buildAdapterSet(reg prometheus.Registerer, ociAuth *oci.AuthConfi
 			StoredProvenance: d.Catalog,
 		})
 	}
+	helmVerify, err := d.helmVerifier()
+	if err != nil {
+		return nil, err
+	}
 	if cfg.HasFormat("oci") {
 		up, err := oci.NewUpstream(oci.UpstreamConfig{Endpoints: cfg.OCIEndpoints, Platforms: cfg.OCIPlatforms, Registerer: reg})
 		if err != nil {
@@ -134,6 +138,9 @@ func (d *Deps) buildAdapterSet(reg prometheus.Registerer, ociAuth *oci.AuthConfi
 		}
 		if cfg.OCIPresignTTL > 0 {
 			opts = append(opts, oci.WithPresign(cfg.OCIPresignTTL))
+		}
+		if cfg.HasFormat("helm") {
+			opts = append(opts, oci.WithCharts(helmVerify.Check))
 		}
 		out[core.FormatOCI] = oci.New(deps, d.Catalog, opts...)
 	}
@@ -182,6 +189,13 @@ func (d *Deps) buildAdapterSet(reg prometheus.Registerer, ociAuth *oci.AuthConfi
 			Upstream: tfmodule.NewUpstream(cfg.TerraformModuleUpstream), Fetcher: f, Provenance: d.Provenance, Sources: d.Provenance,
 			Alerter: d.Notifier, BaseURL: cfg.PublicURL, URLKey: key, DefaultFeed: cfg.TerraformModuleDefaultFeed, Mode: mode, Log: d.Log,
 		}, deps)
+	}
+	if cfg.HasFormat("helm") {
+		a, err := d.helmAdapter(reg, mode, helmVerify, out[core.FormatOCI])
+		if err != nil {
+			return nil, err
+		}
+		out[core.FormatHelm] = a
 	}
 	return out, nil
 }

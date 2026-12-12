@@ -14,7 +14,7 @@ import (
 
 func TestBuiltinRegistry(t *testing.T) {
 	r := Registry()
-	want := []string{"noop", "integrity", "npm-heuristics", "eol", "trivy", "osv", "grype"}
+	want := []string{"noop", "integrity", "npm-heuristics", "eol", "trivy", "osv", "grype", "trivy-config", "helm-images"}
 	if !slices.Equal(r.Names(), want) {
 		t.Fatalf("names %v", r.Names())
 	}

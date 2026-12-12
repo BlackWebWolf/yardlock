@@ -78,6 +78,8 @@ type Adapter struct {
 	up          *Upstream
 	fetcher     Fetcher
 	auth        *AuthConfig
+	charts      bool
+	chartVerify ChartVerifier
 }
 
 var _ core.FormatAdapter = (*Adapter)(nil)
@@ -295,10 +297,11 @@ func (a *Adapter) repo(w http.ResponseWriter, r *http.Request, feed core.Feed, n
 		writeError(w, http.StatusBadRequest, "NAME_INVALID", "invalid repository name", "")
 		return core.Package{}, false
 	}
-	pkg, err := a.deps.Catalog.GetPackage(r.Context(), ociRef(canon))
+	pkg, err := a.lookupPackage(r.Context(), canon)
 	switch {
 	case errors.Is(err, core.ErrNotFound):
-		a.refuse(w, r, feed.Name, ociRef(canon), reference, "NAME_UNKNOWN", "repository not approved in this feed")
+		ref := a.unknownRef(r.Context(), canon, reference)
+		a.refuse(w, r, feed.Name, ref, refVersion(ref, reference), "NAME_UNKNOWN", "repository not approved in this feed")
 		return core.Package{}, false
 	case err != nil:
 		a.fail(w, r, err)
@@ -400,15 +403,19 @@ func (a *Adapter) tagList(w http.ResponseWriter, r *http.Request, feed core.Feed
 	for _, v := range approved {
 		ids[v.ID] = true
 	}
-	tagRows, err := a.tags.ListAliases(r.Context(), pkg.ID)
-	if err != nil {
-		a.fail(w, r, err)
-		return
-	}
 	tags := []string{}
-	for _, t := range tagRows {
-		if ids[t.VersionID] {
-			tags = append(tags, t.Alias)
+	if pkg.Ref.Format == core.FormatHelm {
+		tags = chartTags(approved)
+	} else {
+		tagRows, err := a.tags.ListAliases(r.Context(), pkg.ID)
+		if err != nil {
+			a.fail(w, r, err)
+			return
+		}
+		for _, t := range tagRows {
+			if ids[t.VersionID] {
+				tags = append(tags, t.Alias)
+			}
 		}
 	}
 	out, next, perr := paginate(r, tags)
@@ -496,7 +503,7 @@ func (v *view) expand(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		root := core.Digest(ver.Name)
+		root := rootDigest(ver)
 		mt := ""
 		for _, f := range files {
 			if f.Digest == root {
@@ -590,7 +597,7 @@ func parseDigest(s string) (core.Digest, bool) {
 }
 
 func (a *Adapter) logPull(ctx context.Context, feed string, v core.Version, served bool) {
-	err := a.deps.Catalog.LogPull(ctx, core.PullRecord{At: a.deps.Now(), Feed: feed, VersionID: v.ID, Digest: core.Digest(v.Name), Served: served})
+	err := a.deps.Catalog.LogPull(ctx, core.PullRecord{At: a.deps.Now(), Feed: feed, VersionID: v.ID, Digest: rootDigest(v), Served: served})
 	if err != nil {
 		a.log.WarnContext(ctx, "log pull", "err", err)
 	}
@@ -635,22 +642,23 @@ func (a *Adapter) manifest(w http.ResponseWriter, r *http.Request, feed core.Fee
 	var known core.Version
 	if d, isDigest := parseDigest(reference); isDigest {
 		digest = d
-		known, err = a.deps.Catalog.GetVersion(ctx, core.VersionKey{Ref: pkg.Ref, Version: string(d)})
+		if mt, ok, err = vw.manifest(ctx, d); err != nil {
+			a.fail(w, r, err)
+			return
+		}
+		known, err = a.knownByDigest(ctx, pkg, vw, d)
 		if err != nil && !errors.Is(err, core.ErrNotFound) {
 			a.fail(w, r, err)
 			return
 		}
-		if mt, ok, err = vw.manifest(ctx, d); err != nil {
-			a.fail(w, r, err)
-			return
-		} else if !ok {
+		if !ok {
 			deny(string(d), known)
 			return
 		}
 	} else {
-		known, err = a.deps.Catalog.ResolveAlias(ctx, pkg.ID, reference)
+		known, err = a.resolveTag(ctx, pkg, reference)
 		if errors.Is(err, core.ErrNotFound) {
-			deny(reference, core.Version{})
+			deny(refVersion(pkg.Ref, reference), core.Version{})
 			return
 		}
 		if err != nil {
@@ -661,7 +669,7 @@ func (a *Adapter) manifest(w http.ResponseWriter, r *http.Request, feed core.Fee
 			deny(known.Name, known)
 			return
 		}
-		digest = core.Digest(known.Name)
+		digest = rootDigest(known)
 		if mt, _, err = vw.manifest(ctx, digest); err != nil {
 			a.fail(w, r, err)
 			return
@@ -692,7 +700,7 @@ func (a *Adapter) manifest(w http.ResponseWriter, r *http.Request, feed core.Fee
 			a.logPull(ctx, feed.Name, known, true)
 		}
 		if wouldBlock {
-			blocked.Log(ctx, a.deps.Catalog, a.log, a.deps.Now(), feed.Name, core.VersionKey{Ref: pkg.Ref, Version: reference}, true)
+			blocked.Log(ctx, a.deps.Catalog, a.log, a.deps.Now(), feed.Name, core.VersionKey{Ref: pkg.Ref, Version: refVersion(pkg.Ref, reference)}, true)
 		}
 	}
 }
@@ -750,15 +758,16 @@ func (a *Adapter) shadowEnsure(ctx context.Context, feed, name, reference string
 	if !ok {
 		return false, nil
 	}
-	ref := ociRef(canon)
 	var known core.Version
-	pkg, err := a.deps.Catalog.GetPackage(ctx, ref)
+	pkg, err := a.lookupPackage(ctx, canon)
+	ref := ociRef(canon)
 	switch {
 	case err == nil:
-		if d, isDigest := parseDigest(reference); isDigest {
+		ref = pkg.Ref
+		if d, isDigest := parseDigest(reference); isDigest && ref.Format == core.FormatOCI {
 			known, err = a.deps.Catalog.GetVersion(ctx, core.VersionKey{Ref: ref, Version: string(d)})
-		} else {
-			known, err = a.deps.Catalog.ResolveAlias(ctx, pkg.ID, reference)
+		} else if !isDigest {
+			known, err = a.resolveTag(ctx, pkg, reference)
 		}
 		if err != nil && !errors.Is(err, core.ErrNotFound) {
 			return false, err
@@ -781,7 +790,18 @@ func (a *Adapter) shadowEnsure(ctx context.Context, feed, name, reference string
 			return err == nil, err
 		}
 	}
-	if _, err := a.FetchUpstream(ctx, core.VersionKey{Ref: ref, Version: reference}); err != nil {
+	if ref.Format == core.FormatHelm {
+		if _, isDigest := parseDigest(reference); isDigest {
+			return false, nil
+		}
+		_, err := a.FetchChart(ctx, core.VersionKey{Ref: ref, Version: chartVersion(reference)})
+		return err == nil, err
+	}
+	_, err = a.FetchUpstream(ctx, core.VersionKey{Ref: ref, Version: reference})
+	if errors.Is(err, ErrHelmChart) && a.charts {
+		_, err = a.FetchChart(ctx, core.VersionKey{Ref: helmRef(canon), Version: chartVersion(reference)})
+	}
+	if err != nil {
 		return false, err
 	}
 	return true, nil

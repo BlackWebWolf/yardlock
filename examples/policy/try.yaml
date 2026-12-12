@@ -9,6 +9,7 @@ required_scanners:
   raw: [integrity]
   go: [integrity]
   terraform-module: [integrity]
+  helm: [integrity]
 
 rules:
   - id: reject-failed-scan

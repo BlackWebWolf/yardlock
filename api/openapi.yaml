@@ -622,7 +622,7 @@ paths:
       tags: [requests]
       operationId: parseLockfile
       description: >-
-        Parses a dependency manifest (package-lock.json, npm-shrinkwrap.json, .terraform.lock.hcl,
+        Parses a dependency manifest (package-lock.json, npm-shrinkwrap.json, .terraform.lock.hcl, Chart.lock,
         go.sum, go.mod, yardlock-tools.yaml, Dockerfile or image YAML) with the same parser as the CLI and returns the
         distinct items and parser warnings. Nothing is created; submit the items with createRequest
         (at most 500 per request). The file is at most 5 MiB (413 above). Send multipart/form-data with a
@@ -1178,7 +1178,7 @@ components:
 
     Format:
       type: string
-      enum: [terraform, npm, oci, raw, go, terraform-module]
+      enum: [terraform, npm, oci, raw, go, terraform-module, helm]
     VersionState:
       type: string
       enum: [discovered, requested, quarantined, needs_review, approved, rejected, expired, revoked]

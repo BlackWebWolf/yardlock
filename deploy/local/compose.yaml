@@ -26,6 +26,7 @@ x-app-env: &app-env
   YARDLOCK_FEEDS_FILE: /etc/yardlock/feeds.yaml
   YARDLOCK_NPM_KEYS_FILE: /etc/yardlock/npm-keys.json
   YARDLOCK_RAW_ARTIFACTS_FILE: /etc/yardlock/raw-artifacts.json
+  YARDLOCK_HELM_REPOSITORIES: ${YARDLOCK_LOCAL_HELM_REPOSITORIES:-jetstack=https://charts.jetstack.io}
   YARDLOCK_REVOKER_GROUPS: revokers
 
 services:
@@ -197,7 +198,7 @@ services:
     environment:
       <<: *common-env
       YARDLOCK_DATABASE_DSN_SCAN_FILE: /run/secrets/yardlock/dsn
-      YARDLOCK_SCANNERS: ${YARDLOCK_LOCAL_SCANNERS:-integrity,npm-heuristics,eol,trivy,osv}
+      YARDLOCK_SCANNERS: ${YARDLOCK_LOCAL_SCANNERS:-integrity,npm-heuristics,eol,trivy,osv,trivy-config,helm-images}
       YARDLOCK_VULN_CACHE_DIR: /tmp/vuln
       YARDLOCK_SCAN_CONCURRENCY: "1"
     volumes:

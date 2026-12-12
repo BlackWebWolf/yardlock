@@ -9,6 +9,7 @@ required_scanners:
   raw: [integrity]
   go: [integrity, vulnerability]
   terraform-module: [integrity]
+  helm: [integrity, misconfiguration]
 
 feeds:
   prod: {eol: fail}

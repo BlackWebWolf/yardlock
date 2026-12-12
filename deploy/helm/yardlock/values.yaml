@@ -34,7 +34,7 @@ config:
   shutdownTimeout: 30s
   publicUrl: ""           # required: external origin, e.g. https://yardlock.example.com
   webDir: /usr/local/share/yardlock/web
-  formats: [terraform, npm, oci, raw, go, terraform-module]
+  formats: [terraform, npm, oci, raw, go, terraform-module, helm]
   blobBackend: s3         # s3 or fs; fs only for single-replica test installs
   s3:
     bucket: ""            # one bucket holds approved/ and quarantine/; the scan worker's IAM role reads quarantine/ only
@@ -109,11 +109,14 @@ config:
     platforms: []         # os/arch[/variant] allow-list for image indexes
     presignTTL: ""        # e.g. 5m: redirect blob GETs (307) to presigned S3 URLs; clients must reach S3. Needs blobBackend s3
     defaultFeed: ""       # feed serving names whose first element is not a feed, for Docker registry-mirrors (docs/clients/docker.md)
+  helm:
+    repositories: {}      # alias -> upstream chart repository URL (the one holding index.yaml), e.g. {bitnami: https://charts.bitnami.com/bitnami};
+                          # OCI charts use the oci settings above (docs/clients/helm.md)
   scan:
     # Checks the scan worker runs (docs/checks.md): must satisfy the policy's required_scanners (names or kinds, F11),
     # or nothing of that format auto-approves. grype can replace or join trivy (its DB adds ~3.5 GB under vulnDbUpdate).
     # noop is refused by the chart: it never satisfies a requirement.
-    scanners: [integrity, npm-heuristics, eol, trivy, osv]
+    scanners: [integrity, npm-heuristics, eol, trivy, osv, trivy-config, helm-images]
     # External checks (docs/checks.md#external-checks-no-code): entries of the checks file, rendered into one ConfigMap
     # and mounted as YARDLOCK_CHECKS_FILE on the gateway, jobs and scan workers and the vuln-db job. Trusted config:
     # it chooses commands the scan worker runs. Name them in `scanners` to run them.
@@ -160,6 +163,7 @@ policy:
 files:
   rawArtifacts: {name: "", key: artifacts.json}   # raw adapter tool definitions
   npmKeys: {name: "", key: keys.json}             # pinned /-/npm/v1/keys document
+  helmKeyring: {name: "", key: pubring.gpg}       # chart publisher PGP keys; set = every .prov must verify
 
 # References to pre-existing Secrets. Secret values never live in this chart.
 # Each DB role has its own Secret; the chart refuses to render if two of them share a Secret key.
@@ -341,7 +345,7 @@ networkPolicy:
     namespaceLabels: {kubernetes.io/metadata.name: monitoring}
   postgresCIDRs: []
   s3CIDRs: []            # VPC endpoint prefix-list ranges or MinIO
-  upstreamRegistryCIDRs: [] # gateway and jobs: npm/OCI/Terraform/Go upstreams, incl. the Go checksum database, module archive hosts incl. codeload.github.com (use 0.0.0.0/0 only knowingly)
+  upstreamRegistryCIDRs: [] # gateway and jobs: npm/OCI/Terraform/Go/Helm chart repository upstreams, incl. the Go checksum database, module archive hosts incl. codeload.github.com (use 0.0.0.0/0 only knowingly)
   # Excluded from a 0.0.0.0/0 upstream entry, so "the internet" does not include the cluster, the VPC or the
   # metadata endpoint. List an internal mirror's CIDR in upstreamRegistryCIDRs to reach it. IPv6 (::/0) gets no
   # exclusions.

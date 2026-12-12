@@ -192,3 +192,11 @@ func FuzzParseTerraform(f *testing.F) {
 		_, _, _ = Parse(".terraform.lock.hcl", bytes.NewReader(b))
 	})
 }
+
+func TestChartLock(t *testing.T) {
+	items, warns := parseFixture(t, "Chart.lock")
+	checkKeys(t, items, "helm:https://charts.bitnami.com/bitnami/redis@19.6.4", "helm:registry-1.docker.io/bitnamicharts/postgresql@15.5.20")
+	if len(warns) != 2 {
+		t.Fatalf("warnings = %v", warns)
+	}
+}

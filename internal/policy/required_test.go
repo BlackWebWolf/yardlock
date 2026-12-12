@@ -19,6 +19,7 @@ required_scanners:
   raw: [integrity]
   go: [integrity]
   terraform-module: [integrity]
+  helm: [integrity]
 feeds:
   prod: {eol: fail}
   staging:
@@ -123,7 +124,7 @@ func TestRequiredScanners(t *testing.T) {
 func TestRequiredScannersValidation(t *testing.T) {
 	base := "rules: []\ndefault: {action: review}\n"
 	full := func(oci string) string {
-		return fmt.Sprintf("required_scanners: {oci: %s, npm: [integrity], terraform: [integrity], raw: [integrity], go: [integrity], terraform-module: [integrity]}\n", oci) + base
+		return fmt.Sprintf("required_scanners: {oci: %s, npm: [integrity], terraform: [integrity], raw: [integrity], go: [integrity], terraform-module: [integrity], helm: [integrity]}\n", oci) + base
 	}
 	cases := []struct{ name, doc, want string }{
 		{"unknown scanner", full("[integrity, clamav]"), `unknown check or kind "clamav"`},

@@ -23,6 +23,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   versions are listed, archives are pinned and served from Yardlock, GitHub sources are fetched as codeload tarballs
   with the commit recorded, and a re-tagged upstream source is reported but never served. See
   `docs/clients/terraform.md`. Migration 0019.
+- Helm charts (`helm` format): classic chart repositories under `/<feed>/helm/<alias>` (configured with
+  `YARDLOCK_HELM_REPOSITORIES`) and OCI charts through the registry routes. Index digests are verified and `.prov`
+  signatures too when `YARDLOCK_HELM_KEYRING_FILE` is set. New checks: `trivy-config` (chart misconfigurations)
+  and `helm-images` (images a chart deploys). `Chart.lock` is a supported lockfile. See `docs/clients/helm.md`.
 
 ### Changed
 
@@ -31,6 +35,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Helm: `config.formats` includes `terraform-module` by default, and the gateway then reads the Secret
   `secrets.terraformModuleUrlKey` (default `yardlock-terraform-module`, key `url-key`). Create it before upgrading, or
   drop the format from `config.formats`.
+- The policy must list `required_scanners.helm` (e.g. `helm: [integrity, misconfiguration]`); a policy without it
+  no longer loads. Migration 0018 adds `helm` to the format constraints.
 - The local stack configures `jq` as an example raw tool, and the tools file is now documented in
   `docs/clients/raw.md`.
 

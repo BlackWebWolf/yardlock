@@ -125,6 +125,10 @@ type Config struct {
 	TerraformModuleURLKey []byte
 	// TerraformModuleDefaultFeed is advertised at /.well-known/terraform.json; empty = no discovery document.
 	TerraformModuleDefaultFeed string
+	// HelmRepositories maps a repository alias to an upstream Helm chart repository URL.
+	HelmRepositories map[string]string
+	// HelmKeyringFile is a PGP public keyring; when set, chart .prov files must verify against it.
+	HelmKeyringFile string
 	// FeedModes sets blocked.Shadow or blocked.Enforce per feed; feeds not listed enforce.
 	FeedModes map[string]blocked.Mode
 	// AllowShadowProtected lets ProtectedRefFeeds run in shadow mode.
@@ -204,7 +208,7 @@ const (
 
 var roleNameRe = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
 
-var AllFormats = []string{"terraform", "npm", "oci", "raw", "go", "terraform-module"}
+var AllFormats = []string{"terraform", "npm", "oci", "raw", "go", "terraform-module", "helm"}
 
 // Registry is the check registry: built-in checks plus CHECKS_FILE.
 func (c Config) Registry() *check.Registry {
@@ -392,6 +396,7 @@ func load(l *loader) (Config, error) {
 		GoSumDB:                    l.str("GO_SUMDB", "sum.golang.org+033de0ae+Ac4zctda0e5eza+HJyk9SxEdh+s3Ux18htTTAD8OuAn8 https://sum.golang.org"),
 		TerraformModuleUpstream:    l.str("TERRAFORM_MODULE_UPSTREAM", "https://registry.terraform.io"),
 		TerraformModuleDefaultFeed: l.str("TERRAFORM_MODULE_DEFAULT_FEED", ""),
+		HelmKeyringFile:            l.str("HELM_KEYRING_FILE", ""),
 		AllowShadowProtected:       l.boolean("ALLOW_SHADOW_PROTECTED"),
 		ScanKey:                    l.secret("SCAN_KEY"),
 		ScanKeyFromFile:            strings.TrimSpace(l.getenv(prefix+"SCAN_KEY_FILE")) != "",
@@ -443,6 +448,7 @@ func load(l *loader) (Config, error) {
 		}
 	}
 	c.OCIEndpoints = pairs("OCI_ENDPOINTS", l.str("OCI_ENDPOINTS", ""), &l.errs)
+	c.HelmRepositories = helmRepos(l.str("HELM_REPOSITORIES", ""), &l.errs)
 	if v := l.secret("OCI_TOKEN_KEY"); v != "" {
 		c.OCITokenKey = key("OCI_TOKEN_KEY", v, &l.errs)
 	}
@@ -509,6 +515,29 @@ func pairs(name, s string, errs *[]error) map[string]string {
 	}
 	return out
 }
+
+// helmRepos parses "alias=https://charts.example.com/path,...".
+func helmRepos(s string, errs *[]error) map[string]string {
+	out := map[string]string{}
+	for _, kv := range list(s) {
+		alias, u, ok := strings.Cut(kv, "=")
+		alias, u = strings.TrimSpace(alias), strings.TrimSpace(u)
+		pu, err := url.Parse(u)
+		switch {
+		case !ok || !helmAliasRe.MatchString(alias):
+			*errs = append(*errs, fmt.Errorf("%sHELM_REPOSITORIES: entry %q is not alias=url (alias: lowercase letters, digits, - and _)", prefix, kv))
+		case err != nil || (pu.Scheme != "https" && pu.Scheme != "http") || pu.Host == "":
+			*errs = append(*errs, fmt.Errorf("%sHELM_REPOSITORIES: %s: %q is not an http(s) URL", prefix, alias, u))
+		case out[alias] != "":
+			*errs = append(*errs, fmt.Errorf("%sHELM_REPOSITORIES: alias %q listed twice", prefix, alias))
+		default:
+			out[alias] = strings.TrimSuffix(u, "/")
+		}
+	}
+	return out
+}
+
+var helmAliasRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
 
 // feedModes parses "feed=mode,..." (mode enforce or shadow).
 func feedModes(s string, errs *[]error) map[string]blocked.Mode {

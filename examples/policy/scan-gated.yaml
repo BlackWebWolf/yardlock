@@ -9,6 +9,7 @@ required_scanners:
   raw: [integrity]
   go: [integrity, osv]
   terraform-module: [integrity]
+  helm: [integrity, trivy-config]
 
 feeds:
   prod: {eol: fail}

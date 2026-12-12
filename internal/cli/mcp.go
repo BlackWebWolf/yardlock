@@ -179,7 +179,7 @@ func (r *runner) mcpErrorText(err error) string {
 	return "error: " + err.Error()
 }
 
-var mcpFormats = []any{"npm", "terraform", "oci", "raw", "go", "terraform-module"}
+var mcpFormats = []any{"npm", "terraform", "oci", "raw", "go", "terraform-module", "helm"}
 
 func strProp(desc string) map[string]any {
 	return map[string]any{"type": "string", "description": desc}
@@ -225,7 +225,7 @@ func mcpTools(readOnly bool) []mcpTool {
 		},
 		{
 			Name: "check_lockfile", Title: "Compare a lockfile with a feed",
-			Description: "Every entry of a lockfile or manifest (package-lock.json, npm-shrinkwrap.json, .terraform.lock.hcl, go.sum, go.mod, Dockerfile, Kubernetes YAML) classified as approved, pending or missing for a feed. Path is relative to the server's working directory.",
+			Description: "Every entry of a lockfile or manifest (package-lock.json, npm-shrinkwrap.json, .terraform.lock.hcl, go.sum, go.mod, Chart.lock, Dockerfile, Kubernetes YAML) classified as approved, pending or missing for a feed. Path is relative to the server's working directory.",
 			InputSchema: objSchema(map[string]any{"path": strProp("Path of the lockfile or manifest."), "feed": propFeed}, "path"),
 			Annotations: ro, call: mcpCheckLockfile,
 		},
@@ -277,7 +277,7 @@ func (r *runner) mcpFeed(feed string) (string, error) {
 
 func checkFormat(f string) error {
 	if !core.Format(f).Valid() {
-		return toolError{fmt.Sprintf("unknown format %q (npm, terraform, terraform-module, oci, raw, go)", f)}
+		return toolError{fmt.Sprintf("unknown format %q (npm, terraform, terraform-module, oci, raw, go, helm)", f)}
 	}
 	return nil
 }

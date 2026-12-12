@@ -70,6 +70,8 @@ func Parse(filename string, r io.Reader) ([]Item, []Warning, error) {
 		items, warns, err = parseGoSum(data)
 	case base == "go.mod":
 		items, warns, err = parseGoMod(data)
+	case base == "chart.lock":
+		items, warns, err = parseChartLock(data)
 	case base == "yardlock-tools.yaml" || base == "yardlock-tools.yml":
 		items, warns, err = parseTools(data)
 	case base == "dockerfile" || base == "containerfile" || strings.HasPrefix(base, "dockerfile.") ||

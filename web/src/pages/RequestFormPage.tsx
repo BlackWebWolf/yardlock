@@ -72,6 +72,13 @@ export const FORMAT_HELP: Record<Format, { label: string; pkg: string; pkgHint: 
     version: 'v0.21.0',
     versionHint: 'Module version with the v prefix: a tag (v0.21.0), v2.0.0+incompatible or a pseudo-version.',
   },
+  helm: {
+    label: 'Helm chart',
+    pkg: 'bitnami/redis',
+    pkgHint: 'A configured repository alias and chart, e.g. bitnami/redis, or an OCI chart as registry/path/chart.',
+    version: '19.6.4',
+    versionHint: 'Exact chart version, e.g. 19.6.4.',
+  },
 }
 
 const fmtDuration = (s: number) => (s >= 86_400 ? `${Math.round(s / 86_400)} d` : s >= 3600 ? `${Math.round(s / 3600)} h` : `${s} s`)

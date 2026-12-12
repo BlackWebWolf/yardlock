@@ -81,7 +81,7 @@ history is intact.
 
 | Concept | Meaning |
 |---|---|
-| Upstream | Where artifacts come from: registry.npmjs.org, registry.terraform.io, Docker Hub, ghcr.io and other allow-listed OCI registries, HTTPS release URLs. |
+| Upstream | Where artifacts come from: registry.npmjs.org, registry.terraform.io, Docker Hub, ghcr.io and other allow-listed OCI registries, HTTPS release URLs, configured Helm chart repositories. |
 | Package | A named artifact in one format: `hashicorp/aws`, `lodash`, `docker.io/library/alpine`. |
 | Version | One immutable release, pinned by content digest at first fetch. For images, the digest is the version and tags are aliases. |
 | Feed | A named view with its own approvers, release-age gate, default expiry and mode (enforce or shadow). Clients point at a feed. |
@@ -111,7 +111,7 @@ Only approved, unexpired, unrevoked versions appear in a feed's metadata or can 
 | Terraform / OpenTofu modules | CLI `host` block pointing `modules.v1` at a feed | module registry protocol; archive pinned by digest, GitHub commit recorded | available |
 | Raw binaries | HTTPS URL with an expected checksum | publisher checksum or signature | available |
 | Go modules | `GOPROXY=https://<host>/<feed>/go` | GOPROXY protocol; zip and go.mod hashes verified against the checksum database | available |
-| Helm charts | | | planned |
+| Helm charts | `helm repo add <alias> <host>/<feed>/helm/<alias>`, or `oci://<host>/<feed>/<registry>/<chart>` | chart repository `index.yaml` (digest, optional `.prov` signature) and OCI charts | available |
 | PyPI, Composer, Maven | | | later |
 
 An optional default OCI feed lets the Docker daemon's `registry-mirrors` setting (and containerd's `hosts.toml`)

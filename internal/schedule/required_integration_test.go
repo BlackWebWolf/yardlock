@@ -12,7 +12,7 @@ import (
 )
 
 const holdPolicy = `
-required_scanners: {npm: [integrity, osv, npm-heuristics], oci: [integrity, trivy], terraform: [integrity], raw: [integrity], go: [integrity], terraform-module: [integrity]}
+required_scanners: {npm: [integrity, osv, npm-heuristics], oci: [integrity, trivy], terraform: [integrity], raw: [integrity], go: [integrity], terraform-module: [integrity], helm: [integrity]}
 rules:
   - {id: young, when: {age: {max: feed}}, action: hold}
   - {id: clean, when: {scan: {status: [pass]}}, action: auto-approve}

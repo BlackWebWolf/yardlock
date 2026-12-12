@@ -37,6 +37,12 @@ Write migrations expand-then-contract so the previous gateway works against the 
 
 The scan worker is a separate Deployment (`worker.args`, default `["worker", "--role=scan"]`) consuming the River `scan` queue; the jobs worker (`jobs.args`, `["worker", "--role=jobs"]`, gateway image) runs periodic jobs, blob promotion and notification delivery. Upgrade the scanner image together with the gateway so the verdict format and signing key stay compatible.
 
+## Policy
+
+A release that adds a format makes `required_scanners.<format>` mandatory: the gateway and jobs refuse a policy
+without it (F11, fail closed). Add the entry to your policy ConfigMap before upgrading; for Helm charts:
+`helm: [integrity, misconfiguration]` with `trivy-config` in `config.scan.scanners`, or `helm: [integrity]`.
+
 ## Checks
 
 `yardlock version`, `/readyz` green, `yardlock audit verify --anchors` prints `audit chain ok: ...`, and a test `terraform init` or `npm view` against `sandbox` works.

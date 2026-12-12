@@ -50,6 +50,8 @@ export function usePreflight(format: Format, pkg: string, versions: string[], fe
 const fmtWhen = (iso: string) => `${iso.replace('T', ' ').slice(0, 16)} UTC`
 const list = (xs: string[]) => xs.join(', ')
 
+const isOCIChart = (pkg: string) => pkg.startsWith('oci://') || /[.:]|^localhost$/.test(pkg.split('/')[0])
+
 /** How to use a version from a feed, following docs/clients. */
 export function usageHint(format: Format, feed: string, pkg: string, r: NonNullable<VersionPreflight['resolved']>, origin = window.location.origin) {
   const host = new URL(origin).host
@@ -66,6 +68,11 @@ export function usageHint(format: Format, feed: string, pkg: string, r: NonNulla
       return `GOPROXY=${origin}/${feed}/go go get ${pkg}@${r.version}`
     case 'terraform-module':
       return `host "registry.terraform.io" { services = { "modules.v1" = "${origin}/${feed}/terraform-module/v1/" } }`
+    case 'helm': {
+      if (isOCIChart(pkg)) return `helm pull oci://${host}/${feed}/${pkg.replace(/^oci:\/\//, '')} --version ${r.version}`
+      const [alias, chart] = pkg.split('/', 2)
+      return `helm repo add ${alias} ${origin}/${feed}/helm/${alias} && helm pull ${alias}/${chart} --version ${r.version}`
+    }
   }
 }
 

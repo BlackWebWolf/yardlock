@@ -97,7 +97,7 @@ func (a *Adapter) head(ctx context.Context, k core.VersionKey) (upstreamHead, er
 	if a.up == nil {
 		return upstreamHead{}, fmt.Errorf("%w: oci upstream pulling is not configured", core.ErrUpstream)
 	}
-	if k.Ref.Format != core.FormatOCI {
+	if k.Ref.Format != core.FormatOCI && k.Ref.Format != core.FormatHelm {
 		return upstreamHead{}, fmt.Errorf("%w: not an oci package", core.ErrInvalid)
 	}
 	if canon, ok := canonicalName(k.Ref.Name); !ok || canon != k.Ref.Name {
@@ -352,6 +352,9 @@ func (r *fetchRun) manifest(ctx context.Context, d core.Digest, mt string, size 
 	m, err := v1.ParseManifest(strings.NewReader(string(raw)))
 	if err != nil {
 		return ver, nil, nil, fmt.Errorf("%w: manifest %s: %v", core.ErrUpstream, d, err)
+	}
+	if m.Config.MediaType == HelmConfigMediaType {
+		return ver, nil, nil, fmt.Errorf("%w: %w: request it as helm:%s with the chart version", core.ErrInvalid, ErrHelmChart, r.ref.Name)
 	}
 	type blobRef struct {
 		path string

@@ -3,8 +3,9 @@
 
 # Auto-approval needs a trusted verdict for every requirement (F11); integrity alone only proves the bytes match.
 # Entries are check kinds (any check of that kind counts: trivy or grype for vulnerability) or exact check names
-# (docs/checks.md). No vulnerability check reads terraform providers or raw binaries. Modules are their own format
-# (terraform-module), so a misconfiguration check (an external check, docs/checks.md) can be required for them alone.
+# (docs/checks.md). No vulnerability check reads terraform providers or raw binaries; a Helm chart is checked for
+# misconfigurations (trivy-config renders it); the images it deploys are oci packages of their own. Modules are their
+# own format (terraform-module), so a misconfiguration check can be required for them alone.
 required_scanners:
   oci: [integrity, vulnerability, eol]
   npm: [integrity, vulnerability, malware]
@@ -12,6 +13,7 @@ required_scanners:
   raw: [integrity]
   go: [integrity, vulnerability]
   terraform-module: [integrity]
+  helm: [integrity, misconfiguration]
 
 # End-of-life OS or runtime (findings eol.*) is a warn everywhere (review); prod rejects it.
 #

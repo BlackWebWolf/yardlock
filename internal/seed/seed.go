@@ -220,7 +220,7 @@ func entryWarnings(it lockfile.Item) []string {
 		if !strings.HasPrefix(it.Version, "sha256:") {
 			w = append(w, "tag without digest; the digest must be resolved server-side")
 		}
-	case core.FormatNPM, core.FormatTerraform:
+	case core.FormatNPM, core.FormatTerraform, core.FormatHelm:
 		if v, err := semver.NewVersion(it.Version); err == nil && v.Prerelease() != "" {
 			w = append(w, "pre-release version")
 		}

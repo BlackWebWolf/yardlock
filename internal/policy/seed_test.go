@@ -162,7 +162,7 @@ func TestSeedLockfileIntoProd(t *testing.T) {
 }
 
 func TestSeedGateCompile(t *testing.T) {
-	const base = "required_scanners: {npm: [integrity], oci: [integrity], terraform: [integrity], raw: [integrity], go: [integrity], terraform-module: [integrity]}\n"
+	const base = "required_scanners: {npm: [integrity], oci: [integrity], terraform: [integrity], raw: [integrity], go: [integrity], terraform-module: [integrity], helm: [integrity]}\n"
 	ok := map[string]string{
 		"groups only": "feeds: {prod: {seed: {groups: [a]}}}\nrules: [{id: s, when: {kind: [seed]}, action: auto-approve}]\n",
 		"until only":  "feeds: {prod: {seed: {until: 2027-01-31}}}\nrules: [{id: s, when: {kind: [seed, normal]}, action: review}]\n",
