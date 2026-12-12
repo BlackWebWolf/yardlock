@@ -2,9 +2,13 @@ import { FORMATS, type Feed, type Finding, type Me, type Request, type Schemas, 
 
 export const isOwn = (r: Pick<Request, 'requester'>, me: Me | null) => !!me && r.requester.subject === me.subject
 
-/** Mirrors the server: decisions need approval rights on every target feed, and never on one's own request. */
-export function canDecide(r: Pick<Request, 'requester' | 'feeds'>, me: Me | null): boolean {
-  return !!me && !isOwn(r, me) && r.feeds.length > 0 && r.feeds.every((f) => me.approver_feeds.includes(f))
+/** The feeds a decision on the item approves: its chain step, or every feed of a request filed before chains. */
+export const itemFeeds = (r: Pick<Request, 'feeds'>, it?: { feed?: string | null }): string[] => (it?.feed ? [it.feed] : r.feeds)
+
+/** Mirrors the server: decisions need approval rights on every feed decided, and never on one's own request. */
+export function canDecide(r: Pick<Request, 'requester' | 'feeds'>, me: Me | null, it?: { feed?: string | null }): boolean {
+  const feeds = itemFeeds(r, it)
+  return !!me && !isOwn(r, me) && feeds.length > 0 && feeds.every((f) => me.approver_feeds.includes(f))
 }
 
 /** Feeds the version could be promoted into: the user approves them, it holds an active approval in the source and none yet. */

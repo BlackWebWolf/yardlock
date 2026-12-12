@@ -98,6 +98,7 @@ export function RequestFormPage() {
   const [feeds, setFeeds] = useState<Feed[] | null>(null)
   const [feedsError, setFeedsError] = useState<unknown>(null)
   const [chosen, setChosen] = useState<string[]>(() => params.getAll('feed').filter(Boolean))
+  const [target, setTarget] = useState(params.get('target') ?? '')
   const [reason, setReason] = useState('')
   const [errors, setErrors] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
@@ -161,7 +162,7 @@ export function RequestFormPage() {
     const created: number[] = []
     try {
       for (const group of groups) {
-        const r = await createRequest(group, chosen, reason.trim(), kind)
+        const r = await createRequest(group, chosen, reason.trim(), kind, target || undefined)
         created.push(r.id)
       }
       navigate(created.length === 1 ? `/requests/${created[0]}` : '/requests')
@@ -357,6 +358,23 @@ export function RequestFormPage() {
               </div>
             )}
           </fieldset>
+          {feeds && (
+            <div className="field">
+              <label htmlFor="rq-target">Target</label>
+              <select id="rq-target" value={target} onChange={(e) => setTarget(e.target.value)} aria-describedby="rq-target-help">
+                <option value="">End of the promotion chain</option>
+                {feeds.map((f) => (
+                  <option key={f.name} value={f.name}>
+                    {f.name}
+                  </option>
+                ))}
+              </select>
+              <span id="rq-target-help" className="hint">
+                The request is decided feed by feed along the chain (for example sandbox, then staging, then prod), each by that
+                feed&apos;s policy and approvers, up to the target. Pick an earlier feed only for packages that never go further.
+              </span>
+            </div>
+          )}
         </div>
 
         <div className="form-section">

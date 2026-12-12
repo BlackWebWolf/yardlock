@@ -26,6 +26,7 @@ import { Skeleton } from '../components/ui/Skeleton'
 import { humanize, StatusChip, statusIcon, statusTone, type Tone } from '../components/ui/StatusChip'
 import { Toast } from '../components/ui/Toast'
 import { canDecide, isOwn, promotionTargets } from '../lib/requests'
+import { ChainSteps } from '../components/ChainSteps'
 import { fmtDate } from '../lib/time'
 
 type TlEvent = { at: string; key: string; icon: IconName; tone?: Tone; body: ReactNode }
@@ -131,7 +132,9 @@ export function RequestDetailPage() {
       </div>
     )
 
-  const decidable = canDecide(req, me)
+  // A chain request has one item per version and feed; version-level actions sit on its latest item.
+  const latest = new Map(req.items.map((it) => [it.version.id, it.id]))
+  const versions = req.items.filter((it) => latest.get(it.version.id) === it.id)
 
   const post = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -202,6 +205,7 @@ export function RequestDetailPage() {
                   <tr>
                     <th scope="col">Package</th>
                     <th scope="col">Version</th>
+                    {req.target && <th scope="col">Feed</th>}
                     <th scope="col">Status</th>
                     <th scope="col">Policy outcome</th>
                     <th scope="col">
@@ -213,7 +217,7 @@ export function RequestDetailPage() {
                   {req.items.map((it) => {
                     const v = it.version
                     const label = `${v.package} ${v.version}`
-                    const targets = promotionTargets(v, feeds, me)
+                    const targets = latest.get(v.id) === it.id ? promotionTargets(v, feeds, me) : []
                     return (
                       <tr key={it.id}>
                         <th scope="row">
@@ -224,6 +228,7 @@ export function RequestDetailPage() {
                           <span className="version-main">{humanVersion(v)}</span>
                           {v.digest && <span className="cell-sub mono" title={v.digest}>{shortDigest(v.digest)}</span>}
                         </td>
+                        {req.target && <td>{it.feed ? <span className="tag">{it.feed}</span> : <span className="dash">—</span>}</td>}
                         <td>
                           {it.status === 'approved' && v.state !== 'approved' ? (
                             <>
@@ -248,7 +253,7 @@ export function RequestDetailPage() {
                           <button type="button" className="btn btn-ghost btn-sm" aria-label={`Scan details for ${label}`} onClick={() => setScanOf({ id: v.id, label: `${v.package} ${humanVersion(v)}` })}>
                             Scan details
                           </button>
-                          {it.status === 'pending' && decidable && (
+                          {it.status === 'pending' && canDecide(req, me, it) && (
                             <button type="button" className="btn btn-primary btn-sm" aria-label={`Decide ${label}`} onClick={() => setDeciding(it.id)}>
                               Decide
                             </button>
@@ -274,9 +279,25 @@ export function RequestDetailPage() {
             </div>
           </Card>
 
+          {req.chains?.length ? (
+            <Card title={`Promotion chain to ${req.target ?? 'target'}`}>
+              <ul className="chain-list card-pad" aria-label="Promotion chain per version">
+                {req.chains.map((c) => {
+                  const v = req.items.find((it) => it.version.id === c.version_id)?.version
+                  return (
+                    <li key={c.version_id}>
+                      <span className="version-main">{v ? `${v.package} ${humanVersion(v)}` : `version ${c.version_id}`}</span>
+                      <ChainSteps steps={c.steps} />
+                    </li>
+                  )
+                })}
+              </ul>
+            </Card>
+          ) : null}
+
           <section aria-labelledby="evidence-h" className="stack">
             <h2 id="evidence-h">Scan evidence</h2>
-            {req.items.map((it) => {
+            {versions.map((it) => {
               const label = `${it.version.package} ${it.version.version}`
               return (
                 <div key={it.id} className="card card-pad stack">
@@ -344,10 +365,16 @@ export function RequestDetailPage() {
               {req.requester.display ?? req.requester.subject}
               {isOwn(req, me) && ' (you)'}
             </dd>
-            <dt>Feeds</dt>
+            <dt>{req.target ? 'Chain' : 'Feeds'}</dt>
             <dd>
               <FeedTags feeds={req.feeds} mine={me?.approver_feeds} />
             </dd>
+            {req.target && (
+              <>
+                <dt>Target</dt>
+                <dd data-testid="request-target">{req.target}</dd>
+              </>
+            )}
             <dt>Created</dt>
             <dd>{fmtDate(req.created_at)}</dd>
             {req.kind && req.kind !== 'normal' && (

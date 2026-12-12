@@ -149,8 +149,9 @@ export async function getRequest(id: number, signal?: AbortSignal) {
   return unwrap(await client.GET('/requests/{id}', { params: { path: { id } }, signal }))
 }
 
-export async function createRequest(items: VersionRef[], feeds: string[], reason: string, kind?: RequestKind) {
-  return unwrap(await client.POST('/requests', { body: { items, feeds, reason, ...(kind ? { kind } : {}) }, headers: CSRF }))
+export async function createRequest(items: VersionRef[], feeds: string[], reason: string, kind?: RequestKind, target?: string) {
+  const body = { items, feeds, reason, ...(kind ? { kind } : {}), ...(target ? { target } : {}) }
+  return unwrap(await client.POST('/requests', { body, headers: CSRF }))
 }
 
 // FileReader rather than Blob.arrayBuffer(): the latter is missing in jsdom.

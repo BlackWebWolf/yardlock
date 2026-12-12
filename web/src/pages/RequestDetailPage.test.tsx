@@ -4,7 +4,7 @@ import { http, HttpResponse } from 'msw'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach } from 'vitest'
 import { MeContext } from '../api/me'
-import { mockUsers } from '../mocks/data'
+import { buildRequests, mockUsers, seedVersions } from '../mocks/data'
 import { SESSION_KEY } from '../mocks/key'
 import { server } from '../test-setup'
 import { RequestDetailPage } from './RequestDetailPage'
@@ -147,5 +147,40 @@ describe('RequestDetailPage', () => {
     renderAs('alice', 101)
     await screen.findByText('Request #101')
     expect(screen.queryByText('Kind')).not.toBeInTheDocument()
+  })
+
+  it("shows a chain request feed by feed and offers each step only to that feed's approvers", async () => {
+    const base = buildRequests(seedVersions()).find((r) => r.id === 101)!
+    const [a] = base.items
+    const chain = {
+      ...base,
+      id: 500,
+      feeds: ['dev', 'prod'],
+      target: 'prod',
+      items: [
+        { ...a, id: 5001, feed: 'dev', status: 'approved' as const, version: { ...a.version, state: 'approved' as const } },
+        { ...a, id: 5002, feed: 'prod', status: 'pending' as const, version: { ...a.version, state: 'approved' as const } },
+      ],
+      chains: [
+        {
+          version_id: a.version.id,
+          steps: [
+            { feed: 'dev', state: 'approved' as const, item_id: 5001, until: null, approver_groups: ['dev-approvers'] },
+            { feed: 'prod', state: 'in_review' as const, item_id: 5002, until: null, approver_groups: ['platform-approvers'] },
+          ],
+        },
+      ],
+    }
+    server.use(http.get('*/api/v1/requests/500', () => HttpResponse.json(chain)))
+    const first = renderAs('alice', 500)
+    const steps = await screen.findByRole('list', { name: 'Promotion chain per version' })
+    expect(steps).toHaveTextContent('dev approved')
+    expect(steps).toHaveTextContent('prod in review for platform-approvers')
+    expect(screen.getByTestId('request-target')).toHaveTextContent('prod')
+    expect(screen.getAllByRole('button', { name: /^Decide/ })).toHaveLength(1)
+    first.unmount()
+    renderAs('carol', 500)
+    await screen.findByRole('list', { name: 'Promotion chain per version' })
+    expect(screen.queryByRole('button', { name: /^Decide/ })).not.toBeInTheDocument()
   })
 })
