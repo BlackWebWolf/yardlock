@@ -43,6 +43,9 @@ func buildAuth(ctx context.Context, cfg config.Config, log *slog.Logger, d authD
 		}
 		a.JWT = v
 	}
+	for _, s := range cfg.SkippedAuthProviders {
+		log.Warn("auth provider skipped", "provider", s.Provider.ID, "client_secret_file", s.SecretFile, "reason", s.Reason)
+	}
 	if cfg.SessionKey == nil {
 		return rt, nil
 	}

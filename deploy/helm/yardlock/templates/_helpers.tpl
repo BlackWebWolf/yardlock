@@ -209,7 +209,7 @@ annotations: {{- toYaml . | nindent 2 }}
 {{- end }}
 {{- with .Values.secrets.authProviders }}{{ if .name }}
 - name: auth-secrets
-  secret: {secretName: {{ .name }}, defaultMode: 0400}
+  secret: {secretName: {{ .name }}, defaultMode: 0400, optional: true}
 {{- end }}{{ end }}
 {{- end -}}
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"net/mail"
 	"regexp"
@@ -48,6 +49,13 @@ type AuthProvider struct {
 	StaticGroupsFile string
 	// Workspace reads group membership from the Cloud Identity groups API (google only).
 	Workspace *WorkspaceGroups
+}
+
+// SkippedAuthProvider is a provider left out because its client secret file is missing or empty.
+type SkippedAuthProvider struct {
+	Provider   AuthProvider
+	SecretFile string
+	Reason     string
 }
 
 type WorkspaceGroups struct {
@@ -103,40 +111,71 @@ func (l *loader) loadAuthProviders(c *Config) {
 	if path == "" {
 		return
 	}
-	ps, err := parseAuthProviders(l.readFile, path)
+	ps, skipped, err := parseAuthProviders(l.readFile, path)
 	if err != nil {
 		l.errorf("%sAUTH_PROVIDERS_FILE: %w", prefix, err)
 		return
 	}
 	c.AuthProvidersFile = path
 	c.AuthProviders = append(c.AuthProviders, ps...)
+	c.SkippedAuthProviders = skipped
+	if len(c.AuthProviders) == 0 && len(skipped) > 0 {
+		l.errorf("%sAUTH_PROVIDERS_FILE: no sign-in method left: every provider was skipped for a missing or empty client_secret_file and %sOIDC_ISSUER is unset", prefix, prefix)
+	}
 }
 
-func parseAuthProviders(readFile func(string) ([]byte, error), path string) ([]AuthProvider, error) {
+func parseAuthProviders(readFile func(string) ([]byte, error), path string) ([]AuthProvider, []SkippedAuthProvider, error) {
 	b, err := readFile(path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	dec := yaml.NewDecoder(bytes.NewReader(b))
 	dec.KnownFields(true)
 	var doc providersDoc
 	if err := dec.Decode(&doc); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var out []AuthProvider
+	var skipped []SkippedAuthProvider
 	var errs []error
 	for i, d := range doc.Providers {
-		p, err := d.build(readFile)
-		if err != nil {
+		p, skip, err := d.build(readFile)
+		switch {
+		case err != nil:
 			errs = append(errs, fmt.Errorf("provider %d (%q): %w", i, d.ID, err))
-			continue
+		case skip != "":
+			skipped = append(skipped, SkippedAuthProvider{Provider: p, SecretFile: d.ClientSecretFile, Reason: skip})
+		default:
+			out = append(out, p)
 		}
-		out = append(out, p)
 	}
-	return out, errors.Join(errs...)
+	return out, skipped, errors.Join(errs...)
 }
 
-func (d providerDoc) build(readFile func(string) ([]byte, error)) (AuthProvider, error) {
+// build returns a non-empty skip reason when the client secret file is missing or empty.
+func (d providerDoc) build(readFile func(string) ([]byte, error)) (AuthProvider, string, error) {
+	p, err := d.buildProvider()
+	if err != nil {
+		return p, "", err
+	}
+	if d.ClientSecretFile == "" {
+		return p, "", errors.New("client_secret_file is required")
+	}
+	s, err := readFile(d.ClientSecretFile)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return p, "client_secret_file does not exist", nil
+	case err != nil:
+		return p, "", fmt.Errorf("client_secret_file: %w", err)
+	}
+	p.ClientSecret = strings.TrimSpace(string(s))
+	if p.ClientSecret == "" {
+		return p, "client_secret_file is empty", nil
+	}
+	return p, "", nil
+}
+
+func (d providerDoc) buildProvider() (AuthProvider, error) {
 	if len(d.Groups.Extra) > 0 {
 		return AuthProvider{}, fmt.Errorf("groups: unknown keys %v", slices.Sorted(maps.Keys(d.Groups.Extra)))
 	}
@@ -149,17 +188,6 @@ func (d providerDoc) build(readFile func(string) ([]byte, error)) (AuthProvider,
 	}
 	for _, h := range d.AllowedHostedDomains {
 		p.AllowedHostedDomains = append(p.AllowedHostedDomains, strings.ToLower(strings.TrimSpace(h)))
-	}
-	if d.ClientSecretFile == "" {
-		return p, errors.New("client_secret_file is required")
-	}
-	s, err := readFile(d.ClientSecretFile)
-	if err != nil {
-		return p, fmt.Errorf("client_secret_file: %w", err)
-	}
-	p.ClientSecret = strings.TrimSpace(string(s))
-	if p.ClientSecret == "" {
-		return p, fmt.Errorf("client_secret_file %s is empty", d.ClientSecretFile)
 	}
 	switch d.Kind {
 	case ProviderKindOIDC:

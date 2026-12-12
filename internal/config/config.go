@@ -79,6 +79,8 @@ type Config struct {
 	// AuthProviders are the UI sign-in options: `default` from the OIDC_* variables plus AuthProvidersFile.
 	AuthProviders     []AuthProvider
 	AuthProvidersFile string
+	// SkippedAuthProviders are file providers left out for a missing or empty client secret; still validated.
+	SkippedAuthProviders []SkippedAuthProvider
 	// AdminGroups may end any user's sessions and assign groups, admin groups included.
 	AdminGroups []string
 	// MemberGroups grant nothing beyond signing in, reading and requesting: the basic access a provider with
@@ -567,8 +569,14 @@ func (c Config) validate() []error {
 			add("%sPUBLIC_URL is required when OIDC is configured", prefix)
 		}
 	}
-	if len(c.AuthProviders) > 0 {
-		errs = append(errs, validateProviders(c.AuthProviders)...)
+	if len(c.AuthProviders) > 0 || len(c.SkippedAuthProviders) > 0 {
+		all := slices.Clone(c.AuthProviders)
+		for _, s := range c.SkippedAuthProviders {
+			p := s.Provider
+			p.ClientSecret = "unset"
+			all = append(all, p)
+		}
+		errs = append(errs, validateProviders(all)...)
 		if c.SessionKey == nil && c.OIDCIssuer == "" {
 			add("%sSESSION_KEY is required when sign-in providers are configured", prefix)
 		}

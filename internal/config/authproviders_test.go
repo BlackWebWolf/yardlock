@@ -81,7 +81,6 @@ func TestAuthProvidersRefused(t *testing.T) {
 		"placeholder client id":  {strings.Replace(base, "1-a.apps.googleusercontent.com", "<client id>", 1) + "    allow_any_account: true\n", `client_id "<client id>" is a placeholder`},
 		"not a google client id": {strings.Replace(base, "1-a.apps.googleusercontent.com", "my-client", 1) + "    allow_any_account: true\n", "is not a Google OAuth client id"},
 		"placeholder secret":     {strings.Replace(base, "/s\n", "/ph\n", 1) + "    allow_any_account: true\n", "client secret in client_secret_file is a placeholder"},
-		"empty secret":           {strings.Replace(base, "/s\n", "/empty\n", 1) + "    allow_any_account: true\n", "client_secret_file /empty is empty"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := oidcEnv(map[string]string{"YARDLOCK_AUTH_PROVIDERS_FILE": "/p.yaml"})
@@ -118,5 +117,55 @@ func TestAuthProvidersAnyAccount(t *testing.T) {
 	e["YARDLOCK_TRUSTED_PROXIES"] = "nope"
 	if _, err := loadWithFiles(t, e, map[string]string{"/p.yaml": doc, "/s": "x"}); err == nil || !strings.Contains(err.Error(), "TRUSTED_PROXIES") {
 		t.Fatalf("bad proxy: %v", err)
+	}
+}
+
+func TestAuthProvidersSkipMissingSecret(t *testing.T) {
+	second := "  - id: corp\n    name: Corp\n    kind: oidc\n    issuer: https://corp.example\n    client_id: c\n    client_secret_file: /s/corp\n"
+	e := oidcEnv(map[string]string{"YARDLOCK_AUTH_PROVIDERS_FILE": "/p.yaml"})
+	for name, files := range map[string]map[string]string{
+		"missing": {"/s/corp": "x"},
+		"empty":   {"/s/corp": "x", "/s/google": " \n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			files["/p.yaml"] = googleProvider + second
+			c, err := loadWithFiles(t, e, files)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var ids []string
+			for _, p := range c.AuthProviders {
+				ids = append(ids, p.ID)
+			}
+			if !slices.Equal(ids, []string{DefaultProviderID, "corp"}) {
+				t.Fatalf("providers %v", ids)
+			}
+			if len(c.SkippedAuthProviders) != 1 || c.SkippedAuthProviders[0].Provider.ID != "google" || c.SkippedAuthProviders[0].SecretFile != "/s/google" {
+				t.Fatalf("skipped %+v", c.SkippedAuthProviders)
+			}
+		})
+	}
+}
+
+func TestAuthProvidersSkippedStillValidated(t *testing.T) {
+	e := oidcEnv(map[string]string{"YARDLOCK_AUTH_PROVIDERS_FILE": "/p.yaml"})
+	for name, tc := range map[string]struct{ doc, want string }{
+		"bad client id": {strings.Replace(googleProvider, "1234567890-abc.apps.googleusercontent.com", "my-client", 1), "is not a Google OAuth client id"},
+		"unknown kind":  {strings.Replace(googleProvider, "kind: google", "kind: saml", 1), "kind must be"},
+		"bad yaml":      {googleProvider + "    hd: x\n", "field hd not found"},
+		"build error":   {strings.Replace(googleProvider, "kind: google", "kind: oidc", 1), "allowed_hosted_domains needs kind google"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := loadWithFiles(t, e, map[string]string{"/p.yaml": tc.doc}); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestAuthProvidersNothingLeft(t *testing.T) {
+	e := map[string]string{"YARDLOCK_AUTH_PROVIDERS_FILE": "/p.yaml", "YARDLOCK_PUBLIC_URL": "https://y.example", "YARDLOCK_SESSION_KEY": b64key(32)}
+	if _, err := loadWithFiles(t, e, map[string]string{"/p.yaml": googleProvider}); err == nil || !strings.Contains(err.Error(), "no sign-in method left") {
+		t.Fatalf("got %v", err)
 	}
 }
