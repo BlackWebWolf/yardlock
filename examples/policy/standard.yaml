@@ -11,8 +11,16 @@ required_scanners:
   raw: [integrity]
 
 # End-of-life OS or runtime (findings eol.*) is a warn everywhere (review); prod rejects it.
+#
+# Day-one import: `yardlock seed` files what is already in use as kind seed. A seed request is treated as
+# normal unless the feed's seed gate admits it: filed by a member of one of `groups` and/or before the end of
+# `until` (UTC). Uncomment for the import, then remove the gate again.
 feeds:
-  prod: {eol: fail}
+  prod:
+    eol: fail
+    # seed: {groups: [yardlock-seeders], until: 2027-01-31}
+  # staging:
+  #   seed: {groups: [yardlock-seeders], until: 2027-01-31}
 
 rules:
   - id: reject-failed-scan
@@ -35,6 +43,14 @@ rules:
       age: {max: feed}
     action: hold
     reason: younger than the feed release-age gate
+
+  - id: seed-baseline
+    when:
+      kind: [seed]
+      age: {min: feed}
+      scan: {status: [pass], max_severity: {max: medium}}
+    action: auto-approve
+    reason: admitted seed of a version already in use, past the age gate, clean scan
 
   - id: patch-minor-clean
     when:

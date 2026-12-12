@@ -195,6 +195,9 @@ const (
 // SystemPrincipal is the Decider for policy-driven decisions.
 var SystemPrincipal = Principal{Subject: "system:policy", Display: "policy", Kind: PrincipalSystem}
 
+// RenewalPrincipal files renewal requests; it never decides them.
+var RenewalPrincipal = Principal{Subject: "system:renewal", Display: "renewal", Kind: PrincipalSystem}
+
 type RequestStatus string
 
 const (
@@ -206,18 +209,21 @@ const (
 )
 
 // RequestKind: break_glass still needs an approver other than the requester; it is only flagged in
-// audit and notifications. Empty means normal.
+// audit and notifications. Policy treats seed as normal unless the feed's seed gate admits it.
+// Renewal requests are filed by the renewal job only: approving an item extends the expiry of an
+// approved version without a new fetch. Empty means normal.
 type RequestKind string
 
 const (
 	RequestNormal     RequestKind = "normal"
 	RequestSeed       RequestKind = "seed"
 	RequestBreakGlass RequestKind = "break_glass"
+	RequestRenewal    RequestKind = "renewal"
 )
 
 func (k RequestKind) Valid() bool {
 	switch k {
-	case RequestNormal, RequestSeed, RequestBreakGlass:
+	case RequestNormal, RequestSeed, RequestBreakGlass, RequestRenewal:
 		return true
 	}
 	return false

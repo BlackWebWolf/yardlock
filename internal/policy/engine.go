@@ -169,7 +169,7 @@ func (e *Engine) Evaluate(ctx context.Context, in core.PolicyInput) (core.Outcom
 	eol := eolFindings(in, e.opts.VerifyScan)
 	in.Scans = trustedScans(in, e.opts.VerifyScan)
 	rs := e.rules.Load()
-	m := matcher{in: in, baseline: baselineFor(in, e.opts.Baseline), ctx: ctx}
+	m := matcher{in: in, baseline: baselineFor(in, e.opts.Baseline), ctx: ctx, kind: rs.requestKind(in)}
 	if rs.usesBump() && m.baseline == nil {
 		return core.Outcome{}, errors.New("policy: rules use bump matchers but no baseline source is configured")
 	}
@@ -392,6 +392,7 @@ type matcher struct {
 	in       core.PolicyInput
 	baseline BaselineFunc
 	bump     *bumpKind
+	kind     core.RequestKind
 }
 
 func (m *matcher) bumpKind() (bumpKind, error) {
@@ -412,6 +413,9 @@ func (m *matcher) match(r *rule) (bool, error) {
 		return false, nil
 	}
 	if len(r.feeds) > 0 && !slices.Contains(r.feeds, m.in.Feed.Name) {
+		return false, nil
+	}
+	if len(r.kinds) > 0 && !slices.Contains(r.kinds, m.kind) {
 		return false, nil
 	}
 	if len(r.packages) > 0 && !slices.ContainsFunc(r.packages, func(re *regexp.Regexp) bool {

@@ -3,7 +3,7 @@ import type { RequestKind, ScanSummary } from '../api/client'
 import { fmtDate } from '../lib/time'
 import { Chip } from './ui/StatusChip'
 
-/** Marks seed and break-glass requests; normal requests (and servers that omit the kind) show nothing. */
+/** Marks seed, break-glass and renewal requests; normal requests (and servers that omit the kind) show nothing. */
 export function KindBadge({ kind }: { kind?: RequestKind | null }) {
   if (kind === 'break_glass')
     return (
@@ -15,6 +15,12 @@ export function KindBadge({ kind }: { kind?: RequestKind | null }) {
     return (
       <Chip icon="sprout" title="Imported by the seed importer">
         seed
+      </Chip>
+    )
+  if (kind === 'renewal')
+    return (
+      <Chip icon="clock" title="Approvals about to expire: approving extends them">
+        renewal
       </Chip>
     )
   return null

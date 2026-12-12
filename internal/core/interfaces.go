@@ -256,11 +256,15 @@ type Outcome struct {
 }
 
 type PolicyInput struct {
-	Version   Version
-	Feed      Feed
+	Version Version
+	Feed    Feed
+	// Requester.Groups are the groups the requester held when filing the request.
 	Requester Principal
-	Scans     []ScanVerdict
-	Now       time.Time
+	// RequestKind and RequestedAt describe the request under evaluation; zero for promotions.
+	RequestKind RequestKind
+	RequestedAt time.Time
+	Scans       []ScanVerdict
+	Now         time.Time
 	// Approved maps feed name -> versions of Version's package currently approved
 	// there (Catalog.ApprovedVersions); bump rules compare against Approved[Feed.Name].
 	// A missing key means the caller did not look and the engine uses its own source.
@@ -353,6 +357,8 @@ const (
 	JobAdvisoryRecheck JobKind = "advisory_recheck"
 	// JobBlobGC deletes blobs no live version references.
 	JobBlobGC JobKind = "blob_gc"
+	// JobRenewal files renewal requests for approvals about to expire.
+	JobRenewal JobKind = "renewal"
 )
 
 type Job struct {
