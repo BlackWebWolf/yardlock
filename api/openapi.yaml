@@ -22,6 +22,8 @@ tags:
   - name: feeds
   - name: audit
   - name: stats
+  - name: reports
+    description: SBOM export, package usage and the changes report, for compliance.
 
 paths:
   /me:
@@ -428,6 +430,50 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Package' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /packages/{format}/{name}/usage:
+    get:
+      tags: [packages, reports]
+      operationId: packageUsage
+      description: |
+        Where the package is used: served pulls grouped by version, feed and client (a GitLab project for CI
+        job tokens, the owner for API tokens), newest first. Anonymous pulls are counted with a null client.
+        Any signed-in user.
+      parameters:
+        - { name: format, in: path, required: true, schema: { $ref: '#/components/schemas/Format' } }
+        - { name: name, in: path, required: true, description: URL-encoded package name., schema: { type: string } }
+        - name: version
+          in: query
+          description: Exact versions to include (for oci also a tag); repeatable. Default every version.
+          schema: { type: array, items: { type: string } }
+          style: form
+          explode: true
+        - name: range
+          in: query
+          description: A semver constraint such as "<4.17.21"; versions that are not semver are left out.
+          schema: { type: string }
+        - { name: feed, in: query, schema: { type: string } }
+        - name: since
+          in: query
+          description: A duration back from now (90d, 12h, 2w), a date or an RFC 3339 time. Default 90d.
+          schema: { type: string }
+      responses:
+        '200':
+          description: Usage rows
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [format, name, since, clients, items]
+                properties:
+                  format: { $ref: '#/components/schemas/Format' }
+                  name: { type: string }
+                  since: { type: string, format: date-time }
+                  clients: { type: integer, description: 'Distinct clients in items; anonymous counts as one.' }
+                  items: { type: array, items: { $ref: '#/components/schemas/UsageRow' } }
         '400': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
@@ -963,6 +1009,71 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Feed' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /feeds/{feed}/sbom:
+    get:
+      tags: [feeds, reports]
+      operationId: feedSBOM
+      description: |
+        The feed's inventory as a CycloneDX 1.6 JSON document: one component per version that may be used from
+        the feed now (approved there, not revoked, not expired), with its purl, pinned digest and the evidence of
+        its approval as `yardlock:*` properties. Any signed-in user.
+      parameters:
+        - { name: feed, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: CycloneDX 1.6 document
+          content:
+            application/vnd.cyclonedx+json:
+              schema:
+                type: object
+                required: [bomFormat, specVersion, serialNumber, version, metadata, components]
+                properties:
+                  bomFormat: { type: string, enum: [CycloneDX] }
+                  specVersion: { type: string }
+                  serialNumber: { type: string }
+                  version: { type: integer }
+                  metadata: { type: object }
+                  components: { type: array, items: { type: object } }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /feeds/{feed}/changes:
+    get:
+      tags: [feeds, reports]
+      operationId: feedChanges
+      description: |
+        What was approved, promoted, rejected, revoked or expired in the feed during [since, until), oldest
+        first. `format=csv` returns the same rows as CSV for spreadsheets. Any signed-in user.
+      parameters:
+        - { name: feed, in: path, required: true, schema: { type: string } }
+        - name: since
+          in: query
+          description: A duration back from now (30d, 12h, 2w), a date or an RFC 3339 time. Default 30d.
+          schema: { type: string }
+        - name: until
+          in: query
+          description: Same forms as since. Default now.
+          schema: { type: string }
+        - { name: format, in: query, schema: { type: string, enum: [json, csv] } }
+      responses:
+        '200':
+          description: Changes in the period
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [feed, since, until, items]
+                properties:
+                  feed: { type: string }
+                  since: { type: string, format: date-time }
+                  until: { type: string, format: date-time }
+                  items: { type: array, items: { $ref: '#/components/schemas/FeedChange' } }
+            text/csv:
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
 
@@ -1568,6 +1679,36 @@ components:
         fixed_version: { type: string }
         url: { type: string }
         description: { type: string }
+
+    UsageRow:
+      type: object
+      required: [version_id, version, feed, client, client_name, first_pulled_at, last_pulled_at, pulls]
+      properties:
+        version_id: { type: integer, format: int64 }
+        version: { type: string }
+        feed: { type: string }
+        client: { type: [string, 'null'], description: 'Principal subject; null for anonymous pulls.' }
+        client_name: { type: [string, 'null'], description: 'Readable name, for example the GitLab project path.' }
+        first_pulled_at: { type: string, format: date-time }
+        last_pulled_at: { type: string, format: date-time }
+        pulls: { type: integer, format: int64 }
+    FeedChange:
+      type: object
+      required: [at, change, version_id, format, package, version, digest, actor, actor_name, reason, request_id, source_feed]
+      properties:
+        at: { type: string, format: date-time }
+        change: { type: string, enum: [approved, promoted, rejected, revoked, expired] }
+        version_id: { type: integer, format: int64 }
+        format: { $ref: '#/components/schemas/Format' }
+        package: { type: string }
+        version: { type: string }
+        digest: { type: [string, 'null'] }
+        actor: { type: [string, 'null'], description: 'Subject of the decider; null for expiry.' }
+        actor_name: { type: [string, 'null'] }
+        reason: { type: string }
+        request_id: { type: [integer, 'null'], format: int64 }
+        request_url: { type: string }
+        source_feed: { type: [string, 'null'], description: Promotions only. }
 
     PullSummary:
       type: object

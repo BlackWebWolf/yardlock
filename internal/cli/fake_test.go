@@ -22,6 +22,7 @@ type fakeCatalog struct {
 	requests  map[core.ID]*core.Request
 	decisions []core.Decision
 	nextID    core.ID
+	reports   reportData
 }
 
 func newFakeCatalog() *fakeCatalog {

@@ -226,7 +226,7 @@ func (a *Adapter) archiveURL(r *http.Request, t target, v core.Version, f core.V
 	}
 	rec := core.PullRecord{At: a.deps.Now(), Feed: t.feed, VersionID: v.ID, Digest: f.Digest, Served: true}
 	if p, ok := auth.PrincipalFrom(ctx); ok {
-		rec.Client = p.Subject
+		rec.Client, rec.ClientDisplay = p.Subject, p.Display
 	}
 	_ = a.deps.Catalog.LogPull(ctx, rec)
 	return u
@@ -236,7 +236,7 @@ func (a *Adapter) serve(w http.ResponseWriter, r *http.Request, t target, v core
 	ctx := r.Context()
 	rec := core.PullRecord{At: a.deps.Now(), Feed: t.feed, VersionID: v.ID, Digest: f.Digest}
 	if p, ok := auth.PrincipalFrom(ctx); ok {
-		rec.Client = p.Subject
+		rec.Client, rec.ClientDisplay = p.Subject, p.Display
 	}
 	servable, err := a.deps.Catalog.IsServable(ctx, t.feed, f.Digest, a.deps.Now())
 	if err != nil {

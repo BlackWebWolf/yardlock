@@ -269,3 +269,34 @@ export async function revokeMySessions() {
     throw new ApiError(response.status, e.code ?? 'internal', e.message ?? response.statusText, e.request_id)
   }
 }
+
+export type UsageRow = Schemas['UsageRow']
+export type FeedChange = Schemas['FeedChange']
+
+/** Where a package is used: served pulls by version, feed and client since `sinceDays` ago. */
+export async function packageUsage(format: Format, name: string, sinceDays: number, signal?: AbortSignal) {
+  return unwrap(
+    await client.GET('/packages/{format}/{name}/usage', {
+      params: { path: { format, name }, query: { since: `${sinceDays}d` } },
+      signal,
+    }),
+  )
+}
+
+/** What changed in a feed in the last `sinceDays` days, oldest first. */
+export async function feedChanges(feed: string, sinceDays: number, signal?: AbortSignal): Promise<{ items: FeedChange[] }> {
+  const r = unwrap(
+    await client.GET('/feeds/{feed}/changes', { params: { path: { feed }, query: { since: `${sinceDays}d` } }, signal }),
+  )
+  if (typeof r === 'string') throw new ApiError(500, 'internal', 'expected JSON, got CSV')
+  return r
+}
+
+/** Download links; the browser sends the session cookie, so they work as plain anchors. */
+export function sbomURL(feed: string) {
+  return `/api/v1/feeds/${encodeURIComponent(feed)}/sbom`
+}
+
+export function changesCSVURL(feed: string, sinceDays: number) {
+  return `/api/v1/feeds/${encodeURIComponent(feed)}/changes?since=${sinceDays}d&format=csv`
+}

@@ -336,7 +336,7 @@ func (a *Adapter) file(w http.ResponseWriter, r *http.Request, feed string, p pr
 	}
 	rec := core.PullRecord{At: a.deps.Now(), Feed: feed, VersionID: v.ID, Digest: f.Digest}
 	if pr, ok := auth.PrincipalFrom(ctx); ok {
-		rec.Client = pr.Subject
+		rec.Client, rec.ClientDisplay = pr.Subject, pr.Display
 	}
 	if err := a.cfg.Fetcher.VerifyServe(ctx, v.ID, f.Digest); err != nil {
 		_ = a.deps.Catalog.LogPull(ctx, rec)
@@ -471,7 +471,7 @@ func (a *Adapter) serveShadow(w http.ResponseWriter, r *http.Request, feed strin
 	}
 	rec := core.PullRecord{At: a.deps.Now(), Feed: feed, VersionID: v.ID, Digest: f.Digest, Served: true}
 	if pr, ok := auth.PrincipalFrom(ctx); ok {
-		rec.Client = pr.Subject
+		rec.Client, rec.ClientDisplay = pr.Subject, pr.Display
 	}
 	blocked.Log(ctx, a.deps.Catalog, a.cfg.Logger, a.deps.Now(), feed, k, true)
 	a.serve(w, r, rec, f, bi.Zone, false)

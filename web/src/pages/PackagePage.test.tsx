@@ -246,4 +246,30 @@ describe('PackagePage', () => {
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Request for dev' }))
     expect(await screen.findByText(/hashicorp\/aws 5\.60\.0 requested for dev as request #\d+\./)).toBeInTheDocument()
   })
+
+  it('shows which clients pulled the package, by version and feed', async () => {
+    server.use(
+      http.get('*/api/v1/packages/:format/:name/usage', () =>
+        HttpResponse.json({
+          format: 'terraform',
+          name: 'hashicorp/aws',
+          since: '2026-09-09T12:00:00Z',
+          clients: 2,
+          items: [
+            { version_id: 1, version: '5.0.0', feed: 'prod', client: 'gitlab:project/41', client_name: 'platform/infra-live', first_pulled_at: '2026-10-01T08:00:00Z', last_pulled_at: '2026-12-07T09:00:00Z', pulls: 40 },
+            { version_id: 1, version: '5.0.0', feed: 'prod', client: null, client_name: null, first_pulled_at: '2026-10-01T08:00:00Z', last_pulled_at: '2026-12-06T09:00:00Z', pulls: 3 },
+          ],
+        }),
+      ),
+    )
+    renderPage(AWS)
+    const table = await screen.findByRole('table', { name: 'Used by' })
+    const rows = within(table).getAllByRole('row')
+    expect(rows[1]).toHaveTextContent('platform/infra-live')
+    expect(rows[1]).toHaveTextContent('gitlab:project/41')
+    expect(rows[1]).toHaveTextContent('2026-12-07')
+    expect(rows[2]).toHaveTextContent('anonymous')
+    expect(screen.getByText('2 clients in the last 90 days')).toBeInTheDocument()
+  })
 })
+

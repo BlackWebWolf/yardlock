@@ -511,8 +511,8 @@ func (c *Catalog) ListScanRuns(ctx context.Context, versionID core.ID) ([]ScanRu
 }
 
 func (c *Catalog) LogPull(ctx context.Context, p core.PullRecord) error {
-	_, err := c.pool.Exec(ctx, `INSERT INTO pull_log (at, feed, version_id, digest, client, served)
-		VALUES ($1, $2, $3, $4, $5, $6)`, orNow(p.At, c.now().UTC()), p.Feed, nullable(p.VersionID),
-		nullable(string(p.Digest)), p.Client, p.Served)
+	_, err := c.pool.Exec(ctx, `INSERT INTO pull_log (at, feed, version_id, digest, client, client_display, served)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)`, orNow(p.At, c.now().UTC()), p.Feed, nullable(p.VersionID),
+		nullable(string(p.Digest)), p.Client, p.ClientDisplay, p.Served)
 	return mapErr(err)
 }

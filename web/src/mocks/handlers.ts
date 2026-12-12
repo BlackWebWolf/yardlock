@@ -228,6 +228,21 @@ export const handlers = [
     const me = sessionUser()
     return HttpResponse.json({ items: versionsOf(state.versions, p).map((v) => ({ ...v, actions: actionsFor(v, me) })) })
   }),
+  http.get('*/api/v1/packages/:format/:name/usage', ({ params }) => {
+    if (!sessionUser()) return err(401, 'unauthenticated', 'no session')
+    const name = decodeURIComponent(String(params.name))
+    const p = mockPackages.find((x) => x.format === params.format && x.name === name)
+    if (!p) return err(404, 'not_found', 'package not found')
+    const items = mockUsage(versionsOf(state.versions, p))
+    const clients = new Set(items.map((u) => u.client)).size
+    return HttpResponse.json({ format: p.format, name: p.name, since: '2026-09-09T12:00:00Z', clients, items })
+  }),
+  http.get('*/api/v1/feeds/:feed/changes', ({ params }) => {
+    if (!sessionUser()) return err(401, 'unauthenticated', 'no session')
+    const feed = String(params.feed)
+    if (!mockFeeds.some((f) => f.name === feed)) return err(404, 'not_found', 'feed not found')
+    return HttpResponse.json({ feed, since: '2026-11-08T12:00:00Z', until: '2026-12-08T12:00:00Z', items: mockChanges(feed, state.versions) })
+  }),
   http.get('*/api/v1/packages/:format/:name/versions/resolve', ({ request, params }) => {
     if (!sessionUser()) return err(401, 'unauthenticated', 'no session')
     const q = new URL(request.url).searchParams
@@ -556,4 +571,41 @@ function parseMock(filename: string, text: string): Response {
     result.items.push({ format: 'npm', package: pkg, version: p.version })
   }
   return HttpResponse.json(result)
+}
+
+const MOCK_CLIENTS = [
+  { client: 'gitlab:project/41', client_name: 'platform/infra-live' },
+  { client: 'gitlab:project/57', client_name: 'payments/api' },
+  { client: 'token:alice', client_name: 'Alice' },
+]
+
+/** Usage rows for the approved versions of a package: a few CI projects per version, newest first. */
+function mockUsage(versions: VersionRow[]): Schemas['UsageRow'][] {
+  const rows: Schemas['UsageRow'][] = []
+  versions
+    .filter((v) => v.state === 'approved' || v.state === 'revoked')
+    .forEach((v, i) => {
+      const feed = (v.feeds ?? [])[0]?.feed ?? 'prod'
+      MOCK_CLIENTS.slice(0, 1 + (i % MOCK_CLIENTS.length)).forEach((c, j) => {
+        const last = new Date(Date.UTC(2026, 11, 8 - i - j, 9)).toISOString()
+        rows.push({ version_id: v.id, version: v.version, feed, ...c, first_pulled_at: '2026-10-01T08:00:00Z', last_pulled_at: last, pulls: 40 - 7 * j - i })
+      })
+    })
+  return rows.sort((a, b) => b.last_pulled_at.localeCompare(a.last_pulled_at))
+}
+
+/** Approvals (and revocations) in a feed, from the versions' feed approvals. */
+function mockChanges(feed: string, versions: VersionRow[]): Schemas['FeedChange'][] {
+  const out: Schemas['FeedChange'][] = []
+  for (const v of versions) {
+    const fa = (v.feeds ?? []).find((f) => f.feed === feed)
+    if (!fa) continue
+    const base = { version_id: v.id, format: v.format, package: v.package, version: v.version, digest: v.digest ?? null, request_id: null, source_feed: null }
+    out.push({ ...base, at: fa.approved_at, change: 'approved', actor: 'system:policy', actor_name: 'policy', reason: '' })
+    if (v.state === 'revoked') {
+      const r = mockRevocations[v.id]
+      out.push({ ...base, at: r?.revoked_at ?? fa.approved_at, change: 'revoked', actor: r?.revoked_by ?? null, actor_name: r?.revoked_by ?? null, reason: r?.reason ?? '' })
+    }
+  }
+  return out.sort((a, b) => a.at.localeCompare(b.at))
 }

@@ -317,8 +317,8 @@ Decided by the owner, 2026-12-12.
 
 README and `docs/product.md` now address three personas: developers ("I need a package"), security ("I need to
 know what comes in, and have it reviewed") and compliance ("I need evidence, an inventory, and to know where a
-package is used"). The developer and security needs are covered. The compliance items below are marked
-"Planned" in both documents; when one is done, remove it from the "Planned" lines there.
+package is used"). The developer and security needs are covered. The compliance items below are done
+(2026-12-12); see `docs/compliance.md`.
 
 ### G-PER-1 (P1) No SBOM export of a feed
 - Evidence: release images carry an SBOM, but nothing exports what a feed allows. Each feed is an inventory
@@ -331,6 +331,7 @@ package is used"). The developer and security needs are covered. The compliance 
   button on the feed page. Auditor role or above.
 - Acceptance: a golden-file test of the document for a feed with npm, OCI, Terraform and raw versions; the output
   validates against the CycloneDX 1.6 schema; revoked and expired versions are absent.
+- Done: `GET /feeds/{feed}/sbom` (`internal/sbom`, golden file `internal/sbom/testdata/prod.cdx.golden.json`), `yardlock sbom`, and a download on the new Reports page. Terraform, Helm and raw use `pkg:generic/...?type=<format>`. Readable by any signed-in user, not only auditors: it shows what the package pages already show. Not done: validation against the official CycloneDX JSON schema in CI.
 
 ### G-PER-2 (P1) No "where is this version used" query
 - Evidence: `pull_log` (`migrations/0001_init.sql`) records feed, version, digest, client and time for every pull,
@@ -342,6 +343,7 @@ package is used"). The developer and security needs are covered. The compliance 
   on the package page, and an MCP tool `where_used` (read-only).
 - Acceptance: integration test with pulls from two CI projects and one API token across two feeds; the
   aggregation is correct and anonymous pulls are counted but not named.
+- Done: `GET /packages/{format}/{name}/usage` (exact `version`, semver `range`, `feed`, `since`), `yardlock where-used`, the "Used by" card on the package page and the MCP tool `where_used`. One package-level endpoint instead of a separate `/versions/{id}/pulls`.
 
 ### G-PER-3 (P2) Pull log stores only the subject, not a readable name
 - Evidence: CI job tokens produce `Subject: "gitlab:project/<id>"` with `Display` set to the project path
@@ -349,6 +351,7 @@ package is used"). The developer and security needs are covered. The compliance 
 - Fix: add `client_display` to `pull_log` and fill it from `Principal.Display`. Reports show the display name
   and keep the subject for joins. Needed by G-PER-2.
 - Acceptance: a pull with a CI job token is reported with the project path.
+- Done: migration 0020 adds `pull_log.client_display`, filled by every format adapter; OCI pulls now record the client as well.
 
 ### G-PER-4 (P2) No "what changed" report for a period
 - Evidence: security and compliance reviews ask "what was added, promoted, revoked or expired in `prod` since
@@ -357,11 +360,12 @@ package is used"). The developer and security needs are covered. The compliance 
   approved (with the deciding rule or person), promoted, revoked and expired in the period, plus requests
   rejected. CSV is for spreadsheets that auditors use.
 - Acceptance: golden-file test for the text and CSV output.
+- Done: `GET /feeds/{feed}/changes` (JSON, or CSV with formula-looking cells prefixed by `'`), `yardlock changes`, and the Reports page with a CSV download.
 
 ---
 
 ## Suggested order
 1. G-SEC-1, G-VAL-1 (P0)
 2. G-UX-1, G-UX-2, G-OSS-1, G-OSS-4, G-SEC-2 (cheap, unblock a public release)
-3. G-VAL-2, G-VAL-3, G-VAL-4, G-VAL-5, G-UX-3, G-UX-4, G-PER-1, G-PER-2 (with G-PER-3)
+3. G-VAL-2, G-VAL-3, G-VAL-4, G-VAL-5, G-UX-3, G-UX-4
 4. Everything else

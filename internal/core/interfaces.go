@@ -71,7 +71,9 @@ type PullRecord struct {
 	VersionID ID
 	Digest    Digest
 	Client    string // Principal.Subject, or empty for anonymous
-	Served    bool   // false = refused (not approved)
+	// ClientDisplay is Principal.Display: a GitLab project path for CI job tokens, a person's name for users.
+	ClientDisplay string
+	Served        bool // false = refused (not approved)
 }
 
 // PullSummary is the most recent served pull of a version.

@@ -4,7 +4,7 @@ package webroutes
 import "strings"
 
 // UI is the first path segment of every client-side route in web/src/App.tsx (checked by a test).
-var UI = []string{"packages", "requests", "approvals", "dashboards", "audit", "account", "admin"}
+var UI = []string{"packages", "requests", "approvals", "dashboards", "audit", "reports", "account", "admin"}
 
 // server are first segments the gateway itself serves.
 var server = []string{"api", "auth", "v2", "assets", "healthz", "readyz", "metrics"}

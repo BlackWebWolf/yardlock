@@ -20,6 +20,7 @@ const WORK: NavItem[] = [
 const INSIGHT: NavItem[] = [
   { to: '/dashboards', label: 'Dashboards', icon: 'chart' },
   { to: '/audit', label: 'Audit', icon: 'audit' },
+  { to: '/reports', label: 'Reports', icon: 'file' },
 ]
 const ACCOUNT: NavItem = { to: '/account', label: 'Account', icon: 'user' }
 const ADMIN: NavItem = { to: '/admin/users', label: 'Users & groups', icon: 'users' }

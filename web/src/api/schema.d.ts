@@ -291,6 +291,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/packages/{format}/{name}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * @description Where the package is used: served pulls grouped by version, feed and client (a GitLab project for CI
+         *     job tokens, the owner for API tokens), newest first. Anonymous pulls are counted with a null client.
+         *     Any signed-in user.
+         */
+        get: operations["packageUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/packages/{format}/{name}/versions": {
         parameters: {
             query?: never;
@@ -542,6 +563,47 @@ export interface paths {
             cookie?: never;
         };
         get: operations["getFeed"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/feeds/{feed}/sbom": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * @description The feed's inventory as a CycloneDX 1.6 JSON document: one component per version that may be used from
+         *     the feed now (approved there, not revoked, not expired), with its purl, pinned digest and the evidence of
+         *     its approval as `yardlock:*` properties. Any signed-in user.
+         */
+        get: operations["feedSBOM"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/feeds/{feed}/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * @description What was approved, promoted, rejected, revoked or expired in the feed during [since, until), oldest
+         *     first. `format=csv` returns the same rows as CSV for spreadsheets. Any signed-in user.
+         */
+        get: operations["feedChanges"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1009,6 +1071,43 @@ export interface components {
             fixed_version?: string;
             url?: string;
             description?: string;
+        };
+        UsageRow: {
+            /** Format: int64 */
+            version_id: number;
+            version: string;
+            feed: string;
+            /** @description Principal subject; null for anonymous pulls. */
+            client: string | null;
+            /** @description Readable name, for example the GitLab project path. */
+            client_name: string | null;
+            /** Format: date-time */
+            first_pulled_at: string;
+            /** Format: date-time */
+            last_pulled_at: string;
+            /** Format: int64 */
+            pulls: number;
+        };
+        FeedChange: {
+            /** Format: date-time */
+            at: string;
+            /** @enum {string} */
+            change: "approved" | "promoted" | "rejected" | "revoked" | "expired";
+            /** Format: int64 */
+            version_id: number;
+            format: components["schemas"]["Format"];
+            package: string;
+            version: string;
+            digest: string | null;
+            /** @description Subject of the decider; null for expiry. */
+            actor: string | null;
+            actor_name: string | null;
+            reason: string;
+            /** Format: int64 */
+            request_id: number | null;
+            request_url?: string;
+            /** @description Promotions only. */
+            source_feed: string | null;
         };
         PullSummary: {
             /** Format: date-time */
@@ -1778,6 +1877,49 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    packageUsage: {
+        parameters: {
+            query?: {
+                /** @description Exact versions to include (for oci also a tag); repeatable. Default every version. */
+                version?: string[];
+                /** @description A semver constraint such as "<4.17.21"; versions that are not semver are left out. */
+                range?: string;
+                feed?: string;
+                /** @description A duration back from now (90d, 12h, 2w), a date or an RFC 3339 time. Default 90d. */
+                since?: string;
+            };
+            header?: never;
+            path: {
+                format: components["schemas"]["Format"];
+                /** @description URL-encoded package name. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Usage rows */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        format: components["schemas"]["Format"];
+                        name: string;
+                        /** Format: date-time */
+                        since: string;
+                        /** @description Distinct clients in items; anonymous counts as one. */
+                        clients: number;
+                        items: components["schemas"]["UsageRow"][];
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
     listPackageVersions: {
         parameters: {
             query?: {
@@ -2290,6 +2432,77 @@ export interface operations {
                     "application/json": components["schemas"]["Feed"];
                 };
             };
+            404: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    feedSBOM: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                feed: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description CycloneDX 1.6 document */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.cyclonedx+json": {
+                        /** @enum {string} */
+                        bomFormat: "CycloneDX";
+                        specVersion: string;
+                        serialNumber: string;
+                        version: number;
+                        metadata: Record<string, never>;
+                        components: Record<string, never>[];
+                    };
+                };
+            };
+            404: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    feedChanges: {
+        parameters: {
+            query?: {
+                /** @description A duration back from now (30d, 12h, 2w), a date or an RFC 3339 time. Default 30d. */
+                since?: string;
+                /** @description Same forms as since. Default now. */
+                until?: string;
+                format?: "json" | "csv";
+            };
+            header?: never;
+            path: {
+                feed: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Changes in the period */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        feed: string;
+                        /** Format: date-time */
+                        since: string;
+                        /** Format: date-time */
+                        until: string;
+                        items: components["schemas"]["FeedChange"][];
+                    };
+                    "text/csv": string;
+                };
+            };
+            400: components["responses"]["Error"];
             404: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };

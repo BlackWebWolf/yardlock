@@ -154,7 +154,7 @@ func (a *Adapter) shadowArchive(w http.ResponseWriter, r *http.Request, t target
 		defer func() { _ = rc.Close() }()
 		rec := core.PullRecord{At: a.deps.Now(), Feed: t.feed, VersionID: v.ID, Digest: f.Digest, Served: true}
 		if p, ok := auth.PrincipalFrom(ctx); ok {
-			rec.Client = p.Subject
+			rec.Client, rec.ClientDisplay = p.Subject, p.Display
 		}
 		_ = a.deps.Catalog.LogPull(ctx, rec)
 		blocked.Log(ctx, a.deps.Catalog, nil, a.deps.Now(), t.feed, k, true)

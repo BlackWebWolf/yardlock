@@ -32,6 +32,7 @@ import (
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/types"
 
+	"github.com/BlackWebWolf/yardlock/internal/auth"
 	"github.com/BlackWebWolf/yardlock/internal/blob"
 	"github.com/BlackWebWolf/yardlock/internal/core"
 	"github.com/BlackWebWolf/yardlock/internal/formats/blocked"
@@ -597,7 +598,11 @@ func parseDigest(s string) (core.Digest, bool) {
 }
 
 func (a *Adapter) logPull(ctx context.Context, feed string, v core.Version, served bool) {
-	err := a.deps.Catalog.LogPull(ctx, core.PullRecord{At: a.deps.Now(), Feed: feed, VersionID: v.ID, Digest: rootDigest(v), Served: served})
+	rec := core.PullRecord{At: a.deps.Now(), Feed: feed, VersionID: v.ID, Digest: rootDigest(v), Served: served}
+	if p, ok := auth.PrincipalFrom(ctx); ok {
+		rec.Client, rec.ClientDisplay = p.Subject, p.Display
+	}
+	err := a.deps.Catalog.LogPull(ctx, rec)
 	if err != nil {
 		a.log.WarnContext(ctx, "log pull", "err", err)
 	}

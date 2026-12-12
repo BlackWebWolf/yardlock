@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/BlackWebWolf/yardlock/internal/core"
 	"github.com/BlackWebWolf/yardlock/internal/lockfile"
@@ -218,6 +219,20 @@ func mcpTools(readOnly bool) []mcpTool {
 			Annotations: ro, call: mcpSearchPackages,
 		},
 		{
+			Name: "where_used", Title: "Show where a package is used",
+			Description: "Which clients (GitLab CI projects, API token owners) pulled a package from which feed, by version, with first and last pull and a count. " +
+				"Use it for incident questions such as \"which projects use lodash below 4.17.21\" before proposing an upgrade.",
+			InputSchema: objSchema(map[string]any{
+				"format":  propFormat,
+				"name":    propName,
+				"version": strProp("Only this exact version."),
+				"range":   strProp("Only versions matching this semver constraint, e.g. <4.17.21."),
+				"feed":    strProp("Only pulls from this feed; empty means every feed."),
+				"since":   strProp("How far back: a duration such as 90d, 2w or 12h, or a date. Default 90d."),
+			}, "format", "name"),
+			Annotations: ro, call: mcpWhereUsed,
+		},
+		{
 			Name: "list_approved_versions", Title: "List approved versions of a package",
 			Description: "Versions of a package that are approved and installable in a feed now, with tags and expiry. Use it to pick a version that needs no request.",
 			InputSchema: objSchema(map[string]any{"format": propFormat, "name": propName, "feed": propFeed}, "format", "name"),
@@ -398,6 +413,42 @@ func mcpSearchPackages(ctx context.Context, r *runner, raw json.RawMessage) (any
 		out["more"] = "More packages match; narrow the query or the format."
 	}
 	return out, nil
+}
+
+func mcpWhereUsed(ctx context.Context, r *runner, raw json.RawMessage) (any, error) {
+	var a struct{ Format, Name, Version, Range, Feed, Since string }
+	if err := decodeArgs(raw, &a); err != nil {
+		return nil, err
+	}
+	if err := checkFormat(a.Format); err != nil {
+		return nil, err
+	}
+	if a.Version != "" && a.Range != "" {
+		return nil, toolError{"give version or range, not both"}
+	}
+	q := url.Values{}
+	for k, v := range map[string]string{"version": a.Version, "range": a.Range, "feed": a.Feed, "since": a.Since} {
+		if v != "" {
+			q.Set(k, v)
+		}
+	}
+	rep, _, err := fetch[usageReport](ctx, r, "GET", "/packages/"+a.Format+"/"+url.PathEscape(a.Name)+"/usage", q, nil)
+	if isNotFound(err) {
+		return nil, toolError{fmt.Sprintf("%s %s is not in the catalog (or that version is unknown): nothing has pulled it through Yardlock.", a.Format, a.Name)}
+	}
+	if err != nil {
+		return nil, err
+	}
+	items := make([]map[string]any, 0, len(rep.Items))
+	for _, u := range rep.Items {
+		client := "anonymous"
+		if u.ClientName != nil {
+			client = *u.ClientName
+		}
+		items = append(items, map[string]any{"version": u.Version, "feed": u.Feed, "client": client, "pulls": u.Pulls,
+			"first_pulled_at": u.FirstPulledAt.UTC().Format(time.RFC3339), "last_pulled_at": u.LastPulledAt.UTC().Format(time.RFC3339)})
+	}
+	return map[string]any{"since": rep.Since.UTC().Format(time.RFC3339), "clients": rep.Clients, "usage": items}, nil
 }
 
 type pkgItem struct {

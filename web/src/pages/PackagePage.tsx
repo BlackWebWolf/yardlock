@@ -4,6 +4,7 @@ import { Link, useParams } from 'react-router-dom'
 import { FORMATS, listAllPackageVersions, listFeeds, type Feed, type Me, type Version, type VersionRow } from '../api/client'
 import { useMe } from '../api/me'
 import { feedChains, QUEUE_CHANGED } from '../components/Layout'
+import { PackageUsage } from '../components/PackageUsage'
 import { RevokeDialog } from '../components/RevokeDialog'
 import { ScanDrawer } from '../components/ScanDrawer'
 import { Card } from '../components/ui/Card'
@@ -240,6 +241,15 @@ export function PackagePage() {
               </div>
             )}
           </Card>
+
+          <PackageUsage
+            format={format}
+            name={name}
+            versionLabel={(r) => {
+              const v = versions.find((x) => x.id === r.version_id)
+              return v ? humanVersion(v) : r.version
+            }}
+          />
 
           <Card title={format === 'npm' ? 'Dist-tags' : format === 'oci' ? 'Tags' : 'Aliases'}>
             {aliases.length === 0 ? (

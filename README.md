@@ -53,9 +53,11 @@ registries**, this is what Yardlock does.
   person that approved it, with dates. Approvals expire, so reviews repeat on a schedule you set.
 - Everything is written to a hash-chained audit log anchored to S3 Object Lock. `yardlock audit verify` checks it,
   and the export is plain JSON lines.
-- Each feed is an inventory of what may be used in that environment. Every pull is logged with the identity
-  that made it (for example the GitLab project), the feed and the time.
-- Planned: CycloneDX SBOM export per feed, and a "where is this version used" query over the pull log.
+- `yardlock sbom --feed prod` exports what a feed allows as a CycloneDX SBOM, with digests and approval
+  evidence for each component.
+- `yardlock where-used npm lodash --range '<4.17.21'` lists the CI projects and tokens that pulled affected
+  versions, from which feed and when. `yardlock changes --feed prod --since 90d` lists what was approved,
+  promoted, rejected, revoked or expired, also as CSV. See [docs/compliance.md](docs/compliance.md).
 
 ## How it works
 
@@ -314,6 +316,7 @@ decisions are recorded as ADRs in [docs/adr/](docs/adr/), and the threat model a
 | Checks and policy | [docs/checks.md](docs/checks.md) · [examples/policy](examples/policy/) |
 | Operations | [runbooks](docs/runbooks/): break-glass, restore, upgrade, key rotation, digest mismatch, shadow mode |
 | Notifications | [Slack and signed webhooks](docs/notifications.md): who gets which event |
+| Compliance | [Evidence, SBOM, where-used and changes reports](docs/compliance.md) |
 | Architecture | [ADRs](docs/adr/) · [REST API (OpenAPI)](api/openapi.yaml) |
 
 ## Contributing
