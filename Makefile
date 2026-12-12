@@ -73,6 +73,7 @@ helm-lint:
 	helm lint deploy/helm/yardlock
 	helm lint deploy/helm/yardlock -f deploy/helm/yardlock/ci/full-values.yaml
 	helm lint deploy/helm/yardlock -f deploy/helm/yardlock/ci/vuln-db-artifact-values.yaml
+	helm lint deploy/helm/yardlock -f deploy/helm/yardlock/ci/checks-values.yaml
 	helm lint deploy/helm/yardlock $(EKS_VALUES)
 	helm lint deploy/helm/yardlock $(TEST_INSTALL_VALUES)
 	@! helm template yardlock deploy/helm/yardlock --set testIdentityProvider.enabled=true >/dev/null 2>&1 || \
@@ -82,6 +83,7 @@ helm-template:
 	helm template yardlock deploy/helm/yardlock
 	helm template yardlock deploy/helm/yardlock -f deploy/helm/yardlock/ci/full-values.yaml
 	helm template yardlock deploy/helm/yardlock -f deploy/helm/yardlock/ci/vuln-db-artifact-values.yaml
+	helm template yardlock deploy/helm/yardlock -f deploy/helm/yardlock/ci/checks-values.yaml
 	helm template yardlock deploy/helm/yardlock $(EKS_VALUES)
 	helm template yardlock deploy/helm/yardlock $(TEST_INSTALL_VALUES)
 

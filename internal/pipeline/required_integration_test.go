@@ -19,7 +19,15 @@ type requiring struct {
 	names []string
 }
 
-func (r requiring) RequiredScanners(core.Format, string) []string { return r.names }
+func (r requiring) UnmetRequirements(_ core.Format, _ string, ran map[string]core.VerdictStatus) []string {
+	var out []string
+	for _, n := range r.names {
+		if _, ok := ran[n]; !ok {
+			out = append(out, n)
+		}
+	}
+	return out
+}
 
 func (e *env) scannedAs(v core.Version, st core.VerdictStatus, summary string) {
 	e.t.Helper()
@@ -84,7 +92,7 @@ default: {action: review}
 		}
 		v, it = run("integrity=pass")
 		if e.state(v) != core.StateApproved || !slices.ContainsFunc(it.Outcome.Reasons, func(r string) bool {
-			return r == "checked: integrity=pass; required: integrity; no vulnerability scan"
+			return r == "checked: integrity=pass; required: integrity (by integrity); no vulnerability scan"
 		}) {
 			t.Fatalf("integrity: state %s outcome %+v", e.state(v), it.Outcome)
 		}

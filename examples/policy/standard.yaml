@@ -1,11 +1,12 @@
 # Release-age gate per feed (7d default), patch/minor auto-approve after a clean (pass) scan,
 # everything else to a human. Sandbox has no age gate and a short expiry.
 
-# Auto-approval needs a verdict from every required scanner (F11); integrity alone only proves the bytes match.
-# osv scans npm only, and no vulnerability scanner reads terraform providers or raw binaries.
+# Auto-approval needs a trusted verdict for every requirement (F11); integrity alone only proves the bytes match.
+# Entries are check kinds (any check of that kind counts: trivy or grype for vulnerability) or exact check names
+# (docs/checks.md). No vulnerability check reads terraform providers or raw binaries.
 required_scanners:
-  oci: [integrity, trivy]
-  npm: [integrity, osv, npm-heuristics]
+  oci: [integrity, vulnerability, eol]
+  npm: [integrity, vulnerability, malware]
   terraform: [integrity]
   raw: [integrity]
 

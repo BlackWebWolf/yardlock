@@ -13,7 +13,7 @@ import (
 
 const maxStderr = 8 << 10
 
-var errOutputTooLarge = errors.New("scanner output exceeds limit")
+var ErrOutputTooLarge = errors.New("scanner output exceeds limit")
 
 type limitBuf struct {
 	buf    bytes.Buffer
@@ -26,7 +26,7 @@ func (l *limitBuf) Write(p []byte) (int, error) {
 	if int64(l.buf.Len()+len(p)) > l.max {
 		l.over = true
 		l.cancel()
-		return 0, errOutputTooLarge
+		return 0, ErrOutputTooLarge
 	}
 	return l.buf.Write(p)
 }
@@ -41,23 +41,24 @@ func (t *tail) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-type result struct {
-	stdout []byte
-	stderr string
-	exit   int
+// Result is a finished CLI run.
+type Result struct {
+	Stdout []byte
+	Stderr string
+	Exit   int
 }
 
-// cleanEnv is the whole environment a scanner CLI sees.
-func cleanEnv(home string, extra ...string) []string {
+// CleanEnv is the whole environment a scanner CLI sees.
+func CleanEnv(home string, extra ...string) []string {
 	return append([]string{"PATH=/usr/bin:/bin", "HOME=" + home, "TMPDIR=" + home, "LANG=C"}, extra...)
 }
 
-// run executes bin without a shell in its own process group. A non-zero exit is reported in
-// result.exit; spawn failure, timeout and output overflow are errors.
-func run(ctx context.Context, bin string, args, env []string, dir string, maxOut int64) (result, error) {
+// Run executes bin without a shell in its own process group. A non-zero exit is reported in
+// Result.Exit; spawn failure, timeout and output overflow are errors.
+func Run(ctx context.Context, bin string, args, env []string, dir string, maxOut int64) (Result, error) {
 	path, err := exec.LookPath(bin)
 	if err != nil {
-		return result{}, fmt.Errorf("scanner binary %q: %w", bin, err)
+		return Result{}, fmt.Errorf("scanner binary %q: %w", bin, err)
 	}
 	cctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -73,23 +74,23 @@ func run(ctx context.Context, bin string, args, env []string, dir string, maxOut
 	cmd.WaitDelay = 2 * time.Second
 	err = cmd.Run()
 	if out.over {
-		return result{}, errOutputTooLarge
+		return Result{}, ErrOutputTooLarge
 	}
 	if cerr := ctx.Err(); cerr != nil {
-		return result{}, fmt.Errorf("%s: %w", bin, cerr)
+		return Result{}, fmt.Errorf("%s: %w", bin, cerr)
 	}
-	r := result{stdout: out.buf.Bytes(), stderr: strings.TrimSpace(string(errb.b))}
+	r := Result{Stdout: out.buf.Bytes(), Stderr: strings.TrimSpace(string(errb.b))}
 	var ee *exec.ExitError
 	switch {
 	case err == nil:
 	case errors.As(err, &ee):
-		r.exit = ee.ExitCode()
+		r.Exit = ee.ExitCode()
 	default:
-		return result{}, fmt.Errorf("%s: %w", bin, err)
+		return Result{}, fmt.Errorf("%s: %w", bin, err)
 	}
 	return r, nil
 }
 
-func exitError(name string, r result) error {
-	return fmt.Errorf("%s exited with status %d: %s", name, r.exit, r.stderr)
+func ExitError(name string, r Result) error {
+	return fmt.Errorf("%s exited with status %d: %s", name, r.Exit, r.Stderr)
 }

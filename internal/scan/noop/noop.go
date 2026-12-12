@@ -4,8 +4,18 @@ import (
 	"context"
 	"time"
 
+	"github.com/BlackWebWolf/yardlock/internal/check"
 	"github.com/BlackWebWolf/yardlock/internal/core"
 )
+
+// Check is inert: it never satisfies a policy requirement (F11).
+var Check = check.Descriptor{
+	Name:    "noop",
+	Formats: []core.Format{core.FormatTerraform, core.FormatNPM, core.FormatOCI, core.FormatRaw},
+	Doc:     "test check that always passes; satisfies no requirement",
+	Inert:   true,
+	New:     func(check.Deps) (core.Scanner, error) { return Scanner{}, nil },
+}
 
 type Scanner struct{}
 

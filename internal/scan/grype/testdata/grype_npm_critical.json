@@ -1,0 +1,1506 @@
+{
+ "matches": [
+  {
+   "vulnerability": {
+    "id": "GHSA-35jh-r3h4-6jhm",
+    "dataSource": "https://github.com/advisories/GHSA-35jh-r3h4-6jhm",
+    "namespace": "github:language:javascript",
+    "severity": "High",
+    "urls": [
+     "https://nvd.nist.gov/vuln/detail/CVE-2021-23337",
+     "https://github.com/lodash/lodash/commit/3469357cff396a26c363f8c1b5a91dde28ba4b1c"
+    ],
+    "description": "Command Injection in lodash",
+    "cvss": [
+     {
+      "type": "Secondary",
+      "version": "3.1",
+      "vector": "CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:U/C:H/I:H/A:H",
+      "metrics": {
+       "baseScore": 7.2,
+       "exploitabilityScore": 1.3,
+       "impactScore": 5.9
+      },
+      "vendorMetadata": {}
+     }
+    ],
+    "epss": [
+     {
+      "cve": "CVE-2021-23337",
+      "epss": 0.13637,
+      "percentile": 0.96691,
+      "date": "2026-12-11"
+     }
+    ],
+    "cwes": [
+     {
+      "cve": "CVE-2021-23337",
+      "cwe": "CWE-94",
+      "source": "nvd@nist.gov",
+      "type": "Primary"
+     }
+    ],
+    "fix": {
+     "versions": [
+      "4.17.21"
+     ],
+     "state": "fixed",
+     "available": [
+      {
+       "version": "4.17.21",
+       "date": "2021-05-07",
+       "kind": "first-observed"
+      }
+     ]
+    },
+    "risk": 10.023195
+   },
+   "relatedVulnerabilities": [
+    {
+     "id": "CVE-2021-23337",
+     "dataSource": "https://nvd.nist.gov/vuln/detail/CVE-2021-23337",
+     "namespace": "nvd:cpe",
+     "severity": "High",
+     "urls": [
+      "https://cert-portal.siemens.com/productcert/pdf/ssa-637483.pdf",
+      "https://github.com/lodash/lodash/blob/ddfd9b11a0126db2302cb70ec9973b66baec0975/lodash.js%23L14851"
+     ],
+     "description": "Lodash versions prior to 4.17.21 are vulnerable to Command Injection via the template function.",
+     "cvss": [
+      {
+       "source": "nvd@nist.gov",
+       "type": "Primary",
+       "version": "3.1",
+       "vector": "CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:U/C:H/I:H/A:H",
+       "metrics": {
+        "baseScore": 7.2,
+        "exploitabilityScore": 1.3,
+        "impactScore": 5.9
+       },
+       "vendorMetadata": {}
+      },
+      {
+       "source": "nvd@nist.gov",
+       "type": "Primary",
+       "version": "2.0",
+       "vector": "AV:N/AC:L/Au:S/C:P/I:P/A:P",
+       "metrics": {
+        "baseScore": 6.5,
+        "exploitabilityScore": 8,
+        "impactScore": 6.5
+       },
+       "vendorMetadata": {}
+      },
+      {
+       "source": "report@snyk.io",
+       "type": "Secondary",
+       "version": "3.1",
+       "vector": "CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:U/C:H/I:H/A:H",
+       "metrics": {
+        "baseScore": 7.2,
+        "exploitabilityScore": 1.3,
+        "impactScore": 5.9
+       },
+       "vendorMetadata": {}
+      }
+     ],
+     "epss": [
+      {
+       "cve": "CVE-2021-23337",
+       "epss": 0.13637,
+       "percentile": 0.96691,
+       "date": "2026-12-11"
+      }
+     ],
+     "cwes": [
+      {
+       "cve": "CVE-2021-23337",
+       "cwe": "CWE-94",
+       "source": "nvd@nist.gov",
+       "type": "Primary"
+      }
+     ]
+    }
+   ],
+   "matchDetails": [
+    {
+     "type": "exact-direct-match",
+     "matcher": "javascript-matcher",
+     "searchedBy": {
+      "language": "javascript",
+      "namespace": "github:language:javascript",
+      "package": {
+       "name": "lodash",
+       "version": "4.17.4"
+      }
+     },
+     "found": {
+      "vulnerabilityID": "GHSA-35jh-r3h4-6jhm",
+      "versionConstraint": "<4.17.21 (semantic)"
+     },
+     "fix": {
+      "suggestedVersion": "4.17.21"
+     }
+    }
+   ],
+   "artifact": {
+    "id": "c220f909d77ca685",
+    "name": "lodash",
+    "version": "4.17.4",
+    "type": "npm",
+    "locations": [
+     {
+      "path": "/self/package-lock.json",
+      "accessPath": "/self/package-lock.json",
+      "annotations": {
+       "evidence": "primary"
+      }
+     }
+    ],
+    "language": "javascript",
+    "licenses": [],
+    "cpes": [
+     "cpe:2.3:a:lodash:lodash:4.17.4:*:*:*:*:node.js:*:*"
+    ],
+    "purl": "pkg:npm/lodash@4.17.4",
+    "upstreams": []
+   }
+  },
+  {
+   "vulnerability": {
+    "id": "GHSA-jf85-cpcp-j695",
+    "dataSource": "https://github.com/advisories/GHSA-jf85-cpcp-j695",
+    "namespace": "github:language:javascript",
+    "severity": "Critical",
+    "urls": [
+     "https://github.com/lodash/lodash/pull/4336",
+     "https://nvd.nist.gov/vuln/detail/CVE-2019-10744"
+    ],
+    "description": "Prototype Pollution in lodash",
+    "cvss": [
+     {
+      "type": "Secondary",
+      "version": "3.1",
+      "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:H",
+      "metrics": {
+       "baseScore": 9.1,
+       "exploitabilityScore": 3.9,
+       "impactScore": 5.2
+      },
+      "vendorMetadata": {}
+     }
+    ],
+    "epss": [
+     {
+      "cve": "CVE-2019-10744",
+      "epss": 0.03878,
+      "percentile": 0.90741,
+      "date": "2026-12-11"
+     }
+    ],
+    "cwes": [
+     {
+      "cve": "CVE-2019-10744",
+      "cwe": "CWE-1321",
+      "source": "nvd@nist.gov",
+      "type": "Primary"
+     }
+    ],
+    "fix": {
+     "versions": [
+      "4.17.12"
+     ],
+     "state": "fixed",
+     "available": [
+      {
+       "version": "4.17.12",
+       "date": "2020-07-28",
+       "kind": "first-observed"
+      }
+     ]
+    },
+    "risk": 3.5095900000000007
+   },
+   "relatedVulnerabilities": [
+    {
+     "id": "CVE-2019-10744",
+     "dataSource": "https://nvd.nist.gov/vuln/detail/CVE-2019-10744",
+     "namespace": "nvd:cpe",
+     "severity": "Critical",
+     "urls": [
+      "https://access.redhat.com/errata/RHSA-2019:3024",
+      "https://security.netapp.com/advisory/ntap-20191004-0005/"
+     ],
+     "description": "Versions of lodash lower than 4.17.12 are vulnerable to Prototype Pollution. The function defaultsDeep could be tricked into adding or modifying properties of Object.prototype using a constructor payload.",
+     "cvss": [
+      {
+       "source": "nvd@nist.gov",
+       "type": "Primary",
+       "version": "3.1",
+       "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:H",
+       "metrics": {
+        "baseScore": 9.1,
+        "exploitabilityScore": 3.9,
+        "impactScore": 5.2
+       },
+       "vendorMetadata": {}
+      },
+      {
+       "source": "nvd@nist.gov",
+       "type": "Primary",
+       "version": "2.0",
+       "vector": "AV:N/AC:L/Au:N/C:N/I:P/A:P",
+       "metrics": {
+        "baseScore": 6.4,
+        "exploitabilityScore": 10,
+        "impactScore": 5
+       },
+       "vendorMetadata": {}
+      }
+     ],
+     "epss": [
+      {
+       "cve": "CVE-2019-10744",
+       "epss": 0.03878,
+       "percentile": 0.90741,
+       "date": "2026-12-11"
+      }
+     ],
+     "cwes": [
+      {
+       "cve": "CVE-2019-10744",
+       "cwe": "CWE-1321",
+       "source": "nvd@nist.gov",
+       "type": "Primary"
+      }
+     ]
+    }
+   ],
+   "matchDetails": [
+    {
+     "type": "exact-direct-match",
+     "matcher": "javascript-matcher",
+     "searchedBy": {
+      "language": "javascript",
+      "namespace": "github:language:javascript",
+      "package": {
+       "name": "lodash",
+       "version": "4.17.4"
+      }
+     },
+     "found": {
+      "vulnerabilityID": "GHSA-jf85-cpcp-j695",
+      "versionConstraint": "<4.17.12 (semantic)"
+     },
+     "fix": {
+      "suggestedVersion": "4.17.12"
+     }
+    }
+   ],
+   "artifact": {
+    "id": "c220f909d77ca685",
+    "name": "lodash",
+    "version": "4.17.4",
+    "type": "npm",
+    "locations": [
+     {
+      "path": "/self/package-lock.json",
+      "accessPath": "/self/package-lock.json",
+      "annotations": {
+       "evidence": "primary"
+      }
+     }
+    ],
+    "language": "javascript",
+    "licenses": [],
+    "cpes": [
+     "cpe:2.3:a:lodash:lodash:4.17.4:*:*:*:*:node.js:*:*"
+    ],
+    "purl": "pkg:npm/lodash@4.17.4",
+    "upstreams": []
+   }
+  },
+  {
+   "vulnerability": {
+    "id": "GHSA-p6mc-m468-83gw",
+    "dataSource": "https://github.com/advisories/GHSA-p6mc-m468-83gw",
+    "namespace": "github:language:javascript",
+    "severity": "High",
+    "urls": [
+     "https://github.com/lodash/lodash/issues/4744",
+     "https://github.com/lodash/lodash/commit/c84fe82760fb2d3e03a63379b297a1cc1a2fce12"
+    ],
+    "description": "Prototype Pollution in lodash",
+    "cvss": [
+     {
+      "type": "Secondary",
+      "version": "3.1",
+      "vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:H",
+      "metrics": {
+       "baseScore": 7.4,
+       "exploitabilityScore": 2.3,
+       "impactScore": 5.2
+      },
+      "vendorMetadata": {}
+     }
+    ],
+    "epss": [
+     {
+      "cve": "CVE-2020-8203",
+      "epss": 0.04039,
+      "percentile": 0.91117,
+      "date": "2026-12-11"
+     }
+    ],
+    "cwes": [
+     {
+      "cve": "CVE-2020-8203",
+      "cwe": "CWE-770",
+      "source": "support@hackerone.com",
+      "type": "Secondary"
+     },
+     {
+      "cve": "CVE-2020-8203",
+      "cwe": "CWE-1321",
+      "source": "nvd@nist.gov",
+      "type": "Primary"
+     }
+    ],
+    "fix": {
+     "versions": [
+      "4.17.19"
+     ],
+     "state": "fixed",
+     "available": [
+      {
+       "version": "4.17.19",
+       "date": "2020-07-28",
+       "kind": "first-observed"
+      }
+     ]
+    },
+    "risk": 3.009055
+   },
+   "relatedVulnerabilities": [
+    {
+     "id": "CVE-2020-8203",
+     "dataSource": "https://nvd.nist.gov/vuln/detail/CVE-2020-8203",
+     "namespace": "nvd:cpe",
+     "severity": "High",
+     "urls": [
+      "https://github.com/lodash/lodash/issues/4874",
+      "https://hackerone.com/reports/712065"
+     ],
+     "description": "Prototype pollution attack when using _.zipObjectDeep in lodash before 4.17.20.",
+     "cvss": [
+      {
+       "source": "nvd@nist.gov",
+       "type": "Primary",
+       "version": "3.1",
+       "vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:H",
+       "metrics": {
+        "baseScore": 7.4,
+        "exploitabilityScore": 2.3,
+        "impactScore": 5.2
+       },
+       "vendorMetadata": {}
+      },
+      {
+       "source": "nvd@nist.gov",
+       "type": "Primary",
+       "version": "2.0",
+       "vector": "AV:N/AC:M/Au:N/C:N/I:P/A:P",
+       "metrics": {
+        "baseScore": 5.8,
+        "exploitabilityScore": 8.6,
+        "impactScore": 5
+       },
+       "vendorMetadata": {}
+      }
+     ],
+     "epss": [
+      {
+       "cve": "CVE-2020-8203",
+       "epss": 0.04039,
+       "percentile": 0.91117,
+       "date": "2026-12-11"
+      }
+     ],
+     "cwes": [
+      {
+       "cve": "CVE-2020-8203",
+       "cwe": "CWE-770",
+       "source": "support@hackerone.com",
+       "type": "Secondary"
+      },
+      {
+       "cve": "CVE-2020-8203",
+       "cwe": "CWE-1321",
+       "source": "nvd@nist.gov",
+       "type": "Primary"
+      }
+     ]
+    }
+   ],
+   "matchDetails": [
+    {
+     "type": "exact-direct-match",
+     "matcher": "javascript-matcher",
+     "searchedBy": {
+      "language": "javascript",
+      "namespace": "github:language:javascript",
+      "package": {
+       "name": "lodash",
+       "version": "4.17.4"
+      }
+     },
+     "found": {
+      "vulnerabilityID": "GHSA-p6mc-m468-83gw",
+      "versionConstraint": ">=3.7.0,<4.17.19 (semantic)"
+     },
+     "fix": {
+      "suggestedVersion": "4.17.19"
+     }
+    }
+   ],
+   "artifact": {
+    "id": "c220f909d77ca685",
+    "name": "lodash",
+    "version": "4.17.4",
+    "type": "npm",
+    "locations": [
+     {
+      "path": "/self/package-lock.json",
+      "accessPath": "/self/package-lock.json",
+      "annotations": {
+       "evidence": "primary"
+      }
+     }
+    ],
+    "language": "javascript",
+    "licenses": [],
+    "cpes": [
+     "cpe:2.3:a:lodash:lodash:4.17.4:*:*:*:*:node.js:*:*"
+    ],
+    "purl": "pkg:npm/lodash@4.17.4",
+    "upstreams": []
+   }
+  },
+  {
+   "vulnerability": {
+    "id": "GHSA-29mw-wpgm-hmr9",
+    "dataSource": "https://github.com/advisories/GHSA-29mw-wpgm-hmr9",
+    "namespace": "github:language:javascript",
+    "severity": "Medium",
+    "urls": [
+     "https://nvd.nist.gov/vuln/detail/CVE-2020-28500",
+     "https://github.com/lodash/lodash/pull/5065"
+    ],
+    "description": "Regular Expression Denial of Service (ReDoS) in lodash",
+    "cvss": [
+     {
+      "type": "Secondary",
+      "version": "3.1",
+      "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L",
+      "metrics": {
+       "baseScore": 5.3,
+       "exploitabilityScore": 3.9,
+       "impactScore": 1.5
+      },
+      "vendorMetadata": {}
+     }
+    ],
+    "epss": [
+     {
+      "cve": "CVE-2020-28500",
+      "epss": 0.04719,
+      "percentile": 0.92261,
+      "date": "2026-12-11"
+     }
+    ],
+    "cwes": [
+     {
+      "cve": "CVE-2020-28500",
+      "cwe": "NVD-CWE-Other",
+      "source": "nvd@nist.gov",
+      "type": "Primary"
+     }
+    ],
+    "fix": {
+     "versions": [
+      "4.17.21"
+     ],
+     "state": "fixed",
+     "available": [
+      {
+       "version": "4.17.21",
+       "date": "2022-01-07",
+       "kind": "first-observed"
+      }
+     ]
+    },
+    "risk": 2.430285
+   },
+   "relatedVulnerabilities": [
+    {
+     "id": "CVE-2020-28500",
+     "dataSource": "https://nvd.nist.gov/vuln/detail/CVE-2020-28500",
+     "namespace": "nvd:cpe",
+     "severity": "Medium",
+     "urls": [
+      "https://cert-portal.siemens.com/productcert/pdf/ssa-637483.pdf",
+      "https://github.com/lodash/lodash/blob/npm/trimEnd.js%23L8"
+     ],
+     "description": "Lodash versions prior to 4.17.21 are vulnerable to Regular Expression Denial of Service (ReDoS) via the toNumber, trim and trimEnd functions.",
+     "cvss": [
+      {
+       "source": "nvd@nist.gov",
+       "type": "Primary",
+       "version": "3.1",
+       "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L",
+       "metrics": {
+        "baseScore": 5.3,
+        "exploitabilityScore": 3.9,
+        "impactScore": 1.5
+       },
+       "vendorMetadata": {}
+      },
+      {
+       "source": "nvd@nist.gov",
+       "type": "Primary",
+       "version": "2.0",
+       "vector": "AV:N/AC:L/Au:N/C:N/I:N/A:P",
+       "metrics": {
+        "baseScore": 5,
+        "exploitabilityScore": 10,
+        "impactScore": 2.9
+       },
+       "vendorMetadata": {}
+      },
+      {
+       "source": "report@snyk.io",
+       "type": "Secondary",
+       "version": "3.1",
+       "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L",
+       "metrics": {
+        "baseScore": 5.3,
+        "exploitabilityScore": 3.9,
+        "impactScore": 1.5
+       },
+       "vendorMetadata": {}
+      }
+     ],
+     "epss": [
+      {
+       "cve": "CVE-2020-28500",
+       "epss": 0.04719,
+       "percentile": 0.92261,
+       "date": "2026-12-11"
+      }
+     ],
+     "cwes": [
+      {
+       "cve": "CVE-2020-28500",
+       "cwe": "NVD-CWE-Other",
+       "source": "nvd@nist.gov",
+       "type": "Primary"
+      }
+     ]
+    }
+   ],
+   "matchDetails": [
+    {
+     "type": "exact-direct-match",
+     "matcher": "javascript-matcher",
+     "searchedBy": {
+      "language": "javascript",
+      "namespace": "github:language:javascript",
+      "package": {
+       "name": "lodash",
+       "version": "4.17.4"
+      }
+     },
+     "found": {
+      "vulnerabilityID": "GHSA-29mw-wpgm-hmr9",
+      "versionConstraint": ">=4.0.0,<4.17.21 (semantic)"
+     },
+     "fix": {
+      "suggestedVersion": "4.17.21"
+     }
+    }
+   ],
+   "artifact": {
+    "id": "c220f909d77ca685",
+    "name": "lodash",
+    "version": "4.17.4",
+    "type": "npm",
+    "locations": [
+     {
+      "path": "/self/package-lock.json",
+      "accessPath": "/self/package-lock.json",
+      "annotations": {
+       "evidence": "primary"
+      }
+     }
+    ],
+    "language": "javascript",
+    "licenses": [],
+    "cpes": [
+     "cpe:2.3:a:lodash:lodash:4.17.4:*:*:*:*:node.js:*:*"
+    ],
+    "purl": "pkg:npm/lodash@4.17.4",
+    "upstreams": []
+   }
+  },
+  {
+   "vulnerability": {
+    "id": "GHSA-x5rq-j2xg-h7qm",
+    "dataSource": "https://github.com/advisories/GHSA-x5rq-j2xg-h7qm",
+    "namespace": "github:language:javascript",
+    "severity": "Medium",
+    "urls": [
+     "https://nvd.nist.gov/vuln/detail/CVE-2019-1010266",
+     "https://github.com/lodash/lodash/issues/3359"
+    ],
+    "description": "Regular Expression Denial of Service (ReDoS) in lodash",
+    "cvss": [
+     {
+      "type": "Secondary",
+      "version": "3.1",
+      "vector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:H",
+      "metrics": {
+       "baseScore": 6.5,
+       "exploitabilityScore": 2.9,
+       "impactScore": 3.6
+      },
+      "vendorMetadata": {}
+     }
+    ],
+    "epss": [
+     {
+      "cve": "CVE-2019-1010266",
+      "epss": 0.02314,
+      "percentile": 0.8425,
+      "date": "2026-12-11"
+     }
+    ],
+    "cwes": [
+     {
+      "cve": "CVE-2019-1010266",
+      "cwe": "CWE-400",
+      "source": "josh@bress.net",
+      "type": "Secondary"
+     },
+     {
+      "cve": "CVE-2019-1010266",
+      "cwe": "CWE-770",
+      "source": "nvd@nist.gov",
+      "type": "Primary"
+     }
+    ],
+    "fix": {
+     "versions": [
+      "4.17.11"
+     ],
+     "state": "fixed",
+     "available": [
+      {
+       "version": "4.17.11",
+       "date": "2020-07-28",
+       "kind": "first-observed"
+      }
+     ]
+    },
+    "risk": 1.33055
+   },
+   "relatedVulnerabilities": [
+    {
+     "id": "CVE-2019-1010266",
+     "dataSource": "https://nvd.nist.gov/vuln/detail/CVE-2019-1010266",
+     "namespace": "nvd:cpe",
+     "severity": "Medium",
+     "urls": [
+      "https://github.com/lodash/lodash/issues/3359",
+      "https://github.com/lodash/lodash/wiki/Changelog"
+     ],
+     "description": "lodash prior to 4.17.11 is affected by: CWE-400: Uncontrolled Resource Consumption. The impact is: Denial of service. The component is: Date handler. The attack vector is: Attacker provides very long strings, which the library attempts to match using a regular expression. The fixed version is: 4.17.11.",
+     "cvss": [
+      {
+       "source": "nvd@nist.gov",
+       "type": "Primary",
+       "version": "3.1",
+       "vector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:H",
+       "metrics": {
+        "baseScore": 6.5,
+        "exploitabilityScore": 2.9,
+        "impactScore": 3.6
+       },
+       "vendorMetadata": {}
+      },
+      {
+       "source": "nvd@nist.gov",
+       "type": "Primary",
+       "version": "2.0",
+       "vector": "AV:N/AC:L/Au:S/C:N/I:N/A:P",
+       "metrics": {
+        "baseScore": 4,
+        "exploitabilityScore": 8,
+        "impactScore": 2.9
+       },
+       "vendorMetadata": {}
+      }
+     ],
+     "epss": [
+      {
+       "cve": "CVE-2019-1010266",
+       "epss": 0.02314,
+       "percentile": 0.8425,
+       "date": "2026-12-11"
+      }
+     ],
+     "cwes": [
+      {
+       "cve": "CVE-2019-1010266",
+       "cwe": "CWE-400",
+       "source": "josh@bress.net",
+       "type": "Secondary"
+      },
+      {
+       "cve": "CVE-2019-1010266",
+       "cwe": "CWE-770",
+       "source": "nvd@nist.gov",
+       "type": "Primary"
+      }
+     ]
+    }
+   ],
+   "matchDetails": [
+    {
+     "type": "exact-direct-match",
+     "matcher": "javascript-matcher",
+     "searchedBy": {
+      "language": "javascript",
+      "namespace": "github:language:javascript",
+      "package": {
+       "name": "lodash",
+       "version": "4.17.4"
+      }
+     },
+     "found": {
+      "vulnerabilityID": "GHSA-x5rq-j2xg-h7qm",
+      "versionConstraint": ">=4.7.0,<4.17.11 (semantic)"
+     },
+     "fix": {
+      "suggestedVersion": "4.17.11"
+     }
+    }
+   ],
+   "artifact": {
+    "id": "c220f909d77ca685",
+    "name": "lodash",
+    "version": "4.17.4",
+    "type": "npm",
+    "locations": [
+     {
+      "path": "/self/package-lock.json",
+      "accessPath": "/self/package-lock.json",
+      "annotations": {
+       "evidence": "primary"
+      }
+     }
+    ],
+    "language": "javascript",
+    "licenses": [],
+    "cpes": [
+     "cpe:2.3:a:lodash:lodash:4.17.4:*:*:*:*:node.js:*:*"
+    ],
+    "purl": "pkg:npm/lodash@4.17.4",
+    "upstreams": []
+   }
+  },
+  {
+   "vulnerability": {
+    "id": "GHSA-fvqr-27wr-82fm",
+    "dataSource": "https://github.com/advisories/GHSA-fvqr-27wr-82fm",
+    "namespace": "github:language:javascript",
+    "severity": "Medium",
+    "urls": [
+     "https://nvd.nist.gov/vuln/detail/CVE-2018-3721",
+     "https://hackerone.com/reports/310443"
+    ],
+    "description": "Prototype Pollution in lodash",
+    "cvss": [
+     {
+      "type": "Secondary",
+      "version": "3.1",
+      "vector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:N",
+      "metrics": {
+       "baseScore": 6.5,
+       "exploitabilityScore": 2.9,
+       "impactScore": 3.6
+      },
+      "vendorMetadata": {}
+     }
+    ],
+    "epss": [
+     {
+      "cve": "CVE-2018-3721",
+      "epss": 0.01973,
+      "percentile": 0.81491,
+      "date": "2026-12-11"
+     }
+    ],
+    "cwes": [
+     {
+      "cve": "CVE-2018-3721",
+      "cwe": "CWE-471",
+      "source": "support@hackerone.com",
+      "type": "Secondary"
+     },
+     {
+      "cve": "CVE-2018-3721",
+      "cwe": "CWE-1321",
+      "source": "nvd@nist.gov",
+      "type": "Primary"
+     }
+    ],
+    "fix": {
+     "versions": [
+      "4.17.5"
+     ],
+     "state": "fixed",
+     "available": [
+      {
+       "version": "4.17.5",
+       "date": "2020-07-28",
+       "kind": "first-observed"
+      }
+     ]
+    },
+    "risk": 1.134475
+   },
+   "relatedVulnerabilities": [
+    {
+     "id": "CVE-2018-3721",
+     "dataSource": "https://nvd.nist.gov/vuln/detail/CVE-2018-3721",
+     "namespace": "nvd:cpe",
+     "severity": "Medium",
+     "urls": [
+      "https://github.com/lodash/lodash/commit/d8e069cc3410082e44eb18fcf8e7f3d08ebe1d4a",
+      "https://hackerone.com/reports/310443"
+     ],
+     "description": "lodash node module before 4.17.5 suffers from a Modification of Assumed-Immutable Data (MAID) vulnerability via defaultsDeep, merge, and mergeWith functions, which allows a malicious user to modify the prototype of \"Object\" via __proto__, causing the addition or modification of an existing property that will exist on all objects.",
+     "cvss": [
+      {
+       "source": "nvd@nist.gov",
+       "type": "Primary",
+       "version": "3.1",
+       "vector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:N",
+       "metrics": {
+        "baseScore": 6.5,
+        "exploitabilityScore": 2.9,
+        "impactScore": 3.6
+       },
+       "vendorMetadata": {}
+      },
+      {
+       "source": "nvd@nist.gov",
+       "type": "Primary",
+       "version": "2.0",
+       "vector": "AV:N/AC:L/Au:S/C:N/I:P/A:N",
+       "metrics": {
+        "baseScore": 4,
+        "exploitabilityScore": 8,
+        "impactScore": 2.9
+       },
+       "vendorMetadata": {}
+      }
+     ],
+     "epss": [
+      {
+       "cve": "CVE-2018-3721",
+       "epss": 0.01973,
+       "percentile": 0.81491,
+       "date": "2026-12-11"
+      }
+     ],
+     "cwes": [
+      {
+       "cve": "CVE-2018-3721",
+       "cwe": "CWE-471",
+       "source": "support@hackerone.com",
+       "type": "Secondary"
+      },
+      {
+       "cve": "CVE-2018-3721",
+       "cwe": "CWE-1321",
+       "source": "nvd@nist.gov",
+       "type": "Primary"
+      }
+     ]
+    }
+   ],
+   "matchDetails": [
+    {
+     "type": "exact-direct-match",
+     "matcher": "javascript-matcher",
+     "searchedBy": {
+      "language": "javascript",
+      "namespace": "github:language:javascript",
+      "package": {
+       "name": "lodash",
+       "version": "4.17.4"
+      }
+     },
+     "found": {
+      "vulnerabilityID": "GHSA-fvqr-27wr-82fm",
+      "versionConstraint": "<4.17.5 (semantic)"
+     },
+     "fix": {
+      "suggestedVersion": "4.17.5"
+     }
+    }
+   ],
+   "artifact": {
+    "id": "c220f909d77ca685",
+    "name": "lodash",
+    "version": "4.17.4",
+    "type": "npm",
+    "locations": [
+     {
+      "path": "/self/package-lock.json",
+      "accessPath": "/self/package-lock.json",
+      "annotations": {
+       "evidence": "primary"
+      }
+     }
+    ],
+    "language": "javascript",
+    "licenses": [],
+    "cpes": [
+     "cpe:2.3:a:lodash:lodash:4.17.4:*:*:*:*:node.js:*:*"
+    ],
+    "purl": "pkg:npm/lodash@4.17.4",
+    "upstreams": []
+   }
+  },
+  {
+   "vulnerability": {
+    "id": "GHSA-r5fr-rjxr-66jc",
+    "dataSource": "https://github.com/advisories/GHSA-r5fr-rjxr-66jc",
+    "namespace": "github:language:javascript",
+    "severity": "High",
+    "urls": [
+     "https://github.com/lodash/lodash/security/advisories/GHSA-r5fr-rjxr-66jc",
+     "https://nvd.nist.gov/vuln/detail/CVE-2026-4800"
+    ],
+    "description": "lodash vulnerable to Code Injection via `_.template` imports key names",
+    "cvss": [
+     {
+      "type": "Secondary",
+      "version": "3.1",
+      "vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H",
+      "metrics": {
+       "baseScore": 8.1,
+       "exploitabilityScore": 2.3,
+       "impactScore": 5.9
+      },
+      "vendorMetadata": {}
+     }
+    ],
+    "epss": [
+     {
+      "cve": "CVE-2026-4800",
+      "epss": 0.0139,
+      "percentile": 0.73672,
+      "date": "2026-12-11"
+     }
+    ],
+    "cwes": [
+     {
+      "cve": "CVE-2026-4800",
+      "cwe": "CWE-94",
+      "source": "ce714d77-add3-4f53-aff5-83d477b104bb",
+      "type": "Secondary"
+     },
+     {
+      "cve": "CVE-2026-4800",
+      "cwe": "CWE-94",
+      "source": "0b0ca135-0b70-47e7-9f44-1890c2a1c46c",
+      "type": "Secondary"
+     }
+    ],
+    "fix": {
+     "versions": [
+      "4.18.0"
+     ],
+     "state": "fixed",
+     "available": [
+      {
+       "version": "4.18.0",
+       "date": "2026-04-02",
+       "kind": "first-observed"
+      }
+     ]
+    },
+    "risk": 1.0841999999999998
+   },
+   "relatedVulnerabilities": [
+    {
+     "id": "CVE-2026-4800",
+     "dataSource": "https://nvd.nist.gov/vuln/detail/CVE-2026-4800",
+     "namespace": "nvd:cpe",
+     "severity": "Critical",
+     "urls": [
+      "https://cna.openjsf.org/security-advisories.html",
+      "https://github.com/lodash/lodash/security/advisories/GHSA-r5fr-rjxr-66jc"
+     ],
+     "description": "The fix for CVE-2021-23337 added validation for the variable option in _.template but did not apply the same validation to options.imports key names, and both paths flow into the same Function() constructor sink. When an application passes untrusted input as options.imports key names, an attacker can inject default-parameter expressions that execute arbitrary code at template compilation time. Additionally, _.template uses assignInWith to merge imports, which enumerates inherited properties via for..in, so if Object.prototype has been polluted by another vector the polluted keys are copied into the imports object and passed to Function(). The issue is fixed in 4.18.1 for lodash, lodash-es, lodash-amd, and lodash.template. As a workaround, do not pass untrusted input as key names in options.imports; use only developer-controlled, static key names.",
+     "cvss": [
+      {
+       "source": "nvd@nist.gov",
+       "type": "Primary",
+       "version": "3.1",
+       "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+       "metrics": {
+        "baseScore": 9.8,
+        "exploitabilityScore": 3.9,
+        "impactScore": 5.9
+       },
+       "vendorMetadata": {}
+      },
+      {
+       "source": "0b0ca135-0b70-47e7-9f44-1890c2a1c46c",
+       "type": "Secondary",
+       "version": "3.1",
+       "vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H",
+       "metrics": {
+        "baseScore": 8.1,
+        "exploitabilityScore": 2.3,
+        "impactScore": 5.9
+       },
+       "vendorMetadata": {}
+      },
+      {
+       "source": "ce714d77-add3-4f53-aff5-83d477b104bb",
+       "type": "Secondary",
+       "version": "3.1",
+       "vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H",
+       "metrics": {
+        "baseScore": 8.1,
+        "exploitabilityScore": 2.3,
+        "impactScore": 5.9
+       },
+       "vendorMetadata": {}
+      }
+     ],
+     "epss": [
+      {
+       "cve": "CVE-2026-4800",
+       "epss": 0.0139,
+       "percentile": 0.73672,
+       "date": "2026-12-11"
+      }
+     ],
+     "cwes": [
+      {
+       "cve": "CVE-2026-4800",
+       "cwe": "CWE-94",
+       "source": "ce714d77-add3-4f53-aff5-83d477b104bb",
+       "type": "Secondary"
+      },
+      {
+       "cve": "CVE-2026-4800",
+       "cwe": "CWE-94",
+       "source": "0b0ca135-0b70-47e7-9f44-1890c2a1c46c",
+       "type": "Secondary"
+      }
+     ]
+    }
+   ],
+   "matchDetails": [
+    {
+     "type": "exact-direct-match",
+     "matcher": "javascript-matcher",
+     "searchedBy": {
+      "language": "javascript",
+      "namespace": "github:language:javascript",
+      "package": {
+       "name": "lodash",
+       "version": "4.17.4"
+      }
+     },
+     "found": {
+      "vulnerabilityID": "GHSA-r5fr-rjxr-66jc",
+      "versionConstraint": ">=4.0.0,<=4.17.23 (semantic)"
+     },
+     "fix": {
+      "suggestedVersion": "4.18.0"
+     }
+    }
+   ],
+   "artifact": {
+    "id": "c220f909d77ca685",
+    "name": "lodash",
+    "version": "4.17.4",
+    "type": "npm",
+    "locations": [
+     {
+      "path": "/self/package-lock.json",
+      "accessPath": "/self/package-lock.json",
+      "annotations": {
+       "evidence": "primary"
+      }
+     }
+    ],
+    "language": "javascript",
+    "licenses": [],
+    "cpes": [
+     "cpe:2.3:a:lodash:lodash:4.17.4:*:*:*:*:node.js:*:*"
+    ],
+    "purl": "pkg:npm/lodash@4.17.4",
+    "upstreams": []
+   }
+  },
+  {
+   "vulnerability": {
+    "id": "GHSA-4xc9-xhrj-v574",
+    "dataSource": "https://github.com/advisories/GHSA-4xc9-xhrj-v574",
+    "namespace": "github:language:javascript",
+    "severity": "High",
+    "urls": [
+     "https://nvd.nist.gov/vuln/detail/CVE-2018-16487",
+     "https://hackerone.com/reports/380873"
+    ],
+    "description": "Prototype Pollution in lodash",
+    "cvss": [],
+    "epss": [
+     {
+      "cve": "CVE-2018-16487",
+      "epss": 0.0137,
+      "percentile": 0.73265,
+      "date": "2026-12-11"
+     }
+    ],
+    "cwes": [
+     {
+      "cve": "CVE-2018-16487",
+      "cwe": "CWE-400",
+      "source": "support@hackerone.com",
+      "type": "Secondary"
+     }
+    ],
+    "fix": {
+     "versions": [
+      "4.17.11"
+     ],
+     "state": "fixed",
+     "available": [
+      {
+       "version": "4.17.11",
+       "date": "2020-07-28",
+       "kind": "first-observed"
+      }
+     ]
+    },
+    "risk": 1.0274999999999999
+   },
+   "relatedVulnerabilities": [
+    {
+     "id": "CVE-2018-16487",
+     "dataSource": "https://nvd.nist.gov/vuln/detail/CVE-2018-16487",
+     "namespace": "nvd:cpe",
+     "severity": "Medium",
+     "urls": [
+      "https://hackerone.com/reports/380873",
+      "https://security.netapp.com/advisory/ntap-20190919-0004/"
+     ],
+     "description": "A prototype pollution vulnerability was found in lodash <4.17.11 where the functions merge, mergeWith, and defaultsDeep can be tricked into adding or modifying properties of Object.prototype.",
+     "cvss": [
+      {
+       "source": "nvd@nist.gov",
+       "type": "Primary",
+       "version": "3.1",
+       "vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:L",
+       "metrics": {
+        "baseScore": 5.6,
+        "exploitabilityScore": 2.3,
+        "impactScore": 3.4
+       },
+       "vendorMetadata": {}
+      },
+      {
+       "source": "nvd@nist.gov",
+       "type": "Primary",
+       "version": "2.0",
+       "vector": "AV:N/AC:M/Au:N/C:P/I:P/A:P",
+       "metrics": {
+        "baseScore": 6.8,
+        "exploitabilityScore": 8.6,
+        "impactScore": 6.5
+       },
+       "vendorMetadata": {}
+      }
+     ],
+     "epss": [
+      {
+       "cve": "CVE-2018-16487",
+       "epss": 0.0137,
+       "percentile": 0.73265,
+       "date": "2026-12-11"
+      }
+     ],
+     "cwes": [
+      {
+       "cve": "CVE-2018-16487",
+       "cwe": "CWE-400",
+       "source": "support@hackerone.com",
+       "type": "Secondary"
+      }
+     ]
+    }
+   ],
+   "matchDetails": [
+    {
+     "type": "exact-direct-match",
+     "matcher": "javascript-matcher",
+     "searchedBy": {
+      "language": "javascript",
+      "namespace": "github:language:javascript",
+      "package": {
+       "name": "lodash",
+       "version": "4.17.4"
+      }
+     },
+     "found": {
+      "vulnerabilityID": "GHSA-4xc9-xhrj-v574",
+      "versionConstraint": "<4.17.11 (semantic)"
+     },
+     "fix": {
+      "suggestedVersion": "4.17.11"
+     }
+    }
+   ],
+   "artifact": {
+    "id": "c220f909d77ca685",
+    "name": "lodash",
+    "version": "4.17.4",
+    "type": "npm",
+    "locations": [
+     {
+      "path": "/self/package-lock.json",
+      "accessPath": "/self/package-lock.json",
+      "annotations": {
+       "evidence": "primary"
+      }
+     }
+    ],
+    "language": "javascript",
+    "licenses": [],
+    "cpes": [
+     "cpe:2.3:a:lodash:lodash:4.17.4:*:*:*:*:node.js:*:*"
+    ],
+    "purl": "pkg:npm/lodash@4.17.4",
+    "upstreams": []
+   }
+  },
+  {
+   "vulnerability": {
+    "id": "GHSA-xxjr-mmjv-4gpg",
+    "dataSource": "https://github.com/advisories/GHSA-xxjr-mmjv-4gpg",
+    "namespace": "github:language:javascript",
+    "severity": "Medium",
+    "urls": [
+     "https://github.com/lodash/lodash/security/advisories/GHSA-xxjr-mmjv-4gpg",
+     "https://nvd.nist.gov/vuln/detail/CVE-2025-13465"
+    ],
+    "description": "Lodash has Prototype Pollution Vulnerability in `_.unset`, `_.omit`, and `_.pullAt` functions",
+    "cvss": [
+     {
+      "type": "Secondary",
+      "version": "3.1",
+      "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:L/A:L",
+      "metrics": {
+       "baseScore": 6.5,
+       "exploitabilityScore": 3.9,
+       "impactScore": 2.6
+      },
+      "vendorMetadata": {}
+     },
+     {
+      "type": "Secondary",
+      "version": "4.0",
+      "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:L/VA:L/SC:H/SI:H/SA:H/E:P",
+      "metrics": {
+       "baseScore": 6.9
+      },
+      "vendorMetadata": {}
+     }
+    ],
+    "epss": [
+     {
+      "cve": "CVE-2025-13465",
+      "epss": 0.00807,
+      "percentile": 0.58533,
+      "date": "2026-12-11"
+     }
+    ],
+    "cwes": [
+     {
+      "cve": "CVE-2025-13465",
+      "cwe": "CWE-1321",
+      "source": "ce714d77-add3-4f53-aff5-83d477b104bb",
+      "type": "Secondary"
+     },
+     {
+      "cve": "CVE-2025-13465",
+      "cwe": "CWE-1321",
+      "source": "0b0ca135-0b70-47e7-9f44-1890c2a1c46c",
+      "type": "Secondary"
+     }
+    ],
+    "fix": {
+     "versions": [
+      "4.17.23"
+     ],
+     "state": "fixed",
+     "available": [
+      {
+       "version": "4.17.23",
+       "date": "2026-01-22",
+       "kind": "first-observed"
+      }
+     ]
+    },
+    "risk": 0.472095
+   },
+   "relatedVulnerabilities": [
+    {
+     "id": "CVE-2025-13465",
+     "dataSource": "https://nvd.nist.gov/vuln/detail/CVE-2025-13465",
+     "namespace": "nvd:cpe",
+     "severity": "Medium",
+     "urls": [
+      "https://cna.openjsf.org/security-advisories.html",
+      "https://github.com/lodash/lodash/security/advisories/GHSA-xxjr-mmjv-4gpg"
+     ],
+     "description": "The _.unset and _.omit functions in Lodash are vulnerable to prototype pollution. An attacker can pass crafted paths which cause Lodash to delete methods from global prototypes. The issue permits deletion of properties but does not allow overwriting their original behavior. The issue is patched from 4.17.23 to 4.18.0 depending on the package: lodash, lodash-es, and lodash-amd in 4.17.23, and the standalone lodash.unset and lodash.omit packages in 4.18.0.",
+     "cvss": [
+      {
+       "source": "nvd@nist.gov",
+       "type": "Primary",
+       "version": "3.1",
+       "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:L/A:N",
+       "metrics": {
+        "baseScore": 5.3,
+        "exploitabilityScore": 3.9,
+        "impactScore": 1.5
+       },
+       "vendorMetadata": {}
+      },
+      {
+       "source": "0b0ca135-0b70-47e7-9f44-1890c2a1c46c",
+       "type": "Secondary",
+       "version": "3.1",
+       "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:L/A:H",
+       "metrics": {
+        "baseScore": 8.2,
+        "exploitabilityScore": 3.9,
+        "impactScore": 4.3
+       },
+       "vendorMetadata": {}
+      },
+      {
+       "source": "ce714d77-add3-4f53-aff5-83d477b104bb",
+       "type": "Secondary",
+       "version": "4.0",
+       "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:L/VA:L/SC:H/SI:H/SA:H/E:P/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:X/AU:X/R:X/V:X/RE:X/U:X",
+       "metrics": {
+        "baseScore": 6.9
+       },
+       "vendorMetadata": {}
+      }
+     ],
+     "epss": [
+      {
+       "cve": "CVE-2025-13465",
+       "epss": 0.00807,
+       "percentile": 0.58533,
+       "date": "2026-12-11"
+      }
+     ],
+     "cwes": [
+      {
+       "cve": "CVE-2025-13465",
+       "cwe": "CWE-1321",
+       "source": "ce714d77-add3-4f53-aff5-83d477b104bb",
+       "type": "Secondary"
+      },
+      {
+       "cve": "CVE-2025-13465",
+       "cwe": "CWE-1321",
+       "source": "0b0ca135-0b70-47e7-9f44-1890c2a1c46c",
+       "type": "Secondary"
+      }
+     ]
+    }
+   ],
+   "matchDetails": [
+    {
+     "type": "exact-direct-match",
+     "matcher": "javascript-matcher",
+     "searchedBy": {
+      "language": "javascript",
+      "namespace": "github:language:javascript",
+      "package": {
+       "name": "lodash",
+       "version": "4.17.4"
+      }
+     },
+     "found": {
+      "vulnerabilityID": "GHSA-xxjr-mmjv-4gpg",
+      "versionConstraint": ">=4.0.0,<=4.17.22 (semantic)"
+     },
+     "fix": {
+      "suggestedVersion": "4.17.23"
+     }
+    }
+   ],
+   "artifact": {
+    "id": "c220f909d77ca685",
+    "name": "lodash",
+    "version": "4.17.4",
+    "type": "npm",
+    "locations": [
+     {
+      "path": "/self/package-lock.json",
+      "accessPath": "/self/package-lock.json",
+      "annotations": {
+       "evidence": "primary"
+      }
+     }
+    ],
+    "language": "javascript",
+    "licenses": [],
+    "cpes": [
+     "cpe:2.3:a:lodash:lodash:4.17.4:*:*:*:*:node.js:*:*"
+    ],
+    "purl": "pkg:npm/lodash@4.17.4",
+    "upstreams": []
+   }
+  }
+ ],
+ "source": {
+  "type": "directory",
+  "target": "npmwd"
+ },
+ "distro": {
+  "name": "",
+  "version": "",
+  "idLike": null
+ },
+ "descriptor": {
+  "name": "grype",
+  "version": "0.122.1"
+ }
+}

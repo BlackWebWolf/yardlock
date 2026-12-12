@@ -19,7 +19,8 @@ spec:
   resources:
     requests: {storage: {{ $u.persistence.size }}}
 ---
-# Refreshes the offline trivy/osv databases. The scan worker reads them read-only and never reaches the internet.
+# Refreshes the offline databases of the configured checks (config.scan.scanners). The scan worker reads them
+# read-only and never reaches the internet.
 apiVersion: batch/v1
 kind: CronJob
 metadata:

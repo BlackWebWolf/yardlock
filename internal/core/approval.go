@@ -140,12 +140,13 @@ func ScannerStatuses(verdicts []ScanVerdict) map[string]VerdictStatus {
 // RuleRequiredMissing is the outcome rule id when a required scanner has no verdict (F11).
 const RuleRequiredMissing = "scan.required-missing"
 
-// ScanRequirements is implemented by policy engines that require scanners per format and feed (F11).
+// ScanRequirements is implemented by policy engines that require checks (by name or kind) per format and feed (F11).
 type ScanRequirements interface {
-	RequiredScanners(f Format, feed string) []string
+	// UnmetRequirements describes each requirement for f in feed that the checks in ran do not satisfy.
+	UnmetRequirements(f Format, feed string, ran map[string]VerdictStatus) []string
 }
 
-// RequiredMissing lists the scanners pol requires for format f in any of feeds that have no verdict at all;
+// RequiredMissing lists the requirements pol declares for format f in any of feeds that no verdict satisfies;
 // nil when pol declares no requirements. Auto-approval needs this empty (F11).
 func RequiredMissing(pol PolicyEngine, f Format, feeds []string, verdicts []ScanVerdict) []string {
 	r, ok := pol.(ScanRequirements)
@@ -155,8 +156,8 @@ func RequiredMissing(pol PolicyEngine, f Format, feeds []string, verdicts []Scan
 	ran := ScannerStatuses(verdicts)
 	var missing []string
 	for _, feed := range feeds {
-		for _, s := range r.RequiredScanners(f, feed) {
-			if _, ok := ran[s]; !ok && !slices.Contains(missing, s) {
+		for _, s := range r.UnmetRequirements(f, feed, ran) {
+			if !slices.Contains(missing, s) {
 				missing = append(missing, s)
 			}
 		}

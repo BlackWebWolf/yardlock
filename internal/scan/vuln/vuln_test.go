@@ -127,7 +127,7 @@ func TestParseTrivyCleanAndGarbage(t *testing.T) {
 }
 
 func TestParseOSV(t *testing.T) {
-	fs, err := parseOSV(fixture(t, "osv_critical.json"))
+	fs, err := ParseOSV(fixture(t, "osv_critical.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +254,7 @@ func TestOutputLimit(t *testing.T) {
 	c := cfg(t, fake(t, "fake-flood.sh"))
 	c.MaxOutput = 1 << 10
 	s, _ := NewTrivy(c)
-	if _, err := s.Scan(t.Context(), npmArtifact(t)); !errors.Is(err, errOutputTooLarge) {
+	if _, err := s.Scan(t.Context(), npmArtifact(t)); !errors.Is(err, ErrOutputTooLarge) {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -333,7 +333,7 @@ func TestUntarSkipsLinks(t *testing.T) {
 
 func TestStageNPMWritesSelfLock(t *testing.T) {
 	dir := t.TempDir()
-	if err := stageNPM(t.Context(), npmArtifact(t), dir, 1<<20); err != nil {
+	if err := StageNPM(t.Context(), npmArtifact(t), dir, 1<<20); err != nil {
 		t.Fatal(err)
 	}
 	b, err := os.ReadFile(filepath.Join(dir, "self", "package-lock.json"))
@@ -355,7 +355,7 @@ func TestStageOCILayout(t *testing.T) {
 		return io.NopCloser(bytes.NewReader(blobs[string(f.Digest)])), nil
 	}
 	dir := t.TempDir()
-	if err := stageOCI(t.Context(), a, dir); err != nil {
+	if err := StageOCI(t.Context(), a, dir); err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range []string{"oci-layout", "index.json", "blobs/sha256/aa11", "blobs/sha256/bb22"} {
@@ -369,12 +369,12 @@ func TestStageOCILayout(t *testing.T) {
 	}
 
 	a.Files[1].Digest = "sha256:../../x"
-	if err := stageOCI(t.Context(), a, t.TempDir()); err == nil {
+	if err := StageOCI(t.Context(), a, t.TempDir()); err == nil {
 		t.Error("hostile digest accepted")
 	}
 	a.Files[1].Digest = "sha256:bb22"
 	a.Version.Name = "sha256:missing"
-	if err := stageOCI(t.Context(), a, t.TempDir()); err == nil {
+	if err := StageOCI(t.Context(), a, t.TempDir()); err == nil {
 		t.Error("missing manifest accepted")
 	}
 }

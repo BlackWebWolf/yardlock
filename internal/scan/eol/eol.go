@@ -1,5 +1,5 @@
-// Package eol flags end-of-life language runtimes in official images from a pinned endoflife.date table
-// (data.json: source URL and retrieval date inside). It is offline; refresh the table by hand.
+// Package eol flags end-of-life base operating systems and language runtimes of official images from a pinned
+// endoflife.date table (data.json: source URL and retrieval dates inside). It is offline; refresh the table by hand.
 package eol
 
 import (
@@ -21,6 +21,7 @@ type table struct {
 	Retrieved string `json:"retrieved"`
 	Products  map[string]struct {
 		EndOfLifeDate string            `json:"endoflife_date"`
+		Retrieved     string            `json:"retrieved"`
 		EOL           map[string]string `json:"eol"`
 	} `json:"products"`
 }
@@ -90,10 +91,17 @@ func Runtime(repo string, env []string, tag string, now time.Time) (core.Finding
 			version = v
 		}
 	}
-	cycle := rt.cycle(version)
-	p := data.Products[rt.product]
+	return lookup(FindingRuntime, rt.product, rt.product, rt.cycle(version), repo, now)
+}
+
+// lookup returns the finding for product cycle when the table says it ended before now; label names it in the title.
+func lookup(id, product, label, cycle, location string, now time.Time) (core.Finding, bool) {
+	p, ok := data.Products[product]
+	if !ok || cycle == "" {
+		return core.Finding{}, false
+	}
 	end, ok := p.EOL[cycle]
-	if cycle == "" || !ok {
+	if !ok {
 		return core.Finding{}, false
 	}
 	d, err := time.Parse(time.DateOnly, end)
@@ -104,14 +112,40 @@ func Runtime(repo string, env []string, tag string, now time.Time) (core.Finding
 	if d.Year() == 1 {
 		when = ""
 	}
+	retrieved := p.Retrieved
+	if retrieved == "" {
+		retrieved = data.Retrieved
+	}
 	return core.Finding{
-		ID:          FindingRuntime,
+		ID:          id,
 		Severity:    core.SeverityHigh,
-		Title:       fmt.Sprintf("%s %s is end of life%s", rt.product, cycle, when),
-		Description: fmt.Sprintf("%s %s no longer receives security fixes. Source: %s, retrieved %s.", rt.product, cycle, strings.ReplaceAll(data.Source, "{product}", p.EndOfLifeDate), data.Retrieved),
-		Location:    repo,
+		Title:       fmt.Sprintf("%s %s is end of life%s", label, cycle, when),
+		Description: fmt.Sprintf("%s %s no longer receives security fixes. Source: %s, retrieved %s.", label, cycle, strings.ReplaceAll(data.Source, "{product}", p.EndOfLifeDate), retrieved),
+		Location:    location,
 		URL:         "https://endoflife.date/" + p.EndOfLifeDate,
 	}, true
+}
+
+// distros maps os-release IDs to their table product and release cycle.
+var distros = map[string]struct {
+	product string
+	cycle   func(string) string
+}{
+	"debian": {"debian", first(majorRE)},
+	"ubuntu": {"ubuntu", first(majorMinorRE)},
+	"alpine": {"alpine", first(majorMinorRE)},
+	"rhel":   {"rhel", first(majorRE)},
+	"amzn":   {"amazonlinux", func(v string) string { return v }},
+}
+
+// Distro reports the operating system named by os-release ID and VERSION_ID (e.g. "alpine", "3.17.3") as end of
+// life at now.
+func Distro(id, versionID, location string, now time.Time) (core.Finding, bool) {
+	d, ok := distros[id]
+	if !ok {
+		return core.Finding{}, false
+	}
+	return lookup(FindingOS, d.product, id, d.cycle(versionID), location, now)
 }
 
 // ForTag is Runtime for an image reference such as "node:14", "docker.io/library/node:14-alpine" or "python:3.8".

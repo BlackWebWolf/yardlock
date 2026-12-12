@@ -29,7 +29,8 @@ The Trivy DB is pulled by digest: the job resolves `ghcr.io/aquasecurity/trivy-d
 `trivy-db@sha256:...`, and records that digest in `SOURCES` and the `io.yardlock.vuln-db.trivy-db` annotation. Upstream
 signs neither trivy-db nor trivy-java-db (no cosign signature, no referrers; checked 2026-12-09), so the digest is a
 record, not a verification. The Java DB (about 1 GB) is not part of the artifact. `NOTICE` carries the CC-BY-4.0
-attribution for the advisory sources (`deploy/vuln-db/NOTICE`).
+attribution for the advisory sources (`deploy/vuln-db/NOTICE`). The grype database is not in the artifact: a cluster
+that runs the `grype` check gets it from the `vuln-db-update` job (`yardlock vuln-db update`, about 3.5 GB).
 
 The package must be private (the artifact repackages third-party data under attribution terms, and its contents
 are internal). Visibility is a GHCR package setting that a workflow cannot set: after the first push, set it to

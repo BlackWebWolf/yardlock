@@ -1,6 +1,7 @@
 # Wait for scan results instead of sending an unscanned version to review;
 # the safety invariants still block auto-approval without scans.
 
+# Exact check names pin the tool; standard.yaml requires kinds instead.
 required_scanners:
   oci: [integrity, trivy]
   npm: [integrity, osv, npm-heuristics]

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Usage: fetch-tools.sh <amd64|arm64> <outdir>
-# Installs trivy and osv-scanner for the target arch into <outdir>. Every download is checked against the sha256 pinned
+# Installs trivy, osv-scanner and grype for the target arch into <outdir>. Every download is checked against the sha256 pinned
 # in tools.env AND against upstream's Sigstore/SLSA signature; any failure aborts (fail closed). Only the pinned
 # cosign and slsa-verifier are executed, on the host arch.
 set -eu
@@ -47,5 +47,26 @@ check_sha256 "$(pick OSV "$arch")" "$work/osv-scanner"
   --source-tag "v${OSV_VERSION}" >/dev/null
 cp "$work/osv-scanner" "$out/osv-scanner"
 
-chmod 0555 "$out/trivy" "$out/osv-scanner"
-echo "verified trivy ${TRIVY_VERSION} and osv-scanner ${OSV_VERSION} (${arch})"
+# grype: Anchore signs the release checksums file (Sigstore bundle, keyless, release.yaml run from main); the tarball
+# must match both our pin and that signed file. The binary is shipped only under Apache-2.0.
+gtgz="grype_${GRYPE_VERSION}_linux_${arch}.tar.gz"
+gsums="grype_${GRYPE_VERSION}_checksums.txt"
+gurl="$gh/anchore/grype/releases/download/v${GRYPE_VERSION}"
+fetch "$gurl/$gtgz" "$work/$gtgz"
+fetch "$gurl/$gsums" "$work/$gsums"
+fetch "$gurl/$gsums.sigstore.json" "$work/$gsums.sigstore.json"
+check_sha256 "$(pick GRYPE "$arch")" "$work/$gtgz"
+"$work/cosign" verify-blob \
+  --bundle "$work/$gsums.sigstore.json" \
+  --certificate-identity "https://github.com/anchore/grype/.github/workflows/release.yaml@refs/heads/main" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  "$work/$gsums" >/dev/null
+grep -qx "$(pick GRYPE "$arch")  $gtgz" "$work/$gsums" || { echo "grype: $gtgz is not in the signed checksums" >&2; exit 1; }
+mkdir "$work/grype"
+tar -xzf "$work/$gtgz" -C "$work/grype" grype LICENSE
+{ grep -q '^ *Apache License$' "$work/grype/LICENSE" && grep -q '^ *Version 2\.0, January 2004$' "$work/grype/LICENSE"; } ||
+  { echo "grype: LICENSE is not Apache-2.0" >&2; exit 1; }
+cp "$work/grype/grype" "$out/grype"
+
+chmod 0555 "$out/trivy" "$out/osv-scanner" "$out/grype"
+echo "verified trivy ${TRIVY_VERSION}, osv-scanner ${OSV_VERSION} and grype ${GRYPE_VERSION} (${arch})"

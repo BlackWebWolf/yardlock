@@ -1,0 +1,135 @@
+# Checks
+
+A check scans one quarantined version (`core.Artifact`) and returns a verdict with findings. The scan worker runs the
+checks named in `YARDLOCK_SCANNERS` (chart `config.scan.scanners`), combines their verdicts into one signed verdict
+(`name=status, ...`, ADR 0006) and the policy decides whether the checks that ran are enough (`required_scanners`).
+Every check is described once in a registry (ADR 0012); nothing outside a check's own package names it.
+
+## Built-in checks
+
+| Name | Kinds | Formats | Binary / data | Offline DB |
+|---|---|---|---|---|
+| `integrity` | integrity | all | digests, signatures, provenance | no |
+| `npm-heuristics` | malware | npm | install scripts, obfuscation heuristics | no |
+| `eol` | eol | oci | os-release from the image layers + image env, pinned table `internal/scan/eol/data.json` | no |
+| `trivy` | vulnerability | npm, oci | `trivy` (also reports distro EOL) | yes |
+| `osv` | vulnerability | npm | `osv-scanner` | yes |
+| `grype` | vulnerability | npm, oci | `grype` (also reports distro EOL) | yes |
+| `noop` | none | all | nothing; development only, never satisfies a requirement | no |
+
+Kinds: `integrity`, `vulnerability`, `malware`, `eol`, `license`. A check may have several kinds.
+
+Settings are environment variables `YARDLOCK_<KEY>`; `yardlock env` lists them. Vulnerability checks share
+`YARDLOCK_VULN_CACHE_DIR` (each keeps its database in its own subdirectory) and have `<CHECK>_BINARY`,
+`<CHECK>_FAIL_SEVERITY` (default `critical`) and `<CHECK>_WARN_SEVERITY` (default `high`); `none` disables a threshold.
+`YARDLOCK_GRYPE_DB_MAX_AGE` (default `120h`, `0` = off) refuses a stale grype database.
+
+`yardlock vuln-db update` refreshes the databases of the configured checks that have one (`--scanners` overrides);
+the chart's `vuln-db-update` CronJob runs it with `config.scan.scanners`. Scan workers never download.
+
+## End of life
+
+The `eol` check needs no vulnerability scanner. It reads the image config env (`NODE_VERSION`, `PYTHON_VERSION`, ...)
+and `etc/os-release` (or `usr/lib/os-release`) from the top-most layer that has it, honouring whiteouts, and looks both
+up in the dated endoflife.date table: debian, ubuntu, alpine, rhel/ubi, amazonlinux, and the node, python, ruby, golang
+and eclipse-temurin runtimes. Each product carries its source URL and retrieval date, which appear in the finding.
+Findings are `eol.os` / `eol.runtime`, severity high, verdict `warn`. Trivy and grype report distro EOL too (same
+finding IDs); the policy deduplicates by ID and location. `feeds.<feed>.eol: fail` rejects them.
+
+Refresh the table by hand: take the cycles from `https://endoflife.date/api/<product>.json`, update `data.json` and
+its `retrieved` date, and run `go test ./internal/scan/eol`.
+
+## Policy: requiring kinds or names
+
+```yaml
+required_scanners:
+  oci: [integrity, vulnerability, eol]        # any check of each kind
+  npm: [integrity, {vulnerability: {min: 2}}, malware]
+  terraform: [integrity]
+  raw: [integrity]
+feeds:
+  prod:
+    required_scanners: {oci: [integrity, trivy, eol]}   # an exact name pins the tool
+```
+
+- A token that is a kind means "a trusted verdict from at least `min` (default 1) checks of that kind"; otherwise it
+  must name a check. Kinds win over names, so a check cannot be named like a kind it does not have.
+- Load fails for an unknown name or kind, a check that does not scan the format, `noop`, `min` on a name, or a `min`
+  higher than the number of registered checks of that kind for the format.
+- A check that ran counts only through the signed combined verdict for the pinned digest (F01/F11). Anything missing
+  turns auto-approve into review with rule `scan.required-missing`. Reasons name who satisfied what:
+  `checked: eol=warn, grype=fail, integrity=pass; required: integrity (by integrity), vulnerability (by grype), eol (by eol)`.
+- Stored verdicts and old policies keep working: their names (`trivy`, `osv`, ...) are still check names.
+
+Swapping trivy for grype: set `YARDLOCK_SCANNERS=integrity,npm-heuristics,eol,grype,osv` (local stack:
+`YARDLOCK_LOCAL_SCANNERS`), run `yardlock vuln-db update`, and require kinds rather than `trivy`.
+
+## Adding a built-in check
+
+1. Create a package under `internal/scan/<name>` with a type implementing `core.Scanner` (`Name`, `Applies`, `Scan`).
+   Read the artifact only through `core.Artifact.Open`; never reach the network or the database. For external
+   binaries use the `internal/scan/vuln` helpers (`Run` for the sandboxed subprocess with a clean environment, a
+   private work dir and output limits; `StageNPM`/`StageOCI`; `Finish` for thresholds and the summary).
+2. Export a descriptor:
+
+   ```go
+   var Check = check.Descriptor{
+       Name:     "clamav",
+       Kinds:    []check.Kind{check.KindMalware},
+       Formats:  []core.Format{core.FormatNPM, core.FormatOCI},
+       Settings: []check.Setting{{Key: "CLAMAV_BINARY", Default: "clamscan", Doc: "clamscan binary"}},
+       Binaries: []string{"CLAMAV_BINARY"},             // checked with LookPath when the worker starts
+       Doc:      "ClamAV signatures over every file",
+       New:      func(d check.Deps) (core.Scanner, error) { return New(d.Setting("CLAMAV_BINARY")) },
+       UpdateDB: updateDB,                               // optional: called by `yardlock vuln-db update`
+   }
+   ```
+
+3. Add `clamav.Check` to `descriptors()` in `internal/check/builtin/builtin.go`. That is the only line outside the
+   package: config validation, `yardlock env`, the worker, policy validation, kind resolution and `vuln-db update`
+   all read the registry.
+4. Tests: unit tests with recorded real output under `testdata/`, a fake binary under `testdata/fakebin`, and real
+   binary tests behind the `scanners` build tag.
+5. If the check needs a binary in the scanner image, pin it in `hack/tools.env`, verify sha256 and upstream signature
+   and licence in `hack/fetch-tools.sh` (fail closed, `docs/runbooks/tool-provenance.md`), and copy it in `Dockerfile`.
+6. Document it in the table above and, if it has a database, size `vulnDbUpdate.persistence` in the chart.
+
+## External checks (no code)
+
+`YARDLOCK_CHECKS_FILE` names a YAML file of extra checks that run any command producing SARIF 2.1.0, CycloneDX
+(VEX) JSON or OSV JSON. Load the same file on the gateway, the workers and the scan worker: the policy validates and
+resolves kinds against it. Example: `examples/checks/external.yaml` (grype through the adapter; a test checks its
+results equal the built-in grype check).
+
+- Helm: put the entries in `config.scan.checks`; the chart renders one ConfigMap and mounts it with
+  `YARDLOCK_CHECKS_FILE` on gateway, jobs, scan worker and vuln-DB jobs (docs/deploy/kubernetes.md#checks).
+- Local stack: write `deploy/local/.state/checks.yaml`; when it exists `deploy/local/compose.checks.yaml` mounts it
+  on gateway, jobs and scan. Add the names to `YARDLOCK_LOCAL_SCANNERS` and run `make local-up`.
+
+```yaml
+checks:
+  - name: grype-vex
+    kinds: [vulnerability]
+    formats: [npm, oci]
+    command: /usr/local/bin/grype
+    args: ["-o", "cyclonedx-json", "-q", "{dir}"]   # {dir} {file} {name} {version} {format}
+    output: cyclonedx-vex                           # sarif | cyclonedx-vex | osv
+    timeout: 5m
+    env: [HTTPS_PROXY]                              # allow-list from the worker's environment
+    set_env: {GRYPE_DB_AUTO_UPDATE: "false"}
+    network: false                                  # default: proxies point at a dead port
+    severity: {error: high}                         # tool label -> critical|high|medium|low|info
+    thresholds: {fail: critical, warn: high}
+    exit_codes: [0]                                 # anything else is a scan error (verdict error -> review)
+```
+
+The artifact is staged in a private work dir: npm as the unpacked package (`{dir}`) plus the tarball (`{file}`),
+oci as an OCI layout (`{dir}`). The command runs like trivy: no shell, clean environment (only the allow-listed and
+set variables, never `YARDLOCK_*`, `PATH` fixed), the timeout, capped output, killed with its process group. Suppressed
+SARIF results and CycloneDX analysis states `not_affected`, `false_positive` and `resolved` are dropped. The verdict
+is signed like any other.
+
+**The checks file is trusted configuration.** Whoever can change it chooses what runs inside the scan worker, with
+the scan worker's access (read-only quarantine, the scan signing key in the same container, F16), and can make a check
+that always passes. Keep it in the same review path as the policy and the chart values. `network: false` is only a
+hint to cooperative tools; the scan worker's NetworkPolicy is the real egress control.

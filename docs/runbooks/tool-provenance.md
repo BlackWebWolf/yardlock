@@ -14,6 +14,8 @@ is installed on the host).
 | slsa-verifier | 2.7.1 | sha256 pin | release binary |
 | trivy | 0.77.0 | sha256 pin + `cosign verify-blob --bundle`; identity regexp `^https://github\.com/aquasecurity/trivy/\.github/workflows/[^@/]+\.ya?ml@refs/tags/v0\.77\.0$`, issuer `https://token.actions.githubusercontent.com` | `<asset>.sigstore.json` for every asset (the certificate SAN is `.../workflows/reusable-release.yaml@refs/tags/v0.77.0`, called from `release.yaml`) |
 | osv-scanner | 2.7.1 | sha256 pin + `slsa-verifier verify-artifact --source-uri github.com/google/osv-scanner --source-tag v2.7.1` | `multiple.intoto.jsonl` (SLSA3, slsa-github-generator v2.1.0); no cosign bundle is published |
+| grype | 0.122.1 | sha256 pin + `cosign verify-blob --bundle` of `grype_<v>_checksums.txt`, identity `https://github.com/anchore/grype/.github/workflows/release.yaml@refs/heads/main`, issuer `https://token.actions.githubusercontent.com`; the tarball line must be in the signed file; `LICENSE` must be Apache-2.0 | `grype_<v>_checksums.txt.sigstore.json` (only the checksums file is signed) |
+| Grype DB | not shipped | upstream listing checksum only | downloaded by `vuln-db update` (`grype db update`); not part of the signed vuln-db artifact |
 | terraform | 1.14.6 | `SHA256SUMS` GPG-verified against fingerprint `C874 011F 0AB4 0511 0D02 1055 3436 5D94 72D7 468F`, zip hashed against it | `SHA256SUMS`, `SHA256SUMS.sig` on releases.hashicorp.com |
 | Trivy DB (`trivy-db:2`) | by digest | none available | upstream publishes no signature or referrers; digest recorded in the vuln-db artifact |
 | Trivy Java DB | not shipped | none available | unsigned, same as above |

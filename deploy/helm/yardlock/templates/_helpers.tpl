@@ -85,6 +85,7 @@ seccompProfile:
 {{- define "yardlock.appPodAnnotations" -}}
 {{- $a := deepCopy (.extra | default dict) -}}
 {{- with .ctx.Values.config.feeds }}{{ $_ := set $a "checksum/feeds" (toYaml . | sha256sum) }}{{ end -}}
+{{- with .ctx.Values.config.scan.checks }}{{ $_ := set $a "checksum/checks" (toYaml . | sha256sum) }}{{ end -}}
 {{- with $a }}
 annotations: {{- toYaml . | nindent 2 }}
 {{- end }}
@@ -140,6 +141,7 @@ annotations: {{- toYaml . | nindent 2 }}
 {{- if .Values.config.feeds }}
 - {name: YARDLOCK_FEEDS_FILE, value: /etc/yardlock/feeds/feeds.yaml}
 {{- end }}
+{{- include "yardlock.checksEnv" . }}
 {{- if .Values.files.rawArtifacts.name }}
 - {name: YARDLOCK_RAW_ARTIFACTS_FILE, value: /etc/yardlock/raw/artifacts.json}
 {{- end }}
@@ -154,8 +156,29 @@ annotations: {{- toYaml . | nindent 2 }}
 {{- end }}
 {{- end -}}
 
+{{/* external checks (config.scan.checks): one file for every role, so policy and scan worker agree */}}
+{{- define "yardlock.checksEnv" -}}
+{{- if .Values.config.scan.checks }}
+- {name: YARDLOCK_CHECKS_FILE, value: /etc/yardlock/checks/checks.yaml}
+{{- end }}
+{{- end -}}
+
+{{- define "yardlock.checksVolumeMount" -}}
+{{- if .Values.config.scan.checks }}
+- {name: checks, mountPath: /etc/yardlock/checks, readOnly: true}
+{{- end }}
+{{- end -}}
+
+{{- define "yardlock.checksVolume" -}}
+{{- if .Values.config.scan.checks }}
+- name: checks
+  configMap: {name: {{ include "yardlock.fullname" . }}-checks, items: [{key: checks.yaml, path: checks.yaml}]}
+{{- end }}
+{{- end -}}
+
 {{- define "yardlock.appVolumeMounts" -}}
 - {name: policy, mountPath: /etc/yardlock/policy, readOnly: true}
+{{- include "yardlock.checksVolumeMount" . }}
 {{- if .Values.config.feeds }}
 - {name: feeds, mountPath: /etc/yardlock/feeds, readOnly: true}
 {{- end }}
@@ -195,6 +218,7 @@ annotations: {{- toYaml . | nindent 2 }}
   configMap:
     name: {{ .Values.policy.configMap.name }}
     items: [{key: {{ .Values.policy.configMap.key }}, path: policy.yaml}]
+{{- include "yardlock.checksVolume" . }}
 {{- if .Values.config.feeds }}
 - name: feeds
   configMap: {name: {{ include "yardlock.fullname" . }}-feeds, items: [{key: feeds.yaml, path: feeds.yaml}]}
@@ -217,6 +241,9 @@ annotations: {{- toYaml . | nindent 2 }}
 {{- define "yardlock.vulnDbUpdatePod" -}}
 metadata:
   labels: {{- include "yardlock.selector" (dict "ctx" . "component" "vuln-db-update") | nindent 4 }}
+  {{- with .Values.config.scan.checks }}
+  annotations: {checksum/checks: {{ toYaml . | sha256sum }}}
+  {{- end }}
 spec:
   restartPolicy: Never
   automountServiceAccountToken: false
@@ -232,12 +259,16 @@ spec:
       args: {{- toYaml .Values.vulnDbUpdate.args | nindent 8 }}
       env:
         - {name: TMPDIR, value: /tmp}
+        - {name: YARDLOCK_SCANNERS, value: {{ join "," .Values.config.scan.scanners | quote }}}
+        {{- include "yardlock.checksEnv" . | nindent 8 }}
       securityContext: {{- include "yardlock.containerSecurityContext" . | nindent 8 }}
       resources: {{- toYaml .Values.vulnDbUpdate.resources | nindent 8 }}
       volumeMounts:
         - {name: tmp, mountPath: /tmp}
         - {name: vuln-db, mountPath: /var/cache/yardlock/vuln}
+        {{- include "yardlock.checksVolumeMount" . | nindent 8 }}
   volumes:
+    {{- include "yardlock.checksVolume" . | nindent 4 }}
     - name: tmp
       emptyDir: {sizeLimit: {{ index .Values.vulnDbUpdate.resources.limits "ephemeral-storage" | default "3Gi" }}}
     - name: vuln-db

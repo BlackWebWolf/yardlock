@@ -56,9 +56,19 @@ func withRequired(e *Engine, f core.Format, feed string, scans []core.ScanVerdic
 		return scans
 	}
 	out := slices.Clone(scans)
-	for _, s := range e.RequiredScanners(f, feed) {
-		if !slices.ContainsFunc(out, func(v core.ScanVerdict) bool { return v.Scanner == s }) {
-			out = append(out, pass(s))
+	for _, q := range e.Requirements(f, feed) {
+		ran := core.ScannerStatuses(out)
+		if q.met(q.SatisfiedBy(e.Checks(), ran)) {
+			continue
+		}
+		names := []string{q.Name}
+		if q.Name == "" {
+			names = e.Checks().Providers(q.Kind, f)[:q.Min]
+		}
+		for _, s := range names {
+			if _, ok := ran[s]; !ok {
+				out = append(out, pass(s))
+			}
 		}
 	}
 	return out
@@ -481,15 +491,21 @@ func evalOne(t *testing.T, e *Engine) core.Outcome {
 	return o
 }
 
+// writeAtomic replaces p by rename, like a ConfigMap symlink swap, so Run never sees a half-written file.
+func writeAtomic(t *testing.T, p, s string) {
+	t.Helper()
+	tmp := p + ".tmp"
+	if err := os.WriteFile(tmp, []byte(s), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, p); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestHotReloadSwapAndBrokenFileKeepsRules(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "p.yaml")
-	write := func(s string) {
-		t.Helper()
-		if err := os.WriteFile(p, []byte(s), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write(policyA)
+	writeAtomic(t, p, policyA)
 	var reloads, failures atomic.Int32
 	e, err := Open(p, Options{PollInterval: 10 * time.Millisecond, OnReload: func(err error) {
 		reloads.Add(1)
@@ -507,11 +523,14 @@ func TestHotReloadSwapAndBrokenFileKeepsRules(t *testing.T) {
 	if id := evalOne(t, e).RuleIDs[0]; id != "a" {
 		t.Fatalf("initial rule %s", id)
 	}
-	write(policyB)
+	writeAtomic(t, p, policyB)
 	waitFor(t, func() bool { return evalOne(t, e).RuleIDs[0] == "b" })
+	if failures.Load() != 0 {
+		t.Fatalf("%d failed reloads before the broken file", failures.Load())
+	}
 
-	write("rules: [oops\n")
-	waitFor(t, func() bool { return failures.Load() >= 1 })
+	writeAtomic(t, p, "rules: [oops\n")
+	waitFor(t, func() bool { return failures.Load() == 1 })
 	if id := evalOne(t, e).RuleIDs[0]; id != "b" {
 		t.Fatalf("broken file replaced rules: %s", id)
 	}
@@ -521,8 +540,62 @@ func TestHotReloadSwapAndBrokenFileKeepsRules(t *testing.T) {
 		t.Fatal("unchanged broken file is retried every tick")
 	}
 
-	write(policyA)
+	writeAtomic(t, p, policyA)
 	waitFor(t, func() bool { return evalOne(t, e).RuleIDs[0] == "a" })
+}
+
+// An in-place write can be read half done, and a truncated policy may still compile: a change is loaded only once
+// two polls read the same bytes.
+func TestPollLoadsOnlyStableContent(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "p.yaml")
+	write := func(s string) {
+		t.Helper()
+		if err := os.WriteFile(p, []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(policyA)
+	var errs []error
+	e, err := Open(p, Options{OnReload: func(err error) { errs = append(errs, err) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.poll(nil) != nil {
+		t.Fatal("unchanged file is pending")
+	}
+
+	truncated := requiredAll + "rules: []\ndefault: {action: auto-approve}\n"
+	if _, cerr := CompileFile([]byte(truncated)); cerr != nil {
+		t.Fatalf("the half-written policy must compile for this test: %v", cerr)
+	}
+	write(truncated)
+	pending := e.poll(nil)
+	write(policyB)
+	pending = e.poll(pending)
+	if pending == nil || evalOne(t, e).RuleIDs[0] != "a" || len(errs) != 1 {
+		t.Fatalf("half-written file loaded: rule %v, reloads %d", evalOne(t, e).RuleIDs, len(errs))
+	}
+	if pending = e.poll(pending); pending != nil || evalOne(t, e).RuleIDs[0] != "b" || len(errs) != 2 || errs[1] != nil {
+		t.Fatalf("stable file not loaded: rule %v, reloads %v", evalOne(t, e).RuleIDs, errs)
+	}
+
+	write("")
+	pending = e.poll(nil)
+	write("rules: [oops\n")
+	if pending = e.poll(e.poll(pending)); pending != nil || len(errs) != 3 || errs[2] == nil ||
+		strings.Contains(errs[2].Error(), "empty policy file") || evalOne(t, e).RuleIDs[0] != "b" {
+		t.Fatalf("broken file: rule %v, reloads %v", evalOne(t, e).RuleIDs, errs)
+	}
+	if e.poll(e.poll(nil)) != nil || len(errs) != 3 {
+		t.Fatalf("unchanged broken file retried: %v", errs)
+	}
+
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	if e.poll(nil) != nil || len(errs) != 4 || errs[3] == nil || evalOne(t, e).RuleIDs[0] != "b" {
+		t.Fatalf("deleted file: rule %v, reloads %v", evalOne(t, e).RuleIDs, errs)
+	}
 }
 
 func TestBrokenInitialFileFails(t *testing.T) {

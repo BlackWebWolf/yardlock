@@ -243,7 +243,7 @@ func openPolicy(d *Deps) (*policy.Engine, error) {
 		return nil, err
 	}
 	e, err := policy.Open(d.Config.PolicyFile, policy.Options{
-		Logger: d.Log, PollInterval: d.Config.PolicyPollInterval, VerifyScan: verifier(trusted),
+		Logger: d.Log, PollInterval: d.Config.PolicyPollInterval, VerifyScan: verifier(trusted), Checks: d.Config.Registry(),
 		Baseline: func(ctx context.Context, feed core.Feed, ref core.PackageRef) ([]string, error) {
 			pkg, err := d.Catalog.GetPackage(ctx, ref)
 			if isNotFound(err) {

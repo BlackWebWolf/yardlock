@@ -8,9 +8,64 @@ import (
 	"slices"
 	"time"
 
+	"github.com/BlackWebWolf/yardlock/internal/check"
 	"github.com/BlackWebWolf/yardlock/internal/core"
 	"github.com/BlackWebWolf/yardlock/internal/scan/eol"
 )
+
+var TrivyCheck = check.Descriptor{
+	Name:     "trivy",
+	Kinds:    []check.Kind{check.KindVulnerability},
+	Formats:  []core.Format{core.FormatNPM, core.FormatOCI},
+	Settings: Settings("TRIVY", "trivy"),
+	Binaries: []string{"TRIVY_BINARY"},
+	Doc:      "Trivy offline vulnerability scan; also reports an end-of-life OS (eol.os) and image runtime (eol.runtime)",
+	New: func(d check.Deps) (core.Scanner, error) {
+		c, err := ConfigFrom(d, "TRIVY")
+		if err != nil {
+			return nil, err
+		}
+		return NewTrivy(c)
+	},
+	UpdateDB: func(ctx context.Context, d check.Deps) error {
+		c, err := ConfigFrom(d, "TRIVY")
+		if err != nil {
+			return err
+		}
+		t, err := NewTrivy(c)
+		if err != nil {
+			return err
+		}
+		return t.UpdateDB(ctx)
+	},
+}
+
+var OSVCheck = check.Descriptor{
+	Name:     "osv",
+	Kinds:    []check.Kind{check.KindVulnerability},
+	Formats:  []core.Format{core.FormatNPM},
+	Settings: Settings("OSV", "osv-scanner"),
+	Binaries: []string{"OSV_BINARY"},
+	Doc:      "OSV-Scanner offline scan of the npm package itself",
+	New: func(d check.Deps) (core.Scanner, error) {
+		c, err := ConfigFrom(d, "OSV")
+		if err != nil {
+			return nil, err
+		}
+		return NewOSV(c)
+	},
+	UpdateDB: func(ctx context.Context, d check.Deps) error {
+		c, err := ConfigFrom(d, "OSV")
+		if err != nil {
+			return err
+		}
+		o, err := NewOSV(c)
+		if err != nil {
+			return err
+		}
+		return o.UpdateDB(ctx)
+	},
+}
 
 // Trivy flags and OSV-Scanner flags live here only. The memory cache backend keeps trivy from opening
 // <cache>/fanal/fanal.db for writing, so the database may be mounted read-only.
@@ -29,11 +84,11 @@ func osvDownloadArgs(dir string) []string {
 
 const osvCacheEnv = "OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY"
 
-func workDir(tmp string) (string, error) {
+func WorkDir(tmp string) (string, error) {
 	return os.MkdirTemp(tmp, "yardlock-vuln-")
 }
 
-func finish(name string, cfg Config, start time.Time, fs []core.Finding) core.ScanVerdict {
+func Finish(name string, cfg Config, start time.Time, fs []core.Finding) core.ScanVerdict {
 	st := cfg.Thresholds.Status(fs)
 	if st == core.VerdictPass && slices.ContainsFunc(fs, eol.Is) {
 		st = core.VerdictWarn
@@ -42,7 +97,7 @@ func finish(name string, cfg Config, start time.Time, fs []core.Finding) core.Sc
 		Scanner:    name,
 		Status:     st,
 		Findings:   fs,
-		Summary:    summarize(name, fs),
+		Summary:    Summarize(name, fs),
 		StartedAt:  start,
 		FinishedAt: time.Now(),
 	}
@@ -51,7 +106,7 @@ func finish(name string, cfg Config, start time.Time, fs []core.Finding) core.Sc
 type Trivy struct{ cfg Config }
 
 func NewTrivy(cfg Config) (*Trivy, error) {
-	c, err := cfg.withDefaults("trivy")
+	c, err := cfg.WithDefaults("trivy")
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +121,7 @@ func (t *Trivy) Scan(ctx context.Context, a core.Artifact) (core.ScanVerdict, er
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, t.cfg.Timeout)
 	defer cancel()
-	wd, err := workDir(t.cfg.TempDir)
+	wd, err := WorkDir(t.cfg.TempDir)
 	if err != nil {
 		return core.ScanVerdict{}, err
 	}
@@ -75,59 +130,59 @@ func (t *Trivy) Scan(ctx context.Context, a core.Artifact) (core.ScanVerdict, er
 	args := append([]string{}, trivyFlags(t.cfg.CacheDir)...)
 	switch a.Version.Ref.Format {
 	case core.FormatNPM:
-		if err := stageNPM(ctx, a, wd, t.cfg.MaxUnpackBytes); err != nil {
+		if err := StageNPM(ctx, a, wd, t.cfg.MaxUnpackBytes); err != nil {
 			return core.ScanVerdict{}, err
 		}
 		args = append([]string{"fs"}, append(args, wd)...)
 	case core.FormatOCI:
 		img := filepath.Join(wd, "image")
-		if err := stageOCI(ctx, a, img); err != nil {
+		if err := StageOCI(ctx, a, img); err != nil {
 			return core.ScanVerdict{}, err
 		}
 		args = append([]string{"image"}, append(args, "--input", img)...)
 	default:
 		return core.ScanVerdict{}, fmt.Errorf("%w: trivy does not scan %s", core.ErrInvalid, a.Version.Ref.Format)
 	}
-	r, err := run(ctx, t.cfg.Binary, args, cleanEnv(wd), wd, t.cfg.MaxOutput)
+	r, err := Run(ctx, t.cfg.Binary, args, CleanEnv(wd), wd, t.cfg.MaxOutput)
 	if err != nil {
 		return core.ScanVerdict{}, err
 	}
-	if r.exit != 0 {
-		return core.ScanVerdict{}, exitError("trivy", r)
+	if r.Exit != 0 {
+		return core.ScanVerdict{}, ExitError("trivy", r)
 	}
-	fs, err := parseTrivy(r.stdout)
+	fs, err := parseTrivy(r.Stdout)
 	if err != nil {
 		return core.ScanVerdict{}, err
 	}
 	for i := range fs {
-		fs[i].Location = relTo(wd, fs[i].Location)
+		fs[i].Location = RelTo(wd, fs[i].Location)
 	}
 	if a.Version.Ref.Format == core.FormatOCI {
-		eolFs, err := trivyEOL(r.stdout, a.Version.Ref.Name, time.Now())
+		eolFs, err := trivyEOL(r.Stdout, a.Version.Ref.Name, time.Now())
 		if err != nil {
 			return core.ScanVerdict{}, err
 		}
 		fs = append(eolFs, fs...)
 	}
-	return finish("trivy", t.cfg, start, fs), nil
+	return Finish("trivy", t.cfg, start, fs), nil
 }
 
 // UpdateDB refreshes the offline database; it is the only call that uses the network.
 func (t *Trivy) UpdateDB(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, t.cfg.Timeout)
 	defer cancel()
-	wd, err := workDir(t.cfg.TempDir)
+	wd, err := WorkDir(t.cfg.TempDir)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = os.RemoveAll(wd) }()
-	r, err := run(ctx, t.cfg.Binary, []string{"image", "--download-db-only", "--quiet", "--disable-telemetry", "--cache-dir", t.cfg.CacheDir},
-		append(cleanEnv(wd), "SSL_CERT_DIR=/etc/ssl/certs"), wd, t.cfg.MaxOutput)
+	r, err := Run(ctx, t.cfg.Binary, []string{"image", "--download-db-only", "--quiet", "--disable-telemetry", "--cache-dir", t.cfg.CacheDir},
+		append(CleanEnv(wd), "SSL_CERT_DIR=/etc/ssl/certs"), wd, t.cfg.MaxOutput)
 	if err != nil {
 		return err
 	}
-	if r.exit != 0 {
-		return exitError("trivy db update", r)
+	if r.Exit != 0 {
+		return ExitError("trivy db update", r)
 	}
 	return nil
 }
@@ -135,7 +190,7 @@ func (t *Trivy) UpdateDB(ctx context.Context) error {
 type OSV struct{ cfg Config }
 
 func NewOSV(cfg Config) (*OSV, error) {
-	c, err := cfg.withDefaults("osv-scanner")
+	c, err := cfg.WithDefaults("osv-scanner")
 	if err != nil {
 		return nil, err
 	}
@@ -150,7 +205,7 @@ func (o *OSV) Scan(ctx context.Context, a core.Artifact) (core.ScanVerdict, erro
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, o.cfg.Timeout)
 	defer cancel()
-	wd, err := workDir(o.cfg.TempDir)
+	wd, err := WorkDir(o.cfg.TempDir)
 	if err != nil {
 		return core.ScanVerdict{}, err
 	}
@@ -158,54 +213,54 @@ func (o *OSV) Scan(ctx context.Context, a core.Artifact) (core.ScanVerdict, erro
 	if a.Version.Ref.Format != core.FormatNPM {
 		return core.ScanVerdict{}, fmt.Errorf("%w: osv does not scan %s", core.ErrInvalid, a.Version.Ref.Format)
 	}
-	if err := stageNPM(ctx, a, wd, o.cfg.MaxUnpackBytes); err != nil {
+	if err := StageNPM(ctx, a, wd, o.cfg.MaxUnpackBytes); err != nil {
 		return core.ScanVerdict{}, err
 	}
-	r, err := run(ctx, o.cfg.Binary, osvScanArgs(wd), cleanEnv(wd, osvCacheEnv+"="+o.cfg.CacheDir), wd, o.cfg.MaxOutput)
+	r, err := Run(ctx, o.cfg.Binary, osvScanArgs(wd), CleanEnv(wd, osvCacheEnv+"="+o.cfg.CacheDir), wd, o.cfg.MaxOutput)
 	if err != nil {
 		return core.ScanVerdict{}, err
 	}
 	// osv-scanner exits 1 when it found vulnerabilities; other codes are failures.
-	if r.exit != 0 && r.exit != 1 {
-		return core.ScanVerdict{}, exitError("osv-scanner", r)
+	if r.Exit != 0 && r.Exit != 1 {
+		return core.ScanVerdict{}, ExitError("osv-scanner", r)
 	}
-	fs, err := parseOSV(r.stdout)
+	fs, err := ParseOSV(r.Stdout)
 	if err != nil {
 		return core.ScanVerdict{}, err
 	}
-	if r.exit == 1 && len(fs) == 0 {
-		return core.ScanVerdict{}, exitError("osv-scanner", r)
+	if r.Exit == 1 && len(fs) == 0 {
+		return core.ScanVerdict{}, ExitError("osv-scanner", r)
 	}
 	for i := range fs {
-		fs[i].Location = relTo(wd, fs[i].Location)
+		fs[i].Location = RelTo(wd, fs[i].Location)
 	}
-	return finish("osv", o.cfg, start, fs), nil
+	return Finish("osv", o.cfg, start, fs), nil
 }
 
 // UpdateDB downloads the npm advisory database by scanning a stub lockfile online.
 func (o *OSV) UpdateDB(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, o.cfg.Timeout)
 	defer cancel()
-	wd, err := workDir(o.cfg.TempDir)
+	wd, err := WorkDir(o.cfg.TempDir)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = os.RemoveAll(wd) }()
-	if err := writeSelfLock(wd, "yardlock-db-refresh", "0.0.0"); err != nil {
+	if err := WriteSelfLock(wd, "yardlock-db-refresh", "0.0.0"); err != nil {
 		return err
 	}
-	r, err := run(ctx, o.cfg.Binary, osvDownloadArgs(wd),
-		append(cleanEnv(wd, osvCacheEnv+"="+o.cfg.CacheDir), "SSL_CERT_DIR=/etc/ssl/certs"), wd, o.cfg.MaxOutput)
+	r, err := Run(ctx, o.cfg.Binary, osvDownloadArgs(wd),
+		append(CleanEnv(wd, osvCacheEnv+"="+o.cfg.CacheDir), "SSL_CERT_DIR=/etc/ssl/certs"), wd, o.cfg.MaxOutput)
 	if err != nil {
 		return err
 	}
-	if r.exit != 0 && r.exit != 1 {
-		return exitError("osv-scanner db update", r)
+	if r.Exit != 0 && r.Exit != 1 {
+		return ExitError("osv-scanner db update", r)
 	}
 	return nil
 }
 
-func relTo(base, p string) string {
+func RelTo(base, p string) string {
 	if rel, err := filepath.Rel(base, p); err == nil && filepath.IsLocal(rel) {
 		return rel
 	}

@@ -1,0 +1,433 @@
+{
+  "version": "2.1.0",
+  "$schema": "https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "grype",
+          "version": "0.122.1",
+          "informationUri": "https://github.com/anchore/grype",
+          "rules": [
+            {
+              "id": "GHSA-35jh-r3h4-6jhm-lodash",
+              "name": "JavascriptMatcherExactDirectMatch",
+              "shortDescription": {
+                "text": "GHSA-35jh-r3h4-6jhm high vulnerability for lodash package"
+              },
+              "fullDescription": {
+                "text": "Command Injection in lodash"
+              },
+              "helpUri": "https://github.com/advisories/GHSA-35jh-r3h4-6jhm",
+              "help": {
+                "text": "Vulnerability GHSA-35jh-r3h4-6jhm\nSeverity: high\nPackage: lodash\nVersion: 4.17.4\nFix Version: 4.17.21\nType: npm\nLocation: /self/package-lock.json\nData Namespace: github:language:javascript\nLink: [GHSA-35jh-r3h4-6jhm](https://github.com/advisories/GHSA-35jh-r3h4-6jhm)",
+                "markdown": "**Vulnerability GHSA-35jh-r3h4-6jhm**\n| Severity | Package | Version | Fix Version | Type | Location | Data Namespace | Link |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n| high  | lodash  | 4.17.4  | 4.17.21  | npm  | /self/package-lock.json  | github:language:javascript  | [GHSA-35jh-r3h4-6jhm](https://github.com/advisories/GHSA-35jh-r3h4-6jhm)  |\n"
+              },
+              "properties": {
+                "purls": [
+                  "pkg:npm/lodash@4.17.4"
+                ],
+                "security-severity": "7.2"
+              }
+            },
+            {
+              "id": "GHSA-jf85-cpcp-j695-lodash",
+              "name": "JavascriptMatcherExactDirectMatch",
+              "shortDescription": {
+                "text": "GHSA-jf85-cpcp-j695 critical vulnerability for lodash package"
+              },
+              "fullDescription": {
+                "text": "Prototype Pollution in lodash"
+              },
+              "helpUri": "https://github.com/advisories/GHSA-jf85-cpcp-j695",
+              "help": {
+                "text": "Vulnerability GHSA-jf85-cpcp-j695\nSeverity: critical\nPackage: lodash\nVersion: 4.17.4\nFix Version: 4.17.12\nType: npm\nLocation: /self/package-lock.json\nData Namespace: github:language:javascript\nLink: [GHSA-jf85-cpcp-j695](https://github.com/advisories/GHSA-jf85-cpcp-j695)",
+                "markdown": "**Vulnerability GHSA-jf85-cpcp-j695**\n| Severity | Package | Version | Fix Version | Type | Location | Data Namespace | Link |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n| critical  | lodash  | 4.17.4  | 4.17.12  | npm  | /self/package-lock.json  | github:language:javascript  | [GHSA-jf85-cpcp-j695](https://github.com/advisories/GHSA-jf85-cpcp-j695)  |\n"
+              },
+              "properties": {
+                "purls": [
+                  "pkg:npm/lodash@4.17.4"
+                ],
+                "security-severity": "9.1"
+              }
+            },
+            {
+              "id": "GHSA-p6mc-m468-83gw-lodash",
+              "name": "JavascriptMatcherExactDirectMatch",
+              "shortDescription": {
+                "text": "GHSA-p6mc-m468-83gw high vulnerability for lodash package"
+              },
+              "fullDescription": {
+                "text": "Prototype Pollution in lodash"
+              },
+              "helpUri": "https://github.com/advisories/GHSA-p6mc-m468-83gw",
+              "help": {
+                "text": "Vulnerability GHSA-p6mc-m468-83gw\nSeverity: high\nPackage: lodash\nVersion: 4.17.4\nFix Version: 4.17.19\nType: npm\nLocation: /self/package-lock.json\nData Namespace: github:language:javascript\nLink: [GHSA-p6mc-m468-83gw](https://github.com/advisories/GHSA-p6mc-m468-83gw)",
+                "markdown": "**Vulnerability GHSA-p6mc-m468-83gw**\n| Severity | Package | Version | Fix Version | Type | Location | Data Namespace | Link |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n| high  | lodash  | 4.17.4  | 4.17.19  | npm  | /self/package-lock.json  | github:language:javascript  | [GHSA-p6mc-m468-83gw](https://github.com/advisories/GHSA-p6mc-m468-83gw)  |\n"
+              },
+              "properties": {
+                "purls": [
+                  "pkg:npm/lodash@4.17.4"
+                ],
+                "security-severity": "7.4"
+              }
+            },
+            {
+              "id": "GHSA-29mw-wpgm-hmr9-lodash",
+              "name": "JavascriptMatcherExactDirectMatch",
+              "shortDescription": {
+                "text": "GHSA-29mw-wpgm-hmr9 medium vulnerability for lodash package"
+              },
+              "fullDescription": {
+                "text": "Regular Expression Denial of Service (ReDoS) in lodash"
+              },
+              "helpUri": "https://github.com/advisories/GHSA-29mw-wpgm-hmr9",
+              "help": {
+                "text": "Vulnerability GHSA-29mw-wpgm-hmr9\nSeverity: medium\nPackage: lodash\nVersion: 4.17.4\nFix Version: 4.17.21\nType: npm\nLocation: /self/package-lock.json\nData Namespace: github:language:javascript\nLink: [GHSA-29mw-wpgm-hmr9](https://github.com/advisories/GHSA-29mw-wpgm-hmr9)",
+                "markdown": "**Vulnerability GHSA-29mw-wpgm-hmr9**\n| Severity | Package | Version | Fix Version | Type | Location | Data Namespace | Link |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n| medium  | lodash  | 4.17.4  | 4.17.21  | npm  | /self/package-lock.json  | github:language:javascript  | [GHSA-29mw-wpgm-hmr9](https://github.com/advisories/GHSA-29mw-wpgm-hmr9)  |\n"
+              },
+              "properties": {
+                "purls": [
+                  "pkg:npm/lodash@4.17.4"
+                ],
+                "security-severity": "5.3"
+              }
+            },
+            {
+              "id": "GHSA-x5rq-j2xg-h7qm-lodash",
+              "name": "JavascriptMatcherExactDirectMatch",
+              "shortDescription": {
+                "text": "GHSA-x5rq-j2xg-h7qm medium vulnerability for lodash package"
+              },
+              "fullDescription": {
+                "text": "Regular Expression Denial of Service (ReDoS) in lodash"
+              },
+              "helpUri": "https://github.com/advisories/GHSA-x5rq-j2xg-h7qm",
+              "help": {
+                "text": "Vulnerability GHSA-x5rq-j2xg-h7qm\nSeverity: medium\nPackage: lodash\nVersion: 4.17.4\nFix Version: 4.17.11\nType: npm\nLocation: /self/package-lock.json\nData Namespace: github:language:javascript\nLink: [GHSA-x5rq-j2xg-h7qm](https://github.com/advisories/GHSA-x5rq-j2xg-h7qm)",
+                "markdown": "**Vulnerability GHSA-x5rq-j2xg-h7qm**\n| Severity | Package | Version | Fix Version | Type | Location | Data Namespace | Link |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n| medium  | lodash  | 4.17.4  | 4.17.11  | npm  | /self/package-lock.json  | github:language:javascript  | [GHSA-x5rq-j2xg-h7qm](https://github.com/advisories/GHSA-x5rq-j2xg-h7qm)  |\n"
+              },
+              "properties": {
+                "purls": [
+                  "pkg:npm/lodash@4.17.4"
+                ],
+                "security-severity": "6.5"
+              }
+            },
+            {
+              "id": "GHSA-fvqr-27wr-82fm-lodash",
+              "name": "JavascriptMatcherExactDirectMatch",
+              "shortDescription": {
+                "text": "GHSA-fvqr-27wr-82fm medium vulnerability for lodash package"
+              },
+              "fullDescription": {
+                "text": "Prototype Pollution in lodash"
+              },
+              "helpUri": "https://github.com/advisories/GHSA-fvqr-27wr-82fm",
+              "help": {
+                "text": "Vulnerability GHSA-fvqr-27wr-82fm\nSeverity: medium\nPackage: lodash\nVersion: 4.17.4\nFix Version: 4.17.5\nType: npm\nLocation: /self/package-lock.json\nData Namespace: github:language:javascript\nLink: [GHSA-fvqr-27wr-82fm](https://github.com/advisories/GHSA-fvqr-27wr-82fm)",
+                "markdown": "**Vulnerability GHSA-fvqr-27wr-82fm**\n| Severity | Package | Version | Fix Version | Type | Location | Data Namespace | Link |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n| medium  | lodash  | 4.17.4  | 4.17.5  | npm  | /self/package-lock.json  | github:language:javascript  | [GHSA-fvqr-27wr-82fm](https://github.com/advisories/GHSA-fvqr-27wr-82fm)  |\n"
+              },
+              "properties": {
+                "purls": [
+                  "pkg:npm/lodash@4.17.4"
+                ],
+                "security-severity": "6.5"
+              }
+            },
+            {
+              "id": "GHSA-r5fr-rjxr-66jc-lodash",
+              "name": "JavascriptMatcherExactDirectMatch",
+              "shortDescription": {
+                "text": "GHSA-r5fr-rjxr-66jc high vulnerability for lodash package"
+              },
+              "fullDescription": {
+                "text": "lodash vulnerable to Code Injection via `_.template` imports key names"
+              },
+              "helpUri": "https://github.com/advisories/GHSA-r5fr-rjxr-66jc",
+              "help": {
+                "text": "Vulnerability GHSA-r5fr-rjxr-66jc\nSeverity: high\nPackage: lodash\nVersion: 4.17.4\nFix Version: 4.18.0\nType: npm\nLocation: /self/package-lock.json\nData Namespace: github:language:javascript\nLink: [GHSA-r5fr-rjxr-66jc](https://github.com/advisories/GHSA-r5fr-rjxr-66jc)",
+                "markdown": "**Vulnerability GHSA-r5fr-rjxr-66jc**\n| Severity | Package | Version | Fix Version | Type | Location | Data Namespace | Link |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n| high  | lodash  | 4.17.4  | 4.18.0  | npm  | /self/package-lock.json  | github:language:javascript  | [GHSA-r5fr-rjxr-66jc](https://github.com/advisories/GHSA-r5fr-rjxr-66jc)  |\n"
+              },
+              "properties": {
+                "purls": [
+                  "pkg:npm/lodash@4.17.4"
+                ],
+                "security-severity": "8.1"
+              }
+            },
+            {
+              "id": "GHSA-4xc9-xhrj-v574-lodash",
+              "name": "JavascriptMatcherExactDirectMatch",
+              "shortDescription": {
+                "text": "GHSA-4xc9-xhrj-v574 high vulnerability for lodash package"
+              },
+              "fullDescription": {
+                "text": "Prototype Pollution in lodash"
+              },
+              "helpUri": "https://github.com/advisories/GHSA-4xc9-xhrj-v574",
+              "help": {
+                "text": "Vulnerability GHSA-4xc9-xhrj-v574\nSeverity: high\nPackage: lodash\nVersion: 4.17.4\nFix Version: 4.17.11\nType: npm\nLocation: /self/package-lock.json\nData Namespace: github:language:javascript\nLink: [GHSA-4xc9-xhrj-v574](https://github.com/advisories/GHSA-4xc9-xhrj-v574)",
+                "markdown": "**Vulnerability GHSA-4xc9-xhrj-v574**\n| Severity | Package | Version | Fix Version | Type | Location | Data Namespace | Link |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n| high  | lodash  | 4.17.4  | 4.17.11  | npm  | /self/package-lock.json  | github:language:javascript  | [GHSA-4xc9-xhrj-v574](https://github.com/advisories/GHSA-4xc9-xhrj-v574)  |\n"
+              },
+              "properties": {
+                "purls": [
+                  "pkg:npm/lodash@4.17.4"
+                ],
+                "security-severity": "6.8"
+              }
+            },
+            {
+              "id": "GHSA-xxjr-mmjv-4gpg-lodash",
+              "name": "JavascriptMatcherExactDirectMatch",
+              "shortDescription": {
+                "text": "GHSA-xxjr-mmjv-4gpg medium vulnerability for lodash package"
+              },
+              "fullDescription": {
+                "text": "Lodash has Prototype Pollution Vulnerability in `_.unset`, `_.omit`, and `_.pullAt` functions"
+              },
+              "helpUri": "https://github.com/advisories/GHSA-xxjr-mmjv-4gpg",
+              "help": {
+                "text": "Vulnerability GHSA-xxjr-mmjv-4gpg\nSeverity: medium\nPackage: lodash\nVersion: 4.17.4\nFix Version: 4.17.23\nType: npm\nLocation: /self/package-lock.json\nData Namespace: github:language:javascript\nLink: [GHSA-xxjr-mmjv-4gpg](https://github.com/advisories/GHSA-xxjr-mmjv-4gpg)",
+                "markdown": "**Vulnerability GHSA-xxjr-mmjv-4gpg**\n| Severity | Package | Version | Fix Version | Type | Location | Data Namespace | Link |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n| medium  | lodash  | 4.17.4  | 4.17.23  | npm  | /self/package-lock.json  | github:language:javascript  | [GHSA-xxjr-mmjv-4gpg](https://github.com/advisories/GHSA-xxjr-mmjv-4gpg)  |\n"
+              },
+              "properties": {
+                "purls": [
+                  "pkg:npm/lodash@4.17.4"
+                ],
+                "security-severity": "6.9"
+              }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "GHSA-35jh-r3h4-6jhm-lodash",
+          "level": "error",
+          "message": {
+            "text": "A high vulnerability in npm package: lodash, version 4.17.4 was found at: /self/package-lock.json"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "/self/package-lock.json"
+                },
+                "region": {
+                  "startLine": 1,
+                  "startColumn": 1,
+                  "endLine": 1,
+                  "endColumn": 1
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "e8e5a52304f5eb541924139c30bc2d00c2a3b60de9480e607e92a562a0b69439:1"
+          }
+        },
+        {
+          "ruleId": "GHSA-jf85-cpcp-j695-lodash",
+          "level": "error",
+          "message": {
+            "text": "A critical vulnerability in npm package: lodash, version 4.17.4 was found at: /self/package-lock.json"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "/self/package-lock.json"
+                },
+                "region": {
+                  "startLine": 1,
+                  "startColumn": 1,
+                  "endLine": 1,
+                  "endColumn": 1
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "e8e5a52304f5eb541924139c30bc2d00c2a3b60de9480e607e92a562a0b69439:1"
+          }
+        },
+        {
+          "ruleId": "GHSA-p6mc-m468-83gw-lodash",
+          "level": "error",
+          "message": {
+            "text": "A high vulnerability in npm package: lodash, version 4.17.4 was found at: /self/package-lock.json"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "/self/package-lock.json"
+                },
+                "region": {
+                  "startLine": 1,
+                  "startColumn": 1,
+                  "endLine": 1,
+                  "endColumn": 1
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "e8e5a52304f5eb541924139c30bc2d00c2a3b60de9480e607e92a562a0b69439:1"
+          }
+        },
+        {
+          "ruleId": "GHSA-29mw-wpgm-hmr9-lodash",
+          "level": "warning",
+          "message": {
+            "text": "A medium vulnerability in npm package: lodash, version 4.17.4 was found at: /self/package-lock.json"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "/self/package-lock.json"
+                },
+                "region": {
+                  "startLine": 1,
+                  "startColumn": 1,
+                  "endLine": 1,
+                  "endColumn": 1
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "e8e5a52304f5eb541924139c30bc2d00c2a3b60de9480e607e92a562a0b69439:1"
+          }
+        },
+        {
+          "ruleId": "GHSA-x5rq-j2xg-h7qm-lodash",
+          "level": "warning",
+          "message": {
+            "text": "A medium vulnerability in npm package: lodash, version 4.17.4 was found at: /self/package-lock.json"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "/self/package-lock.json"
+                },
+                "region": {
+                  "startLine": 1,
+                  "startColumn": 1,
+                  "endLine": 1,
+                  "endColumn": 1
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "e8e5a52304f5eb541924139c30bc2d00c2a3b60de9480e607e92a562a0b69439:1"
+          }
+        },
+        {
+          "ruleId": "GHSA-fvqr-27wr-82fm-lodash",
+          "level": "warning",
+          "message": {
+            "text": "A medium vulnerability in npm package: lodash, version 4.17.4 was found at: /self/package-lock.json"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "/self/package-lock.json"
+                },
+                "region": {
+                  "startLine": 1,
+                  "startColumn": 1,
+                  "endLine": 1,
+                  "endColumn": 1
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "e8e5a52304f5eb541924139c30bc2d00c2a3b60de9480e607e92a562a0b69439:1"
+          }
+        },
+        {
+          "ruleId": "GHSA-r5fr-rjxr-66jc-lodash",
+          "level": "error",
+          "message": {
+            "text": "A high vulnerability in npm package: lodash, version 4.17.4 was found at: /self/package-lock.json"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "/self/package-lock.json"
+                },
+                "region": {
+                  "startLine": 1,
+                  "startColumn": 1,
+                  "endLine": 1,
+                  "endColumn": 1
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "e8e5a52304f5eb541924139c30bc2d00c2a3b60de9480e607e92a562a0b69439:1"
+          }
+        },
+        {
+          "ruleId": "GHSA-4xc9-xhrj-v574-lodash",
+          "level": "error",
+          "message": {
+            "text": "A high vulnerability in npm package: lodash, version 4.17.4 was found at: /self/package-lock.json"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "/self/package-lock.json"
+                },
+                "region": {
+                  "startLine": 1,
+                  "startColumn": 1,
+                  "endLine": 1,
+                  "endColumn": 1
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "e8e5a52304f5eb541924139c30bc2d00c2a3b60de9480e607e92a562a0b69439:1"
+          }
+        },
+        {
+          "ruleId": "GHSA-xxjr-mmjv-4gpg-lodash",
+          "level": "warning",
+          "message": {
+            "text": "A medium vulnerability in npm package: lodash, version 4.17.4 was found at: /self/package-lock.json"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "/self/package-lock.json"
+                },
+                "region": {
+                  "startLine": 1,
+                  "startColumn": 1,
+                  "endLine": 1,
+                  "endColumn": 1
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "e8e5a52304f5eb541924139c30bc2d00c2a3b60de9480e607e92a562a0b69439:1"
+          }
+        }
+      ]
+    }
+  ]
+}

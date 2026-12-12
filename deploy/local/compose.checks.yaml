@@ -1,0 +1,17 @@
+# External checks (docs/checks.md): added by lib.sh when .state/checks.yaml exists. Every role that reads the
+# policy or runs checks mounts the same file.
+x-checks-env: &checks-env
+  YARDLOCK_CHECKS_FILE: /etc/yardlock/checks.yaml
+x-checks-volume: &checks-volume
+  {type: bind, source: "${YARDLOCK_LOCAL_STATE_DIR:-./.state}/checks.yaml", target: /etc/yardlock/checks.yaml, read_only: true}
+
+services:
+  gateway:
+    environment: *checks-env
+    volumes: [*checks-volume]
+  jobs:
+    environment: *checks-env
+    volumes: [*checks-volume]
+  scan:
+    environment: *checks-env
+    volumes: [*checks-volume]
