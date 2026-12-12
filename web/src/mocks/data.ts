@@ -424,7 +424,7 @@ export const mockAudit: AuditEvent[] = [
   ev(210, '2026-12-07T15:30:00Z', 'oidc:carol@example.com', 'request.create', 'request:102', { feeds: ['dev'] }),
   ev(209, '2026-12-05T10:00:00Z', 'oidc:bob@example.com', 'request.create', 'request:101', { feeds: ['prod'] }),
   ev(208, '2026-12-02T09:00:00Z', 'system:seed', 'request.create', 'request:105', { kind: 'seed' }),
-  ev(207, '2026-11-12T09:00:00Z', 'oidc:alice@example.com', 'feed.approve', 'version:12', { feed: 'dev', request: 91, reason: 'Routine bump' }),
+  ev(207, '2026-11-12T09:00:00Z', 'oidc:alice@example.com', 'decision.approve', 'version:12', { feeds: ['dev'], request_item: 91, reason: 'Routine bump' }),
   ev(206, '2026-10-25T09:00:00Z', 'oidc:alice@example.com', 'version.promote', 'version:11', { from: 'dev', to: 'prod' }),
-  ev(205, '2026-09-01T09:00:00Z', 'oidc:sec@example.com', 'version.revoked', 'version:15', { reason: 'Advisory GHSA-xxxx' }),
+  ev(205, '2026-09-01T09:00:00Z', 'oidc:sec@example.com', 'decision.revoke', 'version:15', { feeds: ['prod'], reason: 'Advisory GHSA-xxxx' }),
 ]

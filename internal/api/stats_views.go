@@ -1,7 +1,9 @@
 package api
 
 import (
+	"encoding/csv"
 	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
@@ -62,6 +64,15 @@ func (a *API) listAuditEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		a.fail(w, r, err)
+		return
+	}
+	switch q.Get("format") {
+	case "csv":
+		a.auditCSV(w, r, f)
+		return
+	case "", "json":
+	default:
+		a.fail(w, r, badRequest("format must be json or csv"))
 		return
 	}
 	evs, next, err := a.cat.ListAuditEvents(r.Context(), f)
@@ -230,4 +241,52 @@ func (a *API) blockedStats(w http.ResponseWriter, r *http.Request) {
 			"version": s.Version, "count": s.Count, "principals": s.Principals, "first_at": s.FirstAt.UTC(), "last_at": s.LastAt.UTC()})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+// auditCSV writes every event that matches f, oldest first, as CSV for evidence packs: one row per event with
+// its hash and the previous event's hash, so each row can be checked against the chain (yardlock audit verify,
+// or the NDJSON export). It pages through the catalog and never holds the whole log in memory.
+func (a *API) auditCSV(w http.ResponseWriter, r *http.Request, f core.AuditFilter) {
+	f.Oldest, f.Page = true, core.Page{Limit: maxLimit}
+	evs, next, err := a.cat.ListAuditEvents(r.Context(), f)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	name := "yardlock-audit"
+	if !f.From.IsZero() {
+		name += "-from-" + f.From.UTC().Format("20060102")
+	}
+	if !f.To.IsZero() {
+		name += "-to-" + f.To.UTC().Format("20060102")
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`.csv"`)
+	w.WriteHeader(http.StatusOK)
+	cw := csv.NewWriter(w)
+	_ = cw.Write([]string{"seq", "at", "actor", "action", "subject", "data", "prev_hash", "hash"})
+	for {
+		for _, e := range evs {
+			data := []byte("{}")
+			if len(e.Data) > 0 {
+				if data, err = json.Marshal(e.Data); err != nil {
+					data = []byte("{}")
+				}
+			}
+			_ = cw.Write([]string{strconv.FormatInt(e.Seq, 10), e.At.UTC().Format(time.RFC3339Nano), csvSafe(e.Actor),
+				csvSafe(e.Action), csvSafe(e.Subject), csvSafe(string(data)), hex.EncodeToString(e.PrevHash), hex.EncodeToString(e.Hash)})
+		}
+		cw.Flush()
+		if next == "" || cw.Error() != nil {
+			return
+		}
+		f.Page.Cursor = next
+		if evs, next, err = a.cat.ListAuditEvents(r.Context(), f); err != nil {
+			// The header is out; a truncated file must not look complete.
+			a.log.ErrorContext(r.Context(), "audit csv export aborted", "err", err)
+			_ = cw.Write([]string{"", "", "", "export.aborted", "", `{"error":"export aborted; the file is incomplete"}`, "", ""})
+			cw.Flush()
+			return
+		}
+	}
 }

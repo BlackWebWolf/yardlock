@@ -1116,7 +1116,10 @@ paths:
     get:
       tags: [audit]
       operationId: listAuditEvents
-      description: Audit events newest first, filtered; same group restriction as /audit/export.
+      description: |
+        Audit events newest first, filtered; same group restriction as /audit/export. With `format=csv` every
+        matching event is returned as CSV, oldest first (limit and cursor are ignored), with columns seq, at,
+        actor, action, subject, data (JSON), prev_hash and hash, for evidence packs.
       parameters:
         - { name: type, in: query, description: 'Action, e.g. request.break_glass.', schema: { type: string } }
         - { name: actor, in: query, description: Principal subject., schema: { type: string } }
@@ -1126,6 +1129,7 @@ paths:
         - { name: to, in: query, description: Exclusive upper bound on at., schema: { type: string, format: date-time } }
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
+        - { name: format, in: query, schema: { type: string, enum: [json, csv] } }
       responses:
         '200':
           description: Matching events
@@ -1137,6 +1141,8 @@ paths:
                 properties:
                   items: { type: array, items: { $ref: '#/components/schemas/AuditEvent' } }
                   next_cursor: { type: string }
+            text/csv:
+              schema: { type: string }
         '400': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }

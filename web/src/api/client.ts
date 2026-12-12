@@ -253,7 +253,18 @@ export async function listScanFindings(id: number, scan: number, cursor: string,
 export type AuditEvent = Schemas['AuditEvent']
 
 export async function listAuditEvents(type: string | undefined, signal?: AbortSignal): Promise<AuditEvent[]> {
-  return unwrap(await client.GET('/audit/events', { params: { query: { type, limit: 100 } }, signal })).items
+  const r = unwrap(await client.GET('/audit/events', { params: { query: { type, limit: 100 } }, signal }))
+  if (typeof r === 'string') throw new ApiError(500, 'internal', 'expected JSON, got CSV')
+  return r.items
+}
+
+/** Every matching audit event as CSV, oldest first; dates are whole UTC days, `to` inclusive. */
+export function auditCSVURL(type: string | undefined, from: string, to: string) {
+  const q = new URLSearchParams({ format: 'csv' })
+  if (type) q.set('type', type)
+  if (from) q.set('from', `${from}T00:00:00Z`)
+  if (to) q.set('to', new Date(Date.parse(`${to}T00:00:00Z`) + 86_400_000).toISOString().replace('.000Z', 'Z'))
+  return `/api/v1/audit/events?${q}`
 }
 
 export type SessionInfo =Schemas['SessionList']['sessions'][number]

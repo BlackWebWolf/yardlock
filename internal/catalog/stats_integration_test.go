@@ -155,6 +155,21 @@ func testListAuditEvents(t *testing.T, h *harness) {
 	if len(seqs) != len(all) {
 		t.Fatalf("paged %d of %d", len(seqs), len(all))
 	}
+	var asc []int64
+	cursor = ""
+	for {
+		page, n, err := h.cat.ListAuditEvents(ctx, core.AuditFilter{Oldest: true, Page: core.Page{Limit: 3, Cursor: cursor}})
+		ok(t, err)
+		for _, e := range page {
+			asc = append(asc, e.Seq)
+		}
+		if cursor = n; cursor == "" {
+			break
+		}
+	}
+	if !slices.IsSorted(asc) || len(asc) != len(all) || asc[0] != all[len(all)-1].Seq {
+		t.Fatalf("oldest first = %v", asc)
+	}
 	bg := must2(h.cat.ListAuditEvents(ctx, core.AuditFilter{Action: "request.break_glass"}))
 	if len(bg) != 1 || bg[0].Actor != requester.Subject {
 		t.Fatalf("break_glass = %+v", bg)
