@@ -254,6 +254,8 @@ type RuleSet struct {
 	required map[core.Format][]Requirement
 	feeds    map[string]feedPolicy
 	checks   *check.Registry
+	// strict (a deployed policy file): a format without a required_scanners entry never auto-approves.
+	strict bool
 }
 
 type feedPolicy struct {
@@ -296,6 +298,11 @@ func (rs *RuleSet) Requirements(f core.Format, feed string) []Requirement {
 		return r
 	}
 	return rs.required[f]
+}
+
+// unconfigured reports a format the deployed policy has no required_scanners entry for (not enabled when it loaded).
+func (rs *RuleSet) unconfigured(f core.Format, feed string) bool {
+	return rs.strict && len(rs.Requirements(f, feed)) == 0
 }
 
 // Checks is the registry the rule set was validated against.
@@ -393,18 +400,36 @@ func CompileWith(data []byte, reg *check.Registry) (*RuleSet, []error) {
 	return rs, nil
 }
 
-// CompileFile is Compile for a deployed policy file: required_scanners must cover every format (F11).
-func CompileFile(data []byte) (*RuleSet, []error) { return CompileFileWith(data, nil) }
+// suggestedRequired is the required_scanners entry of examples/policy/standard.yaml, quoted when one is missing.
+var suggestedRequired = map[core.Format]string{
+	core.FormatTerraform:       "[integrity]",
+	core.FormatNPM:             "[integrity, vulnerability, malware]",
+	core.FormatOCI:             "[integrity, vulnerability, eol]",
+	core.FormatRaw:             "[integrity]",
+	core.FormatGo:              "[integrity, vulnerability]",
+	core.FormatTerraformModule: "[integrity]",
+	core.FormatHelm:            "[integrity, misconfiguration]",
+}
 
-// CompileFileWith is CompileFile against reg (nil = built-in checks).
-func CompileFileWith(data []byte, reg *check.Registry) (*RuleSet, []error) {
+// CompileFile is Compile for a deployed policy file with every format enabled (F11).
+func CompileFile(data []byte) (*RuleSet, []error) { return CompileFileWith(data, nil, nil) }
+
+// CompileFileWith is CompileFile against reg (nil = built-in checks) for the enabled formats (nil = every format):
+// required_scanners must have an entry for each enabled format. A format without one never auto-approves.
+func CompileFileWith(data []byte, reg *check.Registry, enabled []core.Format) (*RuleSet, []error) {
 	rs, errs := CompileWith(data, reg)
 	if len(errs) > 0 {
 		return nil, errs
 	}
-	for _, f := range allFormats {
+	rs.strict = true
+	if enabled == nil {
+		enabled = allFormats
+	}
+	for _, f := range enabled {
 		if len(rs.required[f]) == 0 {
-			errs = append(errs, fmt.Errorf("required_scanners.%s: list the check kinds or names a %s version needs before auto-approval", f, f))
+			errs = append(errs, fmt.Errorf("required_scanners.%s: format %s is enabled but has no entry; add the check kinds or names "+
+				"a %s version needs before auto-approval under required_scanners, e.g. \"  %s: %s\", or remove %s from YARDLOCK_FORMATS (Helm: config.formats)",
+				f, f, f, f, suggestedRequired[f], f))
 		}
 	}
 	if len(errs) > 0 {

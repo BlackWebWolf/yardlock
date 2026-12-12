@@ -290,6 +290,15 @@ func (d *Deps) promotions(pol core.PolicyEngine, trusted map[string]ed25519.Publ
 	return &approval.Promotions{Store: d.Catalog, Policy: pol, VerifyScan: verifier(trusted), Notifier: d.Notifier, Now: d.Now, Log: d.Log}
 }
 
+// enabledFormats are the configured formats; the policy needs a required_scanners entry for each.
+func enabledFormats(c config.Config) []core.Format {
+	out := make([]core.Format, 0, len(c.Formats))
+	for _, f := range c.Formats {
+		out = append(out, core.Format(f))
+	}
+	return out
+}
+
 func openPolicy(d *Deps) (*policy.Engine, error) {
 	trusted, err := trustedKeys(d.Config.ScanTrustedKeys)
 	if err != nil {
@@ -297,6 +306,7 @@ func openPolicy(d *Deps) (*policy.Engine, error) {
 	}
 	e, err := policy.Open(d.Config.PolicyFile, policy.Options{
 		Logger: d.Log, PollInterval: d.Config.PolicyPollInterval, VerifyScan: verifier(trusted), Checks: d.Config.Registry(),
+		Formats: enabledFormats(d.Config),
 		Baseline: func(ctx context.Context, feed core.Feed, ref core.PackageRef) ([]string, error) {
 			pkg, err := d.Catalog.GetPackage(ctx, ref)
 			if isNotFound(err) {

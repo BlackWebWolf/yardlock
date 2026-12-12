@@ -19,6 +19,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   the web form or an agent. Before, such a request failed with a 404.
 - Configured raw tools are listed in the catalog at gateway start, so search, the UI and agents find them before
   the first download.
+- Go modules (format `go`) over the GOPROXY protocol: zip and go.mod hashes are verified against the checksum
+  database (`YARDLOCK_GO_SUMDB`), `osv` checks Go vulnerabilities, and `go.sum`/`go.mod` are supported lockfiles. See
+  `docs/clients/go.md`. Migration 0017.
 - Terraform/OpenTofu modules (format `terraform-module`) over the module registry protocol: only approved
   versions are listed, archives are pinned and served from Yardlock, GitHub sources are fetched as codeload tarballs
   with the commit recorded, and a re-tagged upstream source is reported but never served. See
@@ -30,13 +33,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- Policies must list `terraform-module` in `required_scanners` (e.g. `terraform-module: [integrity]`); a policy
-  without it fails to load. Remove `terraform-module` from `YARDLOCK_FORMATS` to not serve modules.
-- Helm: `config.formats` includes `terraform-module` by default, and the gateway then reads the Secret
-  `secrets.terraformModuleUrlKey` (default `yardlock-terraform-module`, key `url-key`). Create it before upgrading, or
-  drop the format from `config.formats`.
-- The policy must list `required_scanners.helm` (e.g. `helm: [integrity, misconfiguration]`); a policy without it
-  no longer loads. Migration 0018 adds `helm` to the format constraints.
+- The new formats `go`, `terraform-module` and `helm` are off by default: `YARDLOCK_FORMATS` and the chart's
+  `config.formats` stay `terraform,npm,oci,raw`, so an existing policy file keeps loading after the upgrade. A policy
+  now needs a `required_scanners` entry only for the enabled formats. Enabling a format without its entry stops the
+  gateway and jobs with an error that names the format and the line to add, and a version of a format without an entry
+  never auto-approves. To enable a format, add its entry to the policy first, then add the format (see
+  `docs/runbooks/upgrade.md`). The chart reads the Secret `yardlock-terraform-module` only when `terraform-module` is
+  enabled, and treats it as optional. Migrations 0017 to 0019 only widen the format and provenance constraints.
 - The local stack configures `jq` as an example raw tool, and the tools file is now documented in
   `docs/clients/raw.md`.
 

@@ -26,6 +26,7 @@ x-app-env: &app-env
   YARDLOCK_FEEDS_FILE: /etc/yardlock/feeds.yaml
   YARDLOCK_NPM_KEYS_FILE: /etc/yardlock/npm-keys.json
   YARDLOCK_RAW_ARTIFACTS_FILE: /etc/yardlock/raw-artifacts.json
+  YARDLOCK_FORMATS: ${YARDLOCK_LOCAL_FORMATS:-terraform,npm,oci,raw,go,terraform-module,helm}
   YARDLOCK_HELM_REPOSITORIES: ${YARDLOCK_LOCAL_HELM_REPOSITORIES:-jetstack=https://charts.jetstack.io}
   YARDLOCK_REVOKER_GROUPS: revokers
 

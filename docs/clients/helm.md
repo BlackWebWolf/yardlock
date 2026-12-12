@@ -11,6 +11,10 @@ blocked-pull records use `helm`, whichever way a chart is pulled.
 Versions are chart versions (`19.6.4`). A chart's images are separate `oci` packages: approving a chart does not
 approve the images it deploys (the `helm-images` check lists them).
 
+The format is off by default. To enable it, add `helm: [integrity, misconfiguration]` under `required_scanners` in the
+policy (with `trivy-config` in the scan worker's checks, or `helm: [integrity]`), then add `helm` to `YARDLOCK_FORMATS`
+(chart: `config.formats`).
+
 ## Classic repositories
 
 The operator maps an alias to each upstream repository URL (the URL that holds `index.yaml`) with

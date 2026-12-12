@@ -34,7 +34,9 @@ config:
   shutdownTimeout: 30s
   publicUrl: ""           # required: external origin, e.g. https://yardlock.example.com
   webDir: /usr/local/share/yardlock/web
-  formats: [terraform, npm, oci, raw, go, terraform-module, helm]
+  # Enabled formats. Also available: go, terraform-module, helm; each enabled format needs a required_scanners
+  # entry in the policy (examples/policy/standard.yaml), so add the entry before listing the format here.
+  formats: [terraform, npm, oci, raw]
   blobBackend: s3         # s3 or fs; fs only for single-replica test installs
   s3:
     bucket: ""            # one bucket holds approved/ and quarantine/; the scan worker's IAM role reads quarantine/ only
@@ -179,7 +181,7 @@ secrets:
   sessionKey:          {name: yardlock-session, key: key}          # base64, >= 32 bytes
   sessionKeysPrevious: {name: yardlock-session, key: previous}     # optional, comma-separated
   ociTokenKey:         {name: yardlock-oci, key: token-key}        # base64, >= 32 bytes; required unless config.oci.anonymousPull
-  terraformModuleUrlKey: {name: yardlock-terraform-module, key: url-key} # base64, >= 32 bytes; signs module archive URLs (terraform-module format)
+  terraformModuleUrlKey: {name: yardlock-terraform-module, key: url-key} # optional, read only with terraform-module enabled: base64, >= 32 bytes; signs module archive URLs; without it each gateway pod has its own key (fine for 1 replica)
   apiTokens:           {name: "", key: tokens.json}                # optional: hashed static API tokens
   notifySinks:         {name: "", key: sinks.json}                 # optional: Slack/webhook sinks incl. secrets
   scanSigningKey:      {name: yardlock-scan-signing-key, key: key} # hex Ed25519 seed, an env var on the scan worker only

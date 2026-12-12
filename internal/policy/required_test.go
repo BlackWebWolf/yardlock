@@ -3,6 +3,8 @@ package policy
 import (
 	"crypto/ed25519"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -119,6 +121,60 @@ func TestRequiredScanners(t *testing.T) {
 			t.Fatal(got)
 		}
 	})
+}
+
+// A policy written for 0.1.1 (no go, terraform-module or helm entries) still loads when only the 0.1 formats are
+// enabled; enabling a new format without its entry is refused by name, and a version of a format without an entry
+// never auto-approves.
+func TestRequiredScannersEnabledFormats(t *testing.T) {
+	old, err := os.ReadFile(filepath.Join("testdata", "standard-v0.1.1.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v01 := []core.Format{core.FormatTerraform, core.FormatNPM, core.FormatOCI, core.FormatRaw}
+	if _, errs := CompileFileWith(old, nil, v01); errs != nil {
+		t.Fatalf("0.1.1 policy with the 0.1 formats: %v", errs)
+	}
+	for _, f := range []core.Format{core.FormatGo, core.FormatTerraformModule, core.FormatHelm} {
+		_, errs := CompileFileWith(old, nil, append(slices.Clone(v01), f))
+		want := fmt.Sprintf("required_scanners.%s: format %s is enabled but has no entry", f, f)
+		if len(errs) != 1 || !strings.Contains(errs[0].Error(), want) || !strings.Contains(errs[0].Error(), "  "+string(f)+": [integrity") {
+			t.Fatalf("%s enabled: %v", f, errs)
+		}
+	}
+	if _, errs := CompileFile(old); len(errs) != 3 {
+		t.Fatalf("every format enabled: %v", errs)
+	}
+
+	doc := "required_scanners: {oci: [integrity], npm: [integrity], terraform: [integrity], raw: [integrity]}\n" +
+		"rules:\n  - {id: open, action: auto-approve}\ndefault: {action: review}\n"
+	rs, errs := CompileFileWith([]byte(doc), nil, v01)
+	if errs != nil {
+		t.Fatal(errs)
+	}
+	eng := NewEngine(rs, Options{})
+	in := core.PolicyInput{Version: core.Version{ID: 1, Ref: core.PackageRef{Format: core.FormatGo, Name: "golang.org/x/text"},
+		Name: "v0.14.0", State: core.StateQuarantined}, Feed: feeds["sandbox"], Now: now,
+		Scans: []core.ScanVerdict{{Scanner: core.CombinedScanner, Status: core.VerdictPass, Summary: "integrity=pass", StartedAt: now, FinishedAt: now}}}
+	o, err := eng.Evaluate(t.Context(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.Kind != core.OutcomeNeedsReview || !slices.Contains(o.RuleIDs, RuleRequiredMissing) ||
+		!strings.Contains(strings.Join(o.Reasons, "\n"), "required_scanners.go (no entry)") {
+		t.Fatalf("go without an entry: %s %v %v", o.Kind, o.RuleIDs, o.Reasons)
+	}
+	if got := eng.UnmetRequirements(core.FormatGo, "sandbox", nil); !slices.Equal(got, []string{"required_scanners.go (no entry)"}) {
+		t.Fatalf("unmet = %v", got)
+	}
+	// Compile (not a deployed file) keeps its meaning: no entry, no requirement.
+	loose, errs := Compile([]byte(doc))
+	if errs != nil {
+		t.Fatal(errs)
+	}
+	if o, _ := NewEngine(loose, Options{}).Evaluate(t.Context(), in); o.Kind != core.OutcomeAutoApprove {
+		t.Fatalf("loose: %s %v", o.Kind, o.Reasons)
+	}
 }
 
 func TestRequiredScannersValidation(t *testing.T) {

@@ -154,7 +154,7 @@ func TestPolicyValidatesAgainstGivenRegistry(t *testing.T) {
 	if _, errs := CompileFile([]byte(doc)); len(errs) == 0 {
 		t.Fatal("built-in registry accepted an external check")
 	}
-	rs, errs := CompileFileWith([]byte(doc), reg)
+	rs, errs := CompileFileWith([]byte(doc), reg, nil)
 	if errs != nil {
 		t.Fatal(errs)
 	}

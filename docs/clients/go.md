@@ -76,6 +76,9 @@ call analysis off. Its own dependencies are separate versions with their own req
 
 ## Configuration
 
+The format is off by default. To enable it, add `go: [integrity, vulnerability]` under `required_scanners` in the
+policy, then add `go` to `YARDLOCK_FORMATS` (chart: `config.formats`).
+
 | Variable | Default |
 |---|---|
 | `YARDLOCK_GO_UPSTREAM` | `https://proxy.golang.org` |

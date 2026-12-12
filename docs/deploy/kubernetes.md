@@ -65,7 +65,7 @@ Create these in the release namespace before `helm install` (names are the defau
 | Secret `yardlock-audit-db` | `dsn` | DSN of `yardlock_audit` |
 | Secret `yardlock-session` | `key` (+ optional `previous`) | base64, at least 32 random bytes |
 | Secret `yardlock-oci` | `token-key` | base64, at least 32 random bytes |
-| Secret `yardlock-terraform-module` | `url-key` | base64, at least 32 random bytes (signs module archive URLs; format `terraform-module`) |
+| Secret `yardlock-terraform-module` | `url-key` | optional, read only when `terraform-module` is in `config.formats`: base64, at least 32 random bytes (signs module archive URLs; without it each gateway pod uses its own key, so archive downloads fail across replicas) |
 | Secret `yardlock-scan-signing-key` | `key` | Ed25519 seed, hex (public key in `config.scan.trustedKeys`) |
 | Secret `yardlock-audit-anchor-key` | `key` | Ed25519 seed, hex (public key in `config.auditAnchor.trustedKeys`) |
 | Secret `yardlock-oidc` | `client-secret` | OIDC client secret of the default provider |

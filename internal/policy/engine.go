@@ -36,6 +36,8 @@ type Options struct {
 	VerifyScan func(core.ScanVerdict) bool
 	// Checks validates required_scanners and maps check names to kinds; nil = built-in checks.
 	Checks *check.Registry
+	// Formats are the enabled formats; required_scanners must have an entry for each. nil = every format.
+	Formats []core.Format
 }
 
 // Engine evaluates the currently loaded rule set; Reload swaps it atomically.
@@ -96,7 +98,7 @@ func (e *Engine) Reload() error {
 
 func (e *Engine) load(data []byte) error {
 	sum := sha256.Sum256(data)
-	rs, errs := CompileFileWith(data, e.opts.Checks)
+	rs, errs := CompileFileWith(data, e.opts.Checks, e.opts.Formats)
 	if len(errs) > 0 {
 		e.sum.Store(&sum)
 		return fmt.Errorf("policy %s: %w", e.path, errors.Join(errs...))
@@ -189,7 +191,8 @@ func (e *Engine) Evaluate(ctx context.Context, in core.PolicyInput) (core.Outcom
 		o = core.Outcome{Kind: core.OutcomeReject, Reasons: append(o.Reasons, "end of life: "+strings.Join(eol, "; ")),
 			RuleIDs: append(o.RuleIDs, RuleEOL)}
 	}
-	return checkRequired(o, in, rs.Requirements(in.Version.Ref.Format, in.Feed.Name), rs.checks), nil
+	f := in.Version.Ref.Format
+	return checkRequired(o, in, rs.Requirements(f, in.Feed.Name), rs.unconfigured(f, in.Feed.Name), rs.checks), nil
 }
 
 // Requirements are the loaded rule set's required checks for format f and feed.
@@ -203,6 +206,9 @@ func (e *Engine) Checks() *check.Registry { return e.rules.Load().checks }
 // UnmetRequirements implements core.ScanRequirements for the loaded rule set.
 func (e *Engine) UnmetRequirements(f core.Format, feed string, ran map[string]core.VerdictStatus) []string {
 	rs := e.rules.Load()
+	if rs.unconfigured(f, feed) {
+		return []string{noEntry(f)}
+	}
 	var out []string
 	for _, q := range rs.Requirements(f, feed) {
 		if !q.met(q.SatisfiedBy(rs.checks, ran)) {
@@ -224,10 +230,18 @@ const (
 	RuleEOL = "scan.eol"
 )
 
-// checkRequired blocks auto-approval while a requirement has no trusted verdict and records which check met each.
-func checkRequired(o core.Outcome, in core.PolicyInput, reqs []Requirement, reg *check.Registry) core.Outcome {
+// noEntry is the unmet requirement of a format the deployed policy has no required_scanners entry for.
+func noEntry(f core.Format) string { return "required_scanners." + string(f) + " (no entry)" }
+
+// checkRequired blocks auto-approval while a requirement has no trusted verdict, or the format has no
+// required_scanners entry in a deployed policy (unconfigured), and records which check met each.
+func checkRequired(o core.Outcome, in core.PolicyInput, reqs []Requirement, unconfigured bool, reg *check.Registry) core.Outcome {
 	ran := core.ScannerStatuses(in.Scans)
 	var missing, required, done []string
+	if unconfigured {
+		missing = append(missing, noEntry(in.Version.Ref.Format))
+		required = append(required, noEntry(in.Version.Ref.Format))
+	}
 	for _, q := range reqs {
 		by := q.SatisfiedBy(reg, ran)
 		if !q.met(by) {

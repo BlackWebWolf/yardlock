@@ -76,6 +76,11 @@ names are `<namespace>/<name>/<system>` in lower case, e.g. `terraform-aws-modul
 registry protocol). Upstream is `YARDLOCK_TERRAFORM_MODULE_UPSTREAM` (default `https://registry.terraform.io`; set
 `https://registry.opentofu.org` for OpenTofu's registry).
 
+The format is off by default. To enable it, add `terraform-module: [integrity]` under `required_scanners` in the
+policy, then add `terraform-module` to `YARDLOCK_FORMATS` (chart: `config.formats`). With more than one gateway replica
+also set `YARDLOCK_TERRAFORM_MODULE_URL_KEY` (chart: Secret `secrets.terraformModuleUrlKey`, default
+`yardlock-terraform-module`, key `url-key`); without it each replica signs archive URLs with its own key.
+
 ### Choosing the feed
 
 Keep the public source addresses in your code and point the default registry's module service at a feed with a

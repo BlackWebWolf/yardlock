@@ -5,6 +5,7 @@ image:
 imagePullSecrets: [{name: ghcr}]
 config:
   publicUrl: https://yardlock.example.com
+  formats: [terraform, npm, oci, raw, go, terraform-module, helm]
   s3: {bucket: yardlock-blobs, endpoint: "https://s3.internal"}
   oci: {endpoints: {docker.io: mirror.internal:5000}, platforms: [linux/amd64]}
   helm: {repositories: {bitnami: "https://charts.bitnami.com/bitnami", internal: "https://charts.internal/stable"}}

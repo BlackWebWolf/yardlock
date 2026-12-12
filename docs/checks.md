@@ -58,6 +58,10 @@ feeds:
     required_scanners: {oci: [integrity, trivy, eol]}   # an exact name pins the tool
 ```
 
+A deployed policy needs an entry for every enabled format (`YARDLOCK_FORMATS`); the gateway and jobs refuse to load
+it otherwise, naming the format. Entries for formats that are not enabled are allowed, and a version of a format
+without an entry never auto-approves.
+
 Terraform modules are their own format (`terraform-module`), separate from providers (`terraform`), so a policy can
 require different checks for each. For a module, `integrity` re-checks the pinned archive against the source record
 stored at ingest (archive digest and, for GitHub sources, the commit the tarball names). No built-in check scans module

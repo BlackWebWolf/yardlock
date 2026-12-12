@@ -12,6 +12,7 @@ image:
 
 config:
   publicUrl: https://yardlock.example.com
+  formats: [terraform, npm, oci, raw, go, terraform-module, helm]   # the policy needs a required_scanners entry for each
   blobBackend: s3
   s3:
     bucket: <blobs-bucket>              # quarantine/ + approved/

@@ -210,6 +210,10 @@ var roleNameRe = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
 
 var AllFormats = []string{"terraform", "npm", "oci", "raw", "go", "terraform-module", "helm"}
 
+// DefaultFormats are enabled when FORMATS is unset: the formats of 0.1, so an upgrade needs no new
+// required_scanners entries. go, terraform-module and helm are enabled by listing them.
+var DefaultFormats = []string{"terraform", "npm", "oci", "raw"}
+
 // Registry is the check registry: built-in checks plus CHECKS_FILE.
 func (c Config) Registry() *check.Registry {
 	if c.Checks != nil {
@@ -381,7 +385,7 @@ func load(l *loader) (Config, error) {
 		PolicyFile:                 l.str("POLICY_FILE", ""),
 		PolicyPollInterval:         l.dur("POLICY_POLL_INTERVAL", 5*time.Second),
 		NotifySinksFile:            l.str("NOTIFY_SINKS_FILE", ""),
-		Formats:                    list(l.str("FORMATS", strings.Join(AllFormats, ","))),
+		Formats:                    list(l.str("FORMATS", strings.Join(DefaultFormats, ","))),
 		TerraformHostname:          l.str("TERRAFORM_HOSTNAME", "registry.terraform.io"),
 		TerraformUpstream:          l.str("TERRAFORM_UPSTREAM", "https://registry.terraform.io"),
 		NPMUpstream:                l.str("NPM_UPSTREAM", "https://registry.npmjs.org"),

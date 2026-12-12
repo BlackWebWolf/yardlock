@@ -29,7 +29,7 @@ The Helm chart sets these from `values.yaml` (`config.*`, `secrets.*`); see [Kub
 | `YARDLOCK_REQUEST_TIMEOUT` | `60s` | | serve | Bound on API and manifest requests; a blob download is cut only when no bytes flow for this long. |
 | `YARDLOCK_SHUTDOWN_TIMEOUT` | `30s` | | serve | Grace period for in-flight requests on shutdown. |
 | `YARDLOCK_TRUSTED_PROXIES` | | behind a proxy | serve | CIDRs or addresses whose `X-Forwarded-For` names the client for per-IP sign-in limits. |
-| `YARDLOCK_FORMATS` | `terraform,npm,oci,raw,go,terraform-module,helm` | | serve, jobs | Package formats to enable. |
+| `YARDLOCK_FORMATS` | `terraform,npm,oci,raw` | | serve, jobs | Package formats to enable, out of `terraform`, `npm`, `oci`, `raw`, `go`, `terraform-module`, `helm`. The policy needs a `required_scanners` entry for every enabled format (docs/checks.md), so add it before enabling `go`, `terraform-module` or `helm`. |
 
 ## Database
 

@@ -39,9 +39,29 @@ The scan worker is a separate Deployment (`worker.args`, default `["worker", "--
 
 ## Policy
 
-A release that adds a format makes `required_scanners.<format>` mandatory: the gateway and jobs refuse a policy
-without it (F11, fail closed). Add the entry to your policy ConfigMap before upgrading; for Helm charts:
-`helm: [integrity, misconfiguration]` with `trivy-config` in `config.scan.scanners`, or `helm: [integrity]`.
+The policy needs a `required_scanners.<format>` entry for every enabled format (`YARDLOCK_FORMATS`, chart
+`config.formats`); the gateway and jobs refuse to load a policy without one (F11, fail closed) and name the format and
+the line to add. New formats are never enabled by default, so a policy made from an older
+`examples/policy/standard.yaml` keeps working after an upgrade. Entries for formats that are not enabled are
+allowed, and a version of a format without an entry never auto-approves.
+
+To enable `go`, `terraform-module` or `helm`:
+
+1. Add the entry to the policy ConfigMap and let it reload:
+
+   ```yaml
+   required_scanners:
+     go: [integrity, vulnerability]
+     terraform-module: [integrity]
+     helm: [integrity, misconfiguration]   # needs trivy-config in config.scan.scanners; or helm: [integrity]
+   ```
+
+2. Add the formats to `config.formats` (e.g. `[terraform, npm, oci, raw, go, terraform-module, helm]`) and
+   `helm upgrade`. For `helm`, also set `config.helm.repositories` for classic chart repositories. For
+   `terraform-module` with more than one gateway replica, first create the Secret `yardlock-terraform-module`
+   (`url-key`: `openssl rand -base64 32`); without it each pod signs archive URLs with its own key and logs a warning.
+3. Allow egress to the new upstreams in `networkPolicy.upstreamRegistryCIDRs` (Go proxy and checksum database, module
+   archive hosts such as `codeload.github.com`, chart repositories).
 
 ## Checks
 
