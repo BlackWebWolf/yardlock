@@ -11,7 +11,7 @@ import { Skeleton } from './ui/Skeleton'
 export const packagePath = (p: Pick<Pkg, 'format' | 'name'>) =>
   `/packages/${p.format}/${encodeURIComponent(p.name)}`
 
-const FORMAT_ICON: Record<Format, IconName> = { terraform: 'layers', npm: 'box', oci: 'package', raw: 'file' }
+const FORMAT_ICON: Record<Format, IconName> = { terraform: 'layers', npm: 'box', oci: 'package', raw: 'file', 'terraform-module': 'layers' }
 
 type Status = 'loading' | 'error' | 'done'
 

@@ -7,7 +7,7 @@ info:
     identifier: Apache-2.0
   description: |
     Management API for packages, approval requests, feeds and audit. Format protocols
-    (npm, Terraform network mirror, OCI distribution, raw) are served under /feeds/{feed}/{format}
+    (npm, Terraform network mirror, Terraform module registry, OCI distribution, raw) are served under /feeds/{feed}/{format}
     and are not described here.
 servers:
   - url: /api/v1
@@ -1178,7 +1178,7 @@ components:
 
     Format:
       type: string
-      enum: [terraform, npm, oci, raw]
+      enum: [terraform, npm, oci, raw, terraform-module]
     VersionState:
       type: string
       enum: [discovered, requested, quarantined, needs_review, approved, rejected, expired, revoked]

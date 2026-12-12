@@ -51,6 +51,13 @@ export const FORMAT_HELP: Record<Format, { label: string; pkg: string; pkgHint: 
     version: '3.3-slim',
     versionHint: 'An image tag (e.g. 3.3-slim) or a sha256: digest.',
   },
+  'terraform-module': {
+    label: 'Terraform module',
+    pkg: 'terraform-aws-modules/vpc/aws',
+    pkgHint: 'Module registry source as namespace/name/system, e.g. terraform-aws-modules/vpc/aws.',
+    version: '5.8.1',
+    versionHint: 'Module version, e.g. 5.8.1.',
+  },
   raw: {
     label: 'Raw file',
     pkg: 'publisher/tool',

@@ -62,6 +62,8 @@ export function usageHint(format: Format, feed: string, pkg: string, r: NonNulla
       return `network_mirror { url = "${origin}/${feed}/terraform/providers/" }`
     case 'raw':
       return `curl -fsSLO "${origin}/${feed}/raw/${pkg}/${r.version}/<file>"`
+    case 'terraform-module':
+      return `host "registry.terraform.io" { services = { "modules.v1" = "${origin}/${feed}/terraform-module/v1/" } }`
   }
 }
 

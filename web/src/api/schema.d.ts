@@ -676,7 +676,7 @@ export interface components {
             }[];
         };
         /** @enum {string} */
-        Format: "terraform" | "npm" | "oci" | "raw";
+        Format: "terraform" | "npm" | "oci" | "raw" | "terraform-module";
         /** @enum {string} */
         VersionState: "discovered" | "requested" | "quarantined" | "needs_review" | "approved" | "rejected" | "expired" | "revoked";
         /**
