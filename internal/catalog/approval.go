@@ -42,33 +42,45 @@ func (c *Catalog) decide(ctx context.Context, in core.DecideInput, fromQuarantin
 		out = nil
 		now := orNow(in.At, c.now().UTC())
 		var req core.Request
-		var reqFeeds []string
-		if err := tx.QueryRow(ctx, `SELECT requester, origin_requesters, feeds FROM requests WHERE id = $1`, in.RequestID).Scan(
-			&req.Requester.Subject, &req.OriginRequesters, &reqFeeds); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT requester, origin_requesters FROM requests WHERE id = $1`, in.RequestID).Scan(
+			&req.Requester.Subject, &req.OriginRequesters); err != nil {
 			return err
 		}
-		if req.RequestedBy(in.Decider.Subject) {
-			return core.ErrSelfApproval
+		if err := checkNotRequester(ctx, tx, req, in.Decider); err != nil {
+			return err
 		}
-		scope := reqFeeds
+		h, err := loadChainHeader(ctx, tx, in.RequestID)
+		if err != nil {
+			return err
+		}
+		scope := h.feeds
 		if len(in.Feeds) > 0 {
 			scope = slices.Compact(slices.Sorted(slices.Values(in.Feeds)))
 			for _, f := range scope {
-				if !contains(reqFeeds, f) {
+				if !contains(h.feeds, f) {
 					return invalid("feed %s is not in the request", f)
 				}
 			}
 		}
-		items, err := c.lockItems(ctx, tx, in)
+		items, err := c.lockItems(ctx, tx, in, scope)
 		if err != nil {
 			return err
 		}
 		for _, it := range items {
-			d, err := c.decideItem(ctx, tx, in, it, scope, now, fromQuarantine)
+			itemScope := scope
+			if it.Feed != "" {
+				itemScope = []string{it.Feed}
+			}
+			d, err := c.decideItem(ctx, tx, in, it, itemScope, h.previousStep(it.Feed), now, fromQuarantine)
 			if err != nil {
 				return err
 			}
 			out = append(out, d)
+			if in.Kind == core.DecisionApprove && it.Feed != "" {
+				if err := c.advanceTx(ctx, tx, h, it.VersionID, it.Feed, in.Decider.Subject, now); err != nil {
+					return err
+				}
+			}
 		}
 		return c.closeRequestIfDecided(ctx, tx, in.RequestID, now)
 	})
@@ -87,27 +99,29 @@ func (c *Catalog) decide(ctx context.Context, in core.DecideInput, fromQuarantin
 	return core.DecideResult{Request: req, Items: out}, nil
 }
 
-func (c *Catalog) lockItems(ctx context.Context, tx pgx.Tx, in core.DecideInput) ([]core.RequestItem, error) {
+// lockItems locks the items to decide; chain steps outside scope are skipped, or refused when named.
+func (c *Catalog) lockItems(ctx context.Context, tx pgx.Tx, in core.DecideInput, scope []string) ([]core.RequestItem, error) {
 	ids := make([]int64, len(in.ItemIDs))
 	for i, id := range in.ItemIDs {
 		ids[i] = int64(id)
 	}
-	rows, err := tx.Query(ctx, `SELECT id, request_id, version_id, status FROM request_items
+	rows, err := tx.Query(ctx, `SELECT id, request_id, version_id, status, COALESCE(feed, '') FROM request_items
 		WHERE request_id = $1 AND (cardinality($2::bigint[]) = 0 OR id = ANY($2)) ORDER BY id FOR UPDATE`, in.RequestID, ids)
 	if err != nil {
 		return nil, err
 	}
 	items, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (it core.RequestItem, err error) {
 		var st string
-		err = r.Scan(&it.ID, &it.RequestID, &it.VersionID, &st)
+		err = r.Scan(&it.ID, &it.RequestID, &it.VersionID, &st, &it.Feed)
 		it.Status = core.ItemStatus(st)
 		return it, err
 	})
 	if err != nil {
 		return nil, err
 	}
+	outside := func(it core.RequestItem) bool { return it.Feed != "" && !contains(scope, it.Feed) }
 	if len(ids) == 0 {
-		items = slices.DeleteFunc(items, func(it core.RequestItem) bool { return it.Status != core.ItemPending })
+		items = slices.DeleteFunc(items, func(it core.RequestItem) bool { return it.Status != core.ItemPending || outside(it) })
 		if len(items) == 0 {
 			return nil, fmt.Errorf("%w: request has no undecided items", core.ErrConflict)
 		}
@@ -120,8 +134,27 @@ func (c *Catalog) lockItems(ctx context.Context, tx pgx.Tx, in core.DecideInput)
 		if it.Status != core.ItemPending {
 			return nil, fmt.Errorf("%w: item %d is already %s", core.ErrConflict, it.ID, it.Status)
 		}
+		if outside(it) {
+			return nil, invalid("item %d is decided in feed %s, outside the decision's feeds", it.ID, it.Feed)
+		}
 	}
 	return items, nil
+}
+
+// checkNotRequester enforces four-eyes: neither the requester nor an origin requester (by subject or by the
+// verified email of a pipeline's triggering user) decides the request.
+func checkNotRequester(ctx context.Context, q querier, req core.Request, decider core.Principal) error {
+	if req.RequestedBy(decider.Subject) {
+		return core.ErrSelfApproval
+	}
+	blocked, err := emailOriginBlocks(ctx, q, decider, req.OriginRequesters)
+	if err != nil {
+		return err
+	}
+	if blocked {
+		return core.ErrSelfApproval
+	}
+	return nil
 }
 
 func uniq64(s []int64) map[int64]struct{} {
@@ -132,13 +165,23 @@ func uniq64(s []int64) map[int64]struct{} {
 	return m
 }
 
-func (c *Catalog) decideItem(ctx context.Context, tx pgx.Tx, in core.DecideInput, it core.RequestItem, scope []string, now time.Time, fromQuarantine bool) (core.ItemDecision, error) {
+// decideItem decides one item in scope; prev is the chain feed before the item's step ("" if none).
+func (c *Catalog) decideItem(ctx context.Context, tx pgx.Tx, in core.DecideInput, it core.RequestItem, scope []string, prev string, now time.Time, fromQuarantine bool) (core.ItemDecision, error) {
 	res := core.ItemDecision{Item: it}
 	v, err := loadVersion(ctx, tx, it.VersionID, true)
 	if err != nil {
 		return res, err
 	}
 	approve := in.Kind == core.DecisionApprove
+	// A later step whose version lapsed or was revoked meanwhile can still be declined, so the request closes.
+	if !approve && prev != "" && v.State != core.StateNeedsReview && v.State != core.StateApproved {
+		d := core.Decision{RequestItemID: it.ID, VersionID: v.ID, Kind: in.Kind, Decider: in.Decider, Reason: in.Reason, DecidedAt: now}
+		if d, err = c.recordDecisionTx(ctx, tx, d, []string{}); err != nil {
+			return res, err
+		}
+		res.Decision, res.Version, res.Item.Status = d, v, core.ItemRejected
+		return res, nil
+	}
 	if fromQuarantine && v.State == core.StateQuarantined {
 		if err := c.transitionTx(ctx, tx, v, core.StateNeedsReview, in.Decider.Subject, in.Reason, now); err != nil {
 			return res, err
@@ -178,7 +221,7 @@ func (c *Catalog) decideItem(ctx context.Context, tx pgx.Tx, in core.DecideInput
 		}
 	}
 	if approve {
-		if err := c.approveFeeds(ctx, tx, v, d, scope, now); err != nil {
+		if err := c.approveFeeds(ctx, tx, v, d, scope, prev, now); err != nil {
 			return res, err
 		}
 		if !pending {
@@ -198,21 +241,33 @@ func (c *Catalog) decideItem(ctx context.Context, tx pgx.Tx, in core.DecideInput
 	return res, nil
 }
 
-func (c *Catalog) approveFeeds(ctx context.Context, tx pgx.Tx, v core.Version, d core.Decision, scope []string, now time.Time) error {
+// approveFeeds adds the feed rows; prev marks a chain step, which records the feed it advanced from.
+func (c *Catalog) approveFeeds(ctx context.Context, tx pgx.Tx, v core.Version, d core.Decision, scope []string, prev string, now time.Time) error {
 	targets, err := feedsByName(ctx, tx, scope)
 	if err != nil {
 		return err
 	}
+	var from *core.ID
+	if prev != "" {
+		src, err := getFeed(ctx, tx, prev)
+		if err != nil {
+			return err
+		}
+		from = &src.ID
+	}
 	for _, f := range targets {
-		err := upsertFeedVersion(ctx, tx, core.FeedApproval{FeedID: f.ID, VersionID: v.ID, DecisionID: d.ID, ApprovedAt: now})
+		err := upsertFeedVersion(ctx, tx, core.FeedApproval{FeedID: f.ID, VersionID: v.ID, DecisionID: d.ID, ApprovedAt: now, PromotedFrom: from})
 		if errors.Is(err, core.ErrAlreadyExists) {
 			continue
 		}
 		if err != nil {
 			return err
 		}
-		if err := c.emit(ctx, tx, now, d.Decider.Subject, "feed.approve", versionSubject(v),
-			map[string]any{"feed": f.Name, "decision_id": int64(d.ID)}); err != nil {
+		data := map[string]any{"feed": f.Name, "decision_id": int64(d.ID)}
+		if prev != "" {
+			data["promoted_from"] = prev
+		}
+		if err := c.emit(ctx, tx, now, d.Decider.Subject, "feed.approve", versionSubject(v), data); err != nil {
 			return err
 		}
 	}

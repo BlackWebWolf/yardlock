@@ -64,6 +64,9 @@ func (c *fakeCatalog) ListScans(_ context.Context, id core.ID) ([]core.ScanVerdi
 	return c.scans[id], nil
 }
 func (c *fakeCatalog) SetItemOutcome(context.Context, core.ID, core.Outcome) error { return nil }
+func (c *fakeCatalog) SetRequestStatus(context.Context, core.ID, core.RequestStatus) error {
+	return nil
+}
 func (c *fakeCatalog) RecordDecision(_ context.Context, d core.Decision) (core.Decision, error) {
 	d.ID = core.ID(len(c.decided) + 1)
 	c.decided = append(c.decided, d)

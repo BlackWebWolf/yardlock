@@ -33,7 +33,9 @@ func (s *Scheduler) HandleHold(ctx context.Context, j core.Job) error {
 	if err != nil {
 		return err
 	}
-	if item.Status != core.ItemPending || v.State != core.StateQuarantined {
+	// A later chain step holds a version that is already approved in the feed before it.
+	step := v.State == core.StateApproved && item.Feed != ""
+	if item.Status != core.ItemPending || (v.State != core.StateQuarantined && !step) {
 		return nil
 	}
 
@@ -42,10 +44,15 @@ func (s *Scheduler) HandleHold(ctx context.Context, j core.Job) error {
 	if err != nil {
 		return err
 	}
-	latest := core.TrustedVerdicts(core.FreshVerdicts(scans, v), v, s.VerifyScan)
-	feeds := make([]core.Feed, 0, len(req.Feeds))
-	approved := make(map[string][]core.Version, len(req.Feeds))
-	for _, name := range req.Feeds {
+	fresh := core.FreshVerdicts(scans, v)
+	if step {
+		fresh = core.LatestVerdicts(scans)
+	}
+	latest := core.TrustedVerdicts(fresh, v, s.VerifyScan)
+	names := req.ItemFeeds(item)
+	feeds := make([]core.Feed, 0, len(names))
+	approved := make(map[string][]core.Version, len(names))
+	for _, name := range names {
 		f, err := s.Catalog.GetFeed(ctx, name)
 		if err != nil {
 			return err
@@ -64,7 +71,7 @@ func (s *Scheduler) HandleHold(ctx context.Context, j core.Job) error {
 		outcomes = append(outcomes, o)
 	}
 
-	missing := core.RequiredMissing(s.Policy, v.Ref.Format, req.Feeds, latest)
+	missing := core.RequiredMissing(s.Policy, v.Ref.Format, names, latest)
 	var until *time.Time
 	allApprove, allReject := true, true
 	for _, o := range outcomes {
@@ -103,6 +110,14 @@ func (s *Scheduler) HandleHold(ctx context.Context, j core.Job) error {
 	if err := s.Catalog.SetItemOutcome(ctx, item.ID, review); err != nil {
 		return err
 	}
+	if req.Status != core.RequestReview {
+		if err := s.Catalog.SetRequestStatus(ctx, req.ID, core.RequestReview); err != nil {
+			return err
+		}
+	}
+	if step {
+		return nil
+	}
 	return s.transition(ctx, v, core.StateNeedsReview, "policy needs review after hold")
 }
 
@@ -131,7 +146,7 @@ func (s *Scheduler) autoDecide(ctx context.Context, req core.Request, item core.
 		return fmt.Errorf("%w: catalog cannot decide atomically", core.ErrInvalid)
 	}
 	in := core.DecideInput{RequestID: req.ID, ItemIDs: []core.ID{item.ID}, Kind: kind, Decider: core.SystemPrincipal,
-		Feeds: req.Feeds, ExpiresAt: expires, Reason: reason, At: now}
+		Feeds: req.ItemFeeds(item), ExpiresAt: expires, Reason: reason, At: now}
 	if _, err := ad.AutoDecide(ctx, in); err != nil && !errors.Is(err, core.ErrConflict) {
 		return err
 	}

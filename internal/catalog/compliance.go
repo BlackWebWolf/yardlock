@@ -244,7 +244,7 @@ func (c *Catalog) FeedChanges(ctx context.Context, feed string, since, until tim
 			LEFT JOIN request_items ri ON ri.id = d.request_item_id
 			LEFT JOIN requests r ON r.id = ri.request_id
 			WHERE d.decided_at >= $2 AND d.decided_at < $3
-			  AND CASE d.kind WHEN 'reject' THEN $1 = ANY(r.feeds) ELSE $1 = ANY(d.feeds) END
+			  AND CASE d.kind WHEN 'reject' THEN $1 = ANY(CASE WHEN ri.feed IS NULL THEN r.feeds ELSE ARRAY[ri.feed] END) ELSE $1 = ANY(d.feeds) END
 			UNION ALL
 			SELECT v.id, v.expires_at, 'expired', '', '', 0, ''
 			FROM versions v JOIN feed_versions fv ON fv.version_id = v.id JOIN feeds f ON f.id = fv.feed_id

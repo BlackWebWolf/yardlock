@@ -213,6 +213,9 @@ func (c *Catalog) ExpireApprovals(ctx context.Context, now time.Time) ([]core.ID
 				map[string]any{"expires_at": v.ExpiresAt.UTC().Format(time.RFC3339Nano)}); err != nil {
 				return err
 			}
+			if err := c.lapseStepsTx(ctx, tx, v.ID, now.UTC()); err != nil {
+				return err
+			}
 			ids = append(ids, v.ID)
 		}
 		return nil
@@ -283,7 +286,10 @@ func (c *Catalog) Promote(ctx context.Context, d core.Decision) (core.Decision, 
 		if d.CI != nil {
 			data["ci"] = ciData(*d.CI)
 		}
-		return c.emit(ctx, tx, now, d.Decider.Subject, "version.promote", versionSubject(v), data)
+		if err := c.emit(ctx, tx, now, d.Decider.Subject, "version.promote", versionSubject(v), data); err != nil {
+			return err
+		}
+		return c.settlePromotedTx(ctx, tx, d, target.Name, now)
 	})
 	if err != nil {
 		return core.Decision{}, err
