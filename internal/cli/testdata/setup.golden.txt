@@ -1,0 +1,70 @@
+$ yardlock setup all --feed prod --repo jetstack --modules
+# npm: ~/.npmrc or the project's .npmrc; npm expands ${YARDLOCK_TOKEN} from the environment (docs/clients/npm.md)
+registry=https://yardlock.example.com/prod/npm/
+//yardlock.example.com/prod/npm/:_authToken=${YARDLOCK_TOKEN}
+
+# Go (docs/clients/go.md): never append ,direct to GOPROXY
+export GOPROXY=https://yardlock.example.com/prod/go
+export GOFLAGS=-mod=mod
+mkdir -p -m 700 "$HOME/.config/yardlock"
+cat >"$HOME/.config/yardlock/goauth" <<'EOF'
+#!/bin/sh
+printf 'https://yardlock.example.com/\n\nAuthorization: Bearer %s\n\n' "$YARDLOCK_TOKEN"
+EOF
+chmod 700 "$HOME/.config/yardlock/goauth"
+export GOAUTH="$HOME/.config/yardlock/goauth"
+
+# Terraform / OpenTofu: ~/.terraformrc or the file named by TF_CLI_CONFIG_FILE (docs/clients/terraform.md)
+provider_installation {
+  network_mirror {
+    url = "https://yardlock.example.com/prod/terraform/providers/"
+  }
+  direct {
+    exclude = ["*/*"]   # never fall back to the public registry
+  }
+}
+
+host "registry.terraform.io" {
+  services = {
+    "modules.v1" = "https://yardlock.example.com/prod/terraform-module/v1/"
+  }
+}
+# credentials: from the environment, or a credentials "yardlock.example.com" block with the token
+export TF_TOKEN_yardlock_example_com="$YARDLOCK_TOKEN"
+export TF_TOKEN_registry_terraform_io="$YARDLOCK_TOKEN"
+
+# Helm (docs/clients/helm.md); classic repositories are the aliases the server maps (YARDLOCK_HELM_REPOSITORIES)
+helm repo add jetstack https://yardlock.example.com/prod/helm/jetstack --username token --password "$YARDLOCK_TOKEN"
+helm registry login yardlock.example.com --username token --password "$YARDLOCK_TOKEN"
+# OCI charts: helm pull oci://yardlock.example.com/prod/<registry>/<path>/<chart> --version <version>
+
+# Docker / OCI (docs/clients/docker.md): the feed is the first element of the image name
+printf '%s' "$YARDLOCK_TOKEN" | docker login yardlock.example.com --username token --password-stdin
+# FROM yardlock.example.com/prod/library/alpine:3.20@sha256:<digest>   (always pin by digest)
+
+# containerd: /etc/containerd/certs.d/docker.io/hosts.toml, with config_path = "/etc/containerd/certs.d" for the
+# CRI registry plugin. Docker Hub names go to Yardlock with no fallback to Docker Hub; the gateway serves them
+# from YARDLOCK_OCI_DEFAULT_FEED. Node pulls need a token in the CRI registry auth config or anonymous pull
+# (docs/securing-your-environment.md).
+server = "https://yardlock.example.com"   # not registry-1.docker.io, which containerd would fall back to
+
+[host."https://yardlock.example.com"]
+  capabilities = ["pull", "resolve"]
+
+$ yardlock setup terraform --feed sandbox --url https://yardlock.localhost:8443
+# Terraform / OpenTofu: ~/.terraformrc or the file named by TF_CLI_CONFIG_FILE (docs/clients/terraform.md)
+provider_installation {
+  network_mirror {
+    url = "https://yardlock.localhost:8443/sandbox/terraform/providers/"
+  }
+  direct {
+    exclude = ["*/*"]   # never fall back to the public registry
+  }
+}
+
+credentials "yardlock.localhost:8443" {
+  token = "ylk_..."
+}
+# yardlock.localhost:8443 has a port, which TF_TOKEN_* cannot name: put the API token in the credentials block above
+# (yardlock setup terraform --write does, in a 0600 file).
+

@@ -208,6 +208,7 @@ type exportRow struct {
 	Package    string     `json:"package"`
 	Version    string     `json:"version"`
 	Digest     string     `json:"digest"`
+	Tags       []string   `json:"tags,omitempty"`
 	ApprovedAt string     `json:"approved_at"`
 	ExpiresAt  *time.Time `json:"expires_at"`
 }
@@ -264,7 +265,7 @@ var exportSpec = spec{
 				if v.Digest != nil {
 					d = *v.Digest
 				}
-				perPkg[i] = append(perPkg[i], exportRow{v.Format, v.Package, v.Version, d, v.Feeds[j].ApprovedAt, v.ExpiresAt})
+				perPkg[i] = append(perPkg[i], exportRow{v.Format, v.Package, v.Version, d, v.Aliases, v.Feeds[j].ApprovedAt, v.ExpiresAt})
 			}
 			return nil
 		})

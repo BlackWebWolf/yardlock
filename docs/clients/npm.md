@@ -9,6 +9,11 @@ registry=https://yardlock.example.com/prod/npm/
 //yardlock.example.com/prod/npm/:_authToken=${YARDLOCK_TOKEN}
 ```
 
+`yardlock setup npm --feed prod` prints these lines for your server; `--write` writes them to
+`~/.config/yardlock/npmrc` (0600) and prints `export NPM_CONFIG_USERCONFIG=...`. The token stays a `${YARDLOCK_TOKEN}`
+reference that npm expands when it reads the file. `--ca <file>` adds `cafile=` for a CA that is not publicly
+trusted (the local stack).
+
 Per-scope routing, keeping other scopes on the default registry:
 
 ```ini

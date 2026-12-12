@@ -29,6 +29,8 @@ x-app-env: &app-env
   YARDLOCK_FORMATS: ${YARDLOCK_LOCAL_FORMATS:-terraform,npm,oci,raw,go,terraform-module,helm}
   YARDLOCK_HELM_REPOSITORIES: ${YARDLOCK_LOCAL_HELM_REPOSITORIES:-jetstack=https://charts.jetstack.io}
   YARDLOCK_REVOKER_GROUPS: revokers
+  # upstream.localhost is the optional local upstream registry (profile `upstream`); `.localhost` makes it plain HTTP.
+  YARDLOCK_OCI_ENDPOINTS: ${YARDLOCK_LOCAL_OCI_ENDPOINTS:-upstream.localhost=upstream.localhost:5000}
 
 services:
   postgres:
@@ -149,7 +151,7 @@ services:
       YARDLOCK_AUDIT_GROUPS: admins,auditors
     volumes:
       - {type: bind, source: "${YARDLOCK_LOCAL_POLICY:-../../examples/policy/standard.yaml}", target: /etc/yardlock/policy.yaml, read_only: true}
-      - {type: bind, source: ./feeds.yaml, target: /etc/yardlock/feeds.yaml, read_only: true}
+      - {type: bind, source: "${YARDLOCK_LOCAL_FEEDS:-./feeds.yaml}", target: /etc/yardlock/feeds.yaml, read_only: true}
       - {type: bind, source: ./npm-keys.json, target: /etc/yardlock/npm-keys.json, read_only: true}
       - {type: bind, source: ./raw-artifacts.json, target: /etc/yardlock/raw-artifacts.json, read_only: true}
       - {type: bind, source: "${YARDLOCK_LOCAL_STATE_DIR:-./.state}/auth", target: /etc/yardlock/auth, read_only: true, bind: {create_host_path: true}}
@@ -176,7 +178,7 @@ services:
       YARDLOCK_EVALUATE_POLL_INTERVAL: 1s
     volumes:
       - {type: bind, source: "${YARDLOCK_LOCAL_POLICY:-../../examples/policy/standard.yaml}", target: /etc/yardlock/policy.yaml, read_only: true}
-      - {type: bind, source: ./feeds.yaml, target: /etc/yardlock/feeds.yaml, read_only: true}
+      - {type: bind, source: "${YARDLOCK_LOCAL_FEEDS:-./feeds.yaml}", target: /etc/yardlock/feeds.yaml, read_only: true}
       - {type: bind, source: ./npm-keys.json, target: /etc/yardlock/npm-keys.json, read_only: true}
       - {type: bind, source: ./raw-artifacts.json, target: /etc/yardlock/raw-artifacts.json, read_only: true}
       - {type: volume, source: secrets, target: /run/yardlock-ca, read_only: true, volume: {subpath: ca}}
@@ -214,6 +216,19 @@ services:
     read_only: true
     restart: unless-stopped
     deploy: {resources: {limits: {memory: 1536m}}}
+
+  # Optional upstream registry for demos (docs/runbooks/local.md): `dc --profile upstream up -d upstream-registry`.
+  # Images pushed to 127.0.0.1:5001 are requestable as upstream.localhost/<repo>, so a tag can be moved upstream.
+  upstream-registry:
+    image: registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+    profiles: [upstream]
+    ports: ["127.0.0.1:${YARDLOCK_LOCAL_UPSTREAM_PORT:-5001}:5000"]
+    volumes:
+      - upstream_registry:/var/lib/registry
+    networks:
+      backend: {aliases: [upstream.localhost]}
+    restart: unless-stopped
+    deploy: {resources: {limits: {memory: 64m}}}
 
   # One-shot: `make local-anchor` signs the audit chain head; `make local-audit-verify` checks the chain against it.
   audit:
@@ -268,3 +283,4 @@ volumes:
   secrets: {}
   jobs_tmp: {}
   scan_tmp: {}
+  upstream_registry: {}

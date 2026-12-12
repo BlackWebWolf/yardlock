@@ -38,7 +38,15 @@ try) DEFAULT_SCANNERS=integrity,npm-heuristics,eol POLICY_FILE="$REPO_DIR/exampl
 *) echo "invalid YARDLOCK_LOCAL_PROFILE: $PROFILE (full or try)" >&2; exit 1 ;;
 esac
 case "$IMAGES" in build | release) ;; *) echo "invalid YARDLOCK_LOCAL_IMAGES: $IMAGES (build or release)" >&2; exit 1 ;; esac
-export YARDLOCK_LOCAL_SCANNERS="${YARDLOCK_LOCAL_SCANNERS:-$DEFAULT_SCANNERS}" YARDLOCK_LOCAL_POLICY="$POLICY_FILE"
+# YARDLOCK_LOCAL_POLICY and YARDLOCK_LOCAL_FEEDS replace the policy and feeds files for this run (not saved).
+abspath() { case "$1" in /*) echo "$1" ;; *) echo "$PWD/$1" ;; esac; }
+POLICY_FILE=$(abspath "${YARDLOCK_LOCAL_POLICY:-$POLICY_FILE}")
+FEEDS_FILE=$(abspath "${YARDLOCK_LOCAL_FEEDS:-$LOCAL_DIR/feeds.yaml}")
+for f in "$POLICY_FILE" "$FEEDS_FILE"; do
+	[ -f "$f" ] || { echo "no such file: $f" >&2; exit 1; }
+done
+export YARDLOCK_LOCAL_SCANNERS="${YARDLOCK_LOCAL_SCANNERS:-$DEFAULT_SCANNERS}" YARDLOCK_LOCAL_POLICY="$POLICY_FILE" \
+	YARDLOCK_LOCAL_FEEDS="$FEEDS_FILE"
 if [ "$PUBLIC_PORT" = 443 ]; then PUBLIC_HOSTPORT="$LOCAL_HOST"; else PUBLIC_HOSTPORT="$LOCAL_HOST:$PUBLIC_PORT"; fi
 PUBLIC_URL="https://$PUBLIC_HOSTPORT"
 # Caddy answers on the public port too (containers reach it by name), plus the published one when they differ.
@@ -61,6 +69,7 @@ fi
 dc() {
 	local files=(-f "$LOCAL_DIR/compose.yaml")
 	[ -f "$STATE_DIR/checks.yaml" ] && files+=(-f "$LOCAL_DIR/compose.checks.yaml")
+	[ -f "$STATE_DIR/sinks.json" ] && files+=(-f "$LOCAL_DIR/compose.sinks.yaml")
 	docker compose -p "$PROJECT" "${files[@]}" "$@"
 }
 

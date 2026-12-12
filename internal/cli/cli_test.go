@@ -79,8 +79,9 @@ func (h *harness) env(token string) Env {
 			}
 			return ""
 		},
-		HTTP: h.srv.Client(),
-		Now:  func() time.Time { return t0 },
+		HTTP:         h.srv.Client(),
+		Now:          func() time.Time { return t0 },
+		PollInterval: 10 * time.Millisecond,
 	}
 }
 

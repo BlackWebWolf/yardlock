@@ -44,7 +44,8 @@ an exception process.
 ## 2. Client configuration (make the gateway the default)
 
 Ship these through MDM profiles, golden images, dotfiles and CI base images. Replace `yardlock.example.com` and the
-feed name.
+feed name, or let `yardlock setup <npm|go|terraform|helm|docker|containerd|all> --feed prod` print them for your
+server ([CLI](cli.md#client-configuration-yardlock-setup)). Tokens stay references to `YARDLOCK_TOKEN`.
 
 ```ini
 # npm: global npmrc (npm config get globalconfig)
@@ -92,7 +93,7 @@ server = "https://yardlock.example.com"   # not registry-1.docker.io, which cont
   capabilities = ["pull", "resolve"]
 ```
 
-Node pulls carry no `docker login`: give the CRI registry auth config a Yardlock token, or enable anonymous pull
+`yardlock setup containerd` prints this file for your server. Node pulls carry no `docker login`: give the CRI registry auth config a Yardlock token, or enable anonymous pull
 (`YARDLOCK_OCI_ANONYMOUS_PULL=true`) on a gateway that only the cluster network can reach. With layer 1 in place, a node
 cannot pull `nginx:latest` from Docker Hub even if a manifest asks for it. On EKS, put this in the node launch template
 or nodeadm configuration. Details: [Docker/OCI](clients/docker.md).

@@ -33,6 +33,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- CLI: `request`, `status` and `why` take `--exit-code` (8 while undecided, 9 when decided and not installable, 0
+  only when approved) and `--wait[=DURATION]` (poll until decided, default timeout 30m, exit 8 on timeout). Without
+  the flags the exit codes are unchanged. See [docs/cli.md](docs/cli.md), which also documents the `--json` shapes.
+- CLI: `yardlock setup <npm|go|terraform|helm|docker|containerd|all> --feed F` prints the client configuration
+  of docs/clients for the server; `--write` writes npmrc, terraformrc and the `GOAUTH` helper into
+  `~/.config/yardlock` (0600/0700) and prints the exports. The token is never printed (`${YARDLOCK_TOKEN}`
+  references). `--ca` covers a CA that is not publicly trusted, including the macOS keychain command for Go,
+  Terraform and Helm. The Go docs' helper moved to `~/.config/yardlock/goauth`.
+- Local stack: `.state/sinks.json` (optional) is mounted on gateway and jobs as `YARDLOCK_NOTIFY_SINKS_FILE`, with
+  `host.docker.internal` mapped for receivers on the host. `YARDLOCK_LOCAL_FEEDS` replaces the feeds file, and
+  `YARDLOCK_LOCAL_POLICY` is now honoured by the scripts (it was overwritten by the profile's policy).
+- Local stack: users added to `users.json` (and changed groups) reach an existing stack on the next `make local-up`
+  through `devidp sync-users`, keeping existing passwords and tokens; stacks created before `frank` and `grace`
+  existed get their API tokens. alice is in `yardlock-seeders`, for demos of the policy seed gate.
+- Local stack: optional upstream registry (`registry:2`, compose profile `upstream`, `upstream.localhost` in
+  `YARDLOCK_OCI_ENDPOINTS`) to move a tag upstream in demos. docs/runbooks/local.md covers containers, `docker build`
+  and kind reaching the stack.
+- CLI: `status --findings` lists every finding (check, rule id, severity, location, title).
+- CLI: `export --format json` adds `tags` (OCI tags and other aliases) next to the digest.
+- MCP `check_version` adds `decided` and `next_action` (`install`, `wait_for_decision`, `request`,
+  `pick_another_version`); `state` and `installable` are unchanged.
 - Audit log export to CSV for evidence: `GET /audit/events?format=csv` with the usual filters, and an
   "Export as CSV" button on the Audit page with a period. Rows are oldest first and keep each event's hash and
   previous hash. The Audit page has a Rejections tab.

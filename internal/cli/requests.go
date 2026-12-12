@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -21,6 +22,7 @@ var requestSpec = spec{
 	flags: func(o *opts, fs *flag.FlagSet) {
 		fs.Var(&o.feeds, "feed", "target feed (repeatable)")
 		fs.StringVar(&o.reason, "reason", "", "justification (required)")
+		decisionFlags(o, fs)
 	},
 	run: runRequest,
 }
@@ -70,6 +72,10 @@ func runRequest(ctx context.Context, r *runner, pos []string) error {
 		created, raws = append(created, rq), append(raws, raw)
 		items = items[n:]
 	}
+	var waitErr error
+	if failure == nil && r.o.wait.on {
+		waitErr = r.waitRequests(ctx, created, raws)
+	}
 	if r.o.json {
 		if err := r.printJSON(raws); err != nil {
 			return err
@@ -85,44 +91,129 @@ func runRequest(ctx context.Context, r *runner, pos []string) error {
 	if failure != nil && len(created) > 0 {
 		return fmt.Errorf("%w (%d request(s) were created before the failure)", failure, len(created))
 	}
-	return failure
+	if failure != nil {
+		return failure
+	}
+	if errors.Is(waitErr, errWaitTimeout) {
+		return r.waitTimeout("request")
+	}
+	if waitErr != nil {
+		return waitErr
+	}
+	if r.o.exitCode {
+		if code := requestsExit(created); code != ExitOK {
+			return exitError{code}
+		}
+	}
+	return nil
+}
+
+// waitRequests polls each created request until it is decided, replacing its entry in created and raws.
+func (r *runner) waitRequests(ctx context.Context, created []request, raws []any) error {
+	for i := range created {
+		last := ""
+		err := r.poll(ctx, func(ctx context.Context) (bool, error) {
+			rq, raw, err := fetch[request](ctx, r, "GET", fmt.Sprintf("/requests/%d", created[i].ID), nil, nil)
+			if err != nil {
+				return false, err
+			}
+			created[i], raws[i] = rq, raw
+			if s := rq.outcome(); rq.pending() && s != last {
+				_, _ = fmt.Fprintf(r.errw, "waiting for request %d (%s)\n", rq.ID, s)
+				last = s
+			}
+			return !rq.pending(), nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 var statusSpec = spec{
-	name: "status", summary: "show a request with per-item outcome and scan summary", usage: "<request-id>",
+	name: "status", summary: "show a request with per-item outcome and scan summary",
+	usage: "<request-id> [--findings] [--exit-code] [--wait[=DURATION]]",
+	flags: func(o *opts, fs *flag.FlagSet) {
+		fs.BoolVar(&o.findings, "findings", false, "list every scan finding (check, rule, severity, location, title)")
+		decisionFlags(o, fs)
+	},
 	run: func(ctx context.Context, r *runner, pos []string) error {
 		id, err := idArg(pos, "request-id")
 		if err != nil {
 			return err
 		}
-		rq, raw, err := fetch[request](ctx, r, "GET", "/requests/"+id, nil, nil)
-		if err != nil {
+		var rq request
+		var raw json.RawMessage
+		get := func(ctx context.Context) (bool, error) {
+			rq, raw, err = fetch[request](ctx, r, "GET", "/requests/"+id, nil, nil)
+			return err == nil && !rq.pending(), err
+		}
+		if r.o.wait.on {
+			err = r.poll(ctx, get)
+		} else {
+			_, err = get(ctx)
+		}
+		timedOut := errors.Is(err, errWaitTimeout)
+		if err != nil && !timedOut {
 			return err
 		}
-		if r.o.json {
-			return r.printJSON(raw)
+		if err := r.printStatus(rq, raw); err != nil {
+			return err
 		}
-		_, _ = fmt.Fprintf(r.out, "Request %d  %s  feeds=%s  requester=%s\n", rq.ID, rq.outcome(), strings.Join(rq.Feeds, ","), rq.Requester.Subject)
-		if rq.Reason != "" {
-			_, _ = fmt.Fprintf(r.out, "Reason: %s\n", rq.Reason)
+		switch {
+		case timedOut:
+			return r.waitTimeout("request " + id)
+		case r.o.exitCode:
+			if code := requestsExit([]request{rq}); code != ExitOK {
+				return exitError{code}
+			}
 		}
-		_, _ = fmt.Fprintf(r.out, "Link: %s\n\n", r.link(rq.ID))
-		r.printItems(rq)
-		if len(rq.Scans) == 0 {
-			return nil
-		}
-		names := map[int64]string{}
-		for _, it := range rq.Items {
-			names[it.Version.ID] = it.Version.Package + "@" + it.Version.Version
-		}
-		_, _ = fmt.Fprintln(r.out)
-		tw := newTable(r.out)
-		row(tw, "SCAN OF", "SCANNER", "RESULT", "FINDINGS", "SUMMARY")
-		for _, s := range rq.Scans {
-			row(tw, dash(names[s.VersionID]), s.Scanner, s.Status, len(s.Findings), dash(s.Summary))
-		}
-		return tw.Flush()
+		return nil
 	},
+}
+
+func (r *runner) printStatus(rq request, raw json.RawMessage) error {
+	if r.o.json {
+		return r.printJSON(raw)
+	}
+	_, _ = fmt.Fprintf(r.out, "Request %d  %s  feeds=%s  requester=%s\n", rq.ID, rq.outcome(), strings.Join(rq.Feeds, ","), rq.Requester.Subject)
+	if rq.Reason != "" {
+		_, _ = fmt.Fprintf(r.out, "Reason: %s\n", rq.Reason)
+	}
+	_, _ = fmt.Fprintf(r.out, "Link: %s\n\n", r.link(rq.ID))
+	r.printItems(rq)
+	if len(rq.Scans) == 0 {
+		return nil
+	}
+	names := map[int64]string{}
+	for _, it := range rq.Items {
+		names[it.Version.ID] = it.Version.Package + "@" + it.Version.Version
+	}
+	_, _ = fmt.Fprintln(r.out)
+	tw := newTable(r.out)
+	row(tw, "SCAN OF", "SCANNER", "RESULT", "FINDINGS", "SUMMARY")
+	for _, s := range rq.Scans {
+		row(tw, dash(names[s.VersionID]), s.Scanner, s.Status, len(s.Findings), dash(s.Summary))
+	}
+	if err := tw.Flush(); err != nil || !r.o.findings {
+		return err
+	}
+	_, _ = fmt.Fprintln(r.out)
+	tw = newTable(r.out)
+	row(tw, "FINDING IN", "CHECK", "RULE", "SEVERITY", "LOCATION", "TITLE")
+	n := 0
+	for _, s := range rq.Scans {
+		for _, f := range s.Findings {
+			row(tw, dash(names[s.VersionID]), s.Scanner, dash(f.ID), dash(f.Severity), dash(f.Location), dash(f.Title))
+			n++
+		}
+	}
+	if n == 0 {
+		_, _ = fmt.Fprintln(r.out, "No findings.")
+		return nil
+	}
+	return tw.Flush()
 }
 
 var approveSpec = decideSpec("approve", "approve a request's items")
