@@ -125,7 +125,13 @@ config:
     checks: []
     trustedKeys: []       # hex Ed25519 public keys of scan workers the gateway trusts
     timeout: 5m
+    # Two lanes (River queues): scans of large versions (largeMinSize, or a format in largeFormats) run in
+    # scan_large with largeConcurrency workers, everything else in scan with concurrency - largeConcurrency (at
+    # least 1), so a multi-GB image or provider never blocks npm or lockfile scans.
     concurrency: 2
+    largeConcurrency: 1
+    largeMinSize: 64Mi
+    largeFormats: [oci, helm]
   # PostgreSQL roles (B1/B5, ADR 0005/0006). `yardlock migrate` runs as the schema owner
   # (secrets.migrateDatabaseDsn) and creates/grants these roles; every component connects as its own.
   # Use distinct names per database when several installs share one PostgreSQL cluster.
@@ -255,11 +261,11 @@ worker:
     minReplicaCount: 1
     maxReplicaCount: 10
     pollingInterval: 30
-    # River queue depth of the scan queue.
+    # River queue depth of both scan lanes.
     postgres:
-      query: "SELECT count(*) FROM river_job WHERE state = 'available' AND queue = 'scan'"
+      query: "SELECT count(*) FROM river_job WHERE state = 'available' AND queue IN ('scan', 'scan_large')"
       targetQueryValue: "5"
-      connectionFromEnv: YARDLOCK_DATABASE_DSN_SCAN  # RLS: the scan role sees only the scan queue
+      connectionFromEnv: YARDLOCK_DATABASE_DSN_SCAN  # RLS: the scan role sees only the scan lanes
     authenticationRef: ""   # name of an existing KEDA TriggerAuthentication (optional)
 
 migrations:

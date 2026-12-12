@@ -89,6 +89,10 @@ func open(ctx context.Context, cfg config.Config, role config.Role, log *slog.Lo
 	}
 	d.Queue = rq
 	d.Catalog = catalog.New(pool, catalog.WithAudit(audit.AppendTx), catalog.WithQueue(rq), catalog.WithClock(d.Now))
+	rq.lanes = &scanLanes{minSize: cfg.ScanLargeMinSize, version: d.Catalog.GetVersionByID, files: d.Catalog.ListFiles}
+	for _, f := range cfg.ScanLargeFormats {
+		rq.lanes.formats = append(rq.lanes.formats, core.Format(f))
+	}
 	d.Audit = audit.New(pool)
 	d.Blobs = o.Blobs
 	if d.Blobs == nil {

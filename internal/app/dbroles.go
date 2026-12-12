@@ -118,12 +118,13 @@ func (w *Worker) buildScan(ctx context.Context, cfg config.Config, log *slog.Log
 		return fail(err)
 	}
 	r := &scan.Runner{Source: store, Blobs: d.Blobs, Key: key, Scanners: scanners, Timeout: cfg.ScanTimeout, Log: log, Sink: store}
-	if err := r.Register(workers); err != nil {
+	small, large := cfg.ScanLaneConcurrency()
+	if err := queue.Register(workers, core.JobScan, scanSlots(cfg.ScanConcurrency, scanSlotWait, r.Handle)); err != nil {
 		return fail(err)
 	}
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
 		MaxAttempts: queue.DefaultMaxAttempts, Workers: workers, JobTimeout: cfg.ScanTimeout + time.Minute,
-		Queues: map[string]river.QueueConfig{ScanQueue: {MaxWorkers: cfg.ScanConcurrency}},
+		Queues: map[string]river.QueueConfig{ScanQueue: {MaxWorkers: small}, ScanLargeQueue: {MaxWorkers: large}},
 		// Maintenance (cleaner, rescuer, scheduler) needs the whole river_job table; the jobs worker leads.
 		LeaderElectionDisabled: true,
 	})
@@ -131,8 +132,33 @@ func (w *Worker) buildScan(ctx context.Context, cfg config.Config, log *slog.Log
 		return fail(fmt.Errorf("river scan worker: %w", err))
 	}
 	w.start, w.stop = client.Start, client.Stop
-	log.Info("scan worker ready", "key_id", scan.KeyID(key.Public().(ed25519.PublicKey)), "scanners", cfg.Scanners)
+	log.Info("scan worker ready", "key_id", scan.KeyID(key.Public().(ed25519.PublicKey)), "scanners", cfg.Scanners,
+		"concurrency", small, "large_concurrency", large)
 	return nil
+}
+
+// scanSlotWait bounds how long a scan waits for a slot before going back to its queue; it stays below the
+// minute of slack the River job timeout leaves on top of YARDLOCK_SCAN_TIMEOUT.
+const scanSlotWait = 45 * time.Second
+
+// scanSlots caps the scans running at once across both lanes at n. It only binds when the lanes add up to
+// more than n (YARDLOCK_SCAN_CONCURRENCY=1): a waiting scan takes the next free slot, in arrival order, or
+// is snoozed (no attempt used) after wait.
+func scanSlots(n int, wait time.Duration, h queue.Handler) queue.Handler {
+	slots := make(chan struct{}, n)
+	return func(ctx context.Context, j core.Job) error {
+		t := time.NewTimer(wait)
+		defer t.Stop()
+		select {
+		case slots <- struct{}{}:
+		case <-t.C:
+			return river.JobSnooze(0)
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		defer func() { <-slots }()
+		return h(ctx, j)
+	}
 }
 
 // scanProvenance gives provenance.Store read access only; the scan role cannot record material.

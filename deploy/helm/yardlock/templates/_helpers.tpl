@@ -148,6 +148,8 @@ annotations: {{- toYaml . | nindent 2 }}
 {{- with .Values.config.scan.trustedKeys }}
 - {name: YARDLOCK_SCAN_TRUSTED_KEYS, value: {{ join "," . | quote }}}
 {{- end }}
+- {name: YARDLOCK_SCAN_LARGE_MIN_SIZE, value: {{ .Values.config.scan.largeMinSize | quote }}}
+- {name: YARDLOCK_SCAN_LARGE_FORMATS, value: {{ join "," .Values.config.scan.largeFormats | quote }}}
 {{- if .Values.config.feeds }}
 - {name: YARDLOCK_FEEDS_FILE, value: /etc/yardlock/feeds/feeds.yaml}
 {{- end }}

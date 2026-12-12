@@ -155,7 +155,13 @@ type Config struct {
 	ScanTrustedKeys []string
 	Scanners        []string
 	ScanTimeout     time.Duration
-	ScanConcurrency int
+	// ScanConcurrency is the total of parallel scans per worker; ScanLargeConcurrency of them serve the
+	// large lane, the rest (at least one) the default lane.
+	ScanConcurrency      int
+	ScanLargeConcurrency int
+	// Scans of versions at least ScanLargeMinSize bytes, or of ScanLargeFormats, go to the large lane.
+	ScanLargeMinSize int64
+	ScanLargeFormats []string
 	// ChecksFile declares external checks (YAML); Checks is the built-in registry plus those.
 	ChecksFile string
 	Checks     *check.Registry
@@ -302,6 +308,27 @@ func (l *loader) integer(key string, def, lo, hi int) int {
 	return n
 }
 
+// size parses bytes, optionally with a Ki, Mi or Gi suffix (a trailing B is allowed).
+func (l *loader) size(key string, def int64) int64 {
+	s := l.raw(key)
+	if s == "" {
+		return def
+	}
+	num, mult := strings.TrimSuffix(s, "B"), int64(1)
+	for suf, m := range map[string]int64{"Ki": 1 << 10, "Mi": 1 << 20, "Gi": 1 << 30} {
+		if n, ok := strings.CutSuffix(num, suf); ok {
+			num, mult = n, m
+			break
+		}
+	}
+	n, err := strconv.ParseInt(num, 10, 64)
+	if err != nil || n < 0 || n > (1<<62)/mult {
+		l.errorf("%s%s: invalid size %q (bytes, or with Ki, Mi, Gi)", prefix, key, s)
+		return def
+	}
+	return n * mult
+}
+
 func (l *loader) boolDefault(key string, def bool) bool {
 	if l.raw(key) == "" {
 		return def
@@ -409,6 +436,9 @@ func load(l *loader) (Config, error) {
 		Scanners:                   list(l.str("SCANNERS", "")),
 		ScanTimeout:                l.dur("SCAN_TIMEOUT", 5*time.Minute),
 		ScanConcurrency:            l.integer("SCAN_CONCURRENCY", 2, 1, 256),
+		ScanLargeConcurrency:       l.integer("SCAN_LARGE_CONCURRENCY", 1, 1, 256),
+		ScanLargeMinSize:           l.size("SCAN_LARGE_MIN_SIZE", 64<<20),
+		ScanLargeFormats:           list(l.str("SCAN_LARGE_FORMATS", "oci,helm")),
 		ChecksFile:                 l.str("CHECKS_FILE", ""),
 		ExpireEvery:                l.dur("EXPIRE_EVERY", 5*time.Minute),
 		PromoteEvery:               l.dur("PROMOTE_EVERY", 15*time.Minute),
@@ -711,6 +741,11 @@ func (c Config) validate() []error {
 			add("%sSCANNERS: unknown check %q (known: %s)", prefix, s, strings.Join(c.Registry().Names(), ", "))
 		}
 	}
+	for _, f := range c.ScanLargeFormats {
+		if !slices.Contains(AllFormats, f) {
+			add("%sSCAN_LARGE_FORMATS: unknown format %q (known: %s)", prefix, f, strings.Join(AllFormats, ", "))
+		}
+	}
 	for name, keys := range map[string][]string{"SCAN_TRUSTED_KEYS": c.ScanTrustedKeys, "AUDIT_ANCHOR_TRUSTED_KEYS": c.AuditAnchorTrustedKeys} {
 		for _, k := range keys {
 			if b, err := hex.DecodeString(k); err != nil || len(b) != 32 {
@@ -793,4 +828,9 @@ func (c Config) Require(role Role) error {
 		errs = append(errs, fmt.Errorf("unknown role %q", role))
 	}
 	return errors.Join(errs...)
+}
+
+// ScanLaneConcurrency splits ScanConcurrency into the default and large lanes; each gets at least one worker.
+func (c Config) ScanLaneConcurrency() (small, large int) {
+	return max(1, c.ScanConcurrency-c.ScanLargeConcurrency), c.ScanLargeConcurrency
 }

@@ -146,6 +146,12 @@ Measured on the local stack: one scan peaks at ~590 MiB (`node:14-alpine`), `vul
 the trivy + osv databases take ~2.2 GB on disk (5 Gi PVC leaves room for a refresh). Gateway ~200 MiB, jobs
 ~160 MiB at rest; jobs and worker stream OCI blobs through `/tmp` (ephemeral storage up to 2-4 GiB).
 
+Scans run in two lanes (River queues): `scan_large` for versions of at least `config.scan.largeMinSize` (default
+64Mi) or of a format in `config.scan.largeFormats` (default `oci`, `helm`), `scan` for the rest. Each worker runs
+`config.scan.largeConcurrency` large scans and `config.scan.concurrency` minus that small ones, so a Terraform provider
+or multi-arch image never queues npm and lockfile scans behind it; with `concurrency: 1` the two lanes take turns on
+one slot. Memory follows `config.scan.concurrency`, the total. KEDA scales on the depth of both lanes.
+
 A small install fits **one 2 vCPU / 8 GiB node** with `worker.replicas: 1`, `config.scan.concurrency: 1`,
 gateway HPA and PDBs off, and the requests/limits of `examples/values-eks-example.yaml` (worker
 640Mi/1280Mi, jobs 160Mi/512Mi, vuln-DB refresh up to 1536Mi). 4 GiB nodes leave no room for a scan plus a DB

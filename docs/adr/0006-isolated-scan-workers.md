@@ -62,7 +62,7 @@ with exactly:
 - `INSERT` on `scan_runs` (every column except `id` and `notified_at`, plus `SELECT (id)` for
   `RETURNING`) and on `findings`;
 - `SELECT, INSERT, UPDATE` on `river_job` and `river_queue`, limited by row-level security to
-  `queue = 'scan'` / `name = 'scan'` (gateway and jobs get permissive policies; the owner bypasses RLS);
+  the scan lanes `scan` and `scan_large` (gateway and jobs get permissive policies; the owner bypasses RLS);
 - nothing on `requests`, `request_comments`, `decisions`, `feed_versions`, `audit_events` or any
   other table, and no `CREATE` on the schema.
 

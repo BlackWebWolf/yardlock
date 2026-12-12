@@ -141,7 +141,10 @@ non-alphanumeric character replaced by `_` (Docker Hub is `DOCKER_IO`). Read by 
 | `YARDLOCK_SCAN_KEY` | | scan | scan | *secret*. Hex Ed25519 seed the scan worker signs verdicts with. Pass it as the variable, not `YARDLOCK_SCAN_KEY_FILE`: the worker hides its own environment from the checks it runs, but a key file stays readable to them (the worker logs a warning). |
 | `YARDLOCK_SCAN_TRUSTED_KEYS` | | | serve, jobs | Hex Ed25519 public keys whose verdicts the gateway trusts. |
 | `YARDLOCK_SCAN_TIMEOUT` | `5m` | | scan | Time limit of one scan. |
-| `YARDLOCK_SCAN_CONCURRENCY` | `2` | | scan | Parallel scans per worker (1-256). |
+| `YARDLOCK_SCAN_CONCURRENCY` | `2` | | scan | Parallel scans per worker (1-256), both lanes together: the default lane (River queue `scan`) gets this minus `YARDLOCK_SCAN_LARGE_CONCURRENCY`, at least 1. At `1` the two lanes share one slot and take turns. |
+| `YARDLOCK_SCAN_LARGE_CONCURRENCY` | `1` | | scan | Parallel scans per worker in the large lane (River queue `scan_large`), so big artifacts never hold up small ones (1-256); see the next two variables for what counts as large. |
+| `YARDLOCK_SCAN_LARGE_MIN_SIZE` | `64Mi` | | serve, jobs | Versions whose files add up to at least this many bytes (suffix `Ki`, `Mi`, `Gi`) scan in the large lane; `0` sends only `YARDLOCK_SCAN_LARGE_FORMATS` there. |
+| `YARDLOCK_SCAN_LARGE_FORMATS` | `oci,helm` | | serve, jobs | Formats that always scan in the large lane, whatever their size. |
 | `YARDLOCK_SCAN_ALLOW_PRIVILEGED_DB` | `false` | | scan | Development only: let the scan worker start with a database role that can write approvals. |
 | `YARDLOCK_VULN_CACHE_DIR` | | `trivy`, `osv` or `grype` enabled | scan, vuln-db | Offline vulnerability database root shared by the CLI checks. |
 | `YARDLOCK_TRIVY_BINARY` | `trivy` | | scan, vuln-db | Path or `PATH` name of the trivy binary. |
