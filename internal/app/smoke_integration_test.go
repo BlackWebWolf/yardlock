@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -213,15 +214,15 @@ func TestSmoke(t *testing.T) {
 	ociVersion, err := g.Catalog.GetVersion(ctx, core.VersionKey{Ref: keys[core.FormatOCI].Ref, Version: uv.Name})
 	must(t, err)
 
-	createRequest := func(feed string, fs ...core.Format) int64 {
+	createRequest := func(target string, fs ...core.Format) int64 {
 		t.Helper()
 		var items []map[string]string
 		for _, f := range fs {
 			items = append(items, map[string]string{"format": string(f), "package": keys[f].Ref.Name, "version": keys[f].Version})
 		}
-		code, b, _ := call("POST", "/api/v1/requests", requester, map[string]any{"items": items, "feeds": []string{feed}, "reason": "smoke " + feed})
+		code, b, _ := call("POST", "/api/v1/requests", requester, map[string]any{"items": items, "target": target, "reason": "smoke " + target})
 		if code != 201 {
-			t.Fatalf("create %s request = %d %s", feed, code, b)
+			t.Fatalf("create %s request = %d %s", target, code, b)
 		}
 		var created struct {
 			ID int64 `json:"id"`
@@ -273,8 +274,10 @@ func TestSmoke(t *testing.T) {
 		must(t, err)
 		return r.Status == core.RequestDecided
 	})
+	// Its sandbox step: the policy reviews npm and auto-approves the image.
+	waitFor(t, "npm needs review", func() bool { return versionOf(core.FormatNPM).State == core.StateNeedsReview })
+	waitFor(t, "oci approved in sandbox", func() bool { return versionOf(core.FormatOCI).State == core.StateApproved })
 	for _, f := range []core.Format{core.FormatNPM, core.FormatOCI} {
-		waitFor(t, string(f)+" needs review", func() bool { return versionOf(f).State == core.StateNeedsReview })
 		if v := versionOf(f); v.Digest == "" {
 			t.Fatalf("%s digest not pinned", f)
 		}
@@ -291,6 +294,22 @@ func TestSmoke(t *testing.T) {
 	}
 	if code, b, _ := call("POST", fmt.Sprintf("/api/v1/requests/%d/decision", prodReq), approver, map[string]any{"kind": "approve", "reason": "smoke ok"}); code != 200 {
 		t.Fatalf("approve = %d %s", code, b)
+	}
+	// The request goes sandbox, staging, prod: each next step appears once the previous feed approved, and is decided there.
+	waitFor(t, "prod request decided feed by feed", func() bool {
+		r, err := g.Catalog.GetRequest(ctx, core.ID(prodReq))
+		must(t, err)
+		if r.Status == core.RequestDecided {
+			return true
+		}
+		if slices.ContainsFunc(r.Items, func(it core.RequestItem) bool { return it.Status == core.ItemPending }) {
+			call("POST", fmt.Sprintf("/api/v1/requests/%d/decision", prodReq), approver, map[string]any{"kind": "approve", "reason": "step ok"})
+		}
+		return false
+	})
+	if r, err := g.Catalog.GetRequest(ctx, core.ID(prodReq)); err != nil || len(r.Items) != 6 ||
+		slices.ContainsFunc(r.Items, func(it core.RequestItem) bool { return it.Status != core.ItemApproved }) {
+		t.Fatalf("prod request steps = %+v %v", r.Items, err)
 	}
 	if code, b, _ := call("GET", fmt.Sprintf("/api/v1/requests/%d", prodReq), approver, nil); code != 200 || !strings.Contains(string(b), "signature_valid\":true") {
 		t.Fatalf("request detail = %d %s", code, b)

@@ -20,7 +20,7 @@ const (
 )
 
 // actions lists what p may do with v now: promote_to mirrors the checks of POST /versions/{id}/promote
-// (source approval, approver rights, F05 protected refs) and request_for every feed v is not active in.
+// (source approval, approver rights, never a pipeline) and request_for every feed v is not active in.
 // The F09 gate may still turn a promotion into a pending request (202).
 func (a *API) actions(r *http.Request, p core.Principal, v core.Version, feeds []core.Feed, aps []core.FeedApproval) map[string]any {
 	servable := v.Approved(a.now())
@@ -39,8 +39,7 @@ func (a *API) actions(r *http.Request, p core.Principal, v core.Version, feeds [
 		if v.State != core.StateRevoked {
 			request = append(request, f.Name)
 		}
-		if servable && f.PromotesFrom != nil && active[*f.PromotesFrom] && isApprover(p, f) &&
-			a.requireProtectedRef(r, p, []string{f.Name}) == nil {
+		if servable && f.PromotesFrom != nil && active[*f.PromotesFrom] && isApprover(p, f) && p.Kind != core.PrincipalPipeline {
 			promote = append(promote, f.Name)
 		}
 	}

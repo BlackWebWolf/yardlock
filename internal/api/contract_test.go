@@ -101,7 +101,7 @@ func TestCreateRequestKinds(t *testing.T) {
 	if res := e.do(asUser(alice), "POST", "/requests/"+itoa(out.ID)+"/decision", map[string]any{"kind": "approve", "reason": "me"}); res.status != http.StatusForbidden {
 		t.Fatalf("break_glass self approval: %d", res.status)
 	}
-	if res := e.do(asUser(carol), "POST", "/requests/"+itoa(out.ID)+"/decision", map[string]any{"kind": "approve", "reason": "ok"}); res.status != http.StatusOK {
+	if res := e.do(asUser(sam), "POST", "/requests/"+itoa(out.ID)+"/decision", map[string]any{"kind": "approve", "reason": "ok"}); res.status != http.StatusOK {
 		t.Fatalf("break_glass approval: %d %s", res.status, res.body)
 	}
 }

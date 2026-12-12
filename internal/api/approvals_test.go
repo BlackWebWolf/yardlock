@@ -32,14 +32,15 @@ func (f *fakeCatalog) ApprovalQueue(_ context.Context, q catalog.QueueQuery) ([]
 	defer f.mu.Unlock()
 	var out []catalog.QueueEntry
 	for _, r := range f.requests {
-		covered := !slices.ContainsFunc(r.Feeds, func(x string) bool { return !slices.Contains(q.Feeds, x) })
-		if r.Status != core.RequestReview || r.Requester.Subject == q.ExcludeRequester || !covered {
+		if r.Status != core.RequestReview || r.RequestedBy(q.ExcludeRequester) {
 			continue
 		}
 		hdr := *r
 		hdr.Items = nil
 		for _, it := range r.Items {
-			if it.Status == core.ItemPending && fmt.Sprint(it.ID) > q.Page.Cursor {
+			feeds := r.ItemFeeds(it)
+			covered := !slices.ContainsFunc(feeds, func(x string) bool { return !slices.Contains(q.Feeds, x) })
+			if covered && it.Status == core.ItemPending && fmt.Sprint(it.ID) > q.Page.Cursor {
 				out = append(out, catalog.QueueEntry{Request: hdr, Item: it})
 			}
 		}
@@ -94,11 +95,12 @@ type queueOut struct {
 
 func TestApprovalQueue(t *testing.T) {
 	f := newFixture(t)
-	first := f.create(t, []string{"prod"}, "1.0.0")
-	second := f.create(t, []string{"prod"}, "2.0.0", "2.1.0")
-	both := f.create(t, []string{"staging", "prod"}, "3.0.0")
-	scanning := f.create(t, []string{"prod"}, "4.0.0") // stays open
-	for _, r := range []reqOut{first, second, both} {
+	first := f.createLegacy(t, []string{"prod"}, "1.0.0")
+	second := f.createLegacy(t, []string{"prod"}, "2.0.0", "2.1.0")
+	both := f.createLegacy(t, []string{"prod", "staging"}, "3.0.0")
+	scanning := f.createLegacy(t, []string{"prod"}, "4.0.0") // stays open
+	chain := f.create(t, []string{"prod"}, "6.0.0")          // its sandbox step is up
+	for _, r := range []reqOut{first, second, both, chain} {
 		f.review(t, r.ID)
 	}
 
@@ -137,8 +139,8 @@ func TestApprovalQueue(t *testing.T) {
 		}
 	}
 
-	// dave approves only sandbox: nothing qualifies.
-	if q, _ := get(asUser(dave), ""); len(q.Items) != 0 {
+	// dave approves only sandbox: only the chain request's sandbox step qualifies.
+	if q, _ := get(asUser(dave), ""); len(q.Items) != 1 || q.Items[0].RequestID != chain.ID {
 		t.Fatalf("dave: %+v", q)
 	}
 
@@ -222,9 +224,9 @@ func TestPromotableEndpoint(t *testing.T) {
 
 func TestListRequestsFeedFilter(t *testing.T) {
 	f := newFixture(t)
-	f.create(t, []string{"prod"}, "1.0.0")
-	f.create(t, []string{"staging"}, "2.0.0")
-	f.create(t, []string{"staging", "prod"}, "3.0.0")
+	f.createLegacy(t, []string{"prod"}, "1.0.0")
+	f.createLegacy(t, []string{"staging"}, "2.0.0")
+	f.createLegacy(t, []string{"prod", "staging"}, "3.0.0")
 	var out struct {
 		Items []reqOut `json:"items"`
 	}

@@ -20,7 +20,7 @@ func TestBrowseAndRevokeWithCatalog(t *testing.T) {
 	noErr(t, err)
 	t.Cleanup(pool.Close)
 	noErr(t, catalog.Migrate(ctx, pool))
-	_, err = pool.Exec(ctx, `UPDATE feeds SET approver_groups = '{prod-approvers}' WHERE name = 'prod'`)
+	_, err = pool.Exec(ctx, `UPDATE feeds SET approver_groups = '{prod-approvers}', promotes_from = NULL WHERE name = 'prod'`)
 	noErr(t, err)
 
 	cat := catalog.New(pool, catalog.WithAudit(audit.AppendTx))

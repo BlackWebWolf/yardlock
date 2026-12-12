@@ -59,7 +59,7 @@ func TestErrorBodiesHideInternals(t *testing.T) {
 
 func TestDecideExpiryBounds(t *testing.T) {
 	f := newFixture(t)
-	r := f.create(t, []string{"prod"}, "1.0.0", "1.1.0")
+	r := f.createLegacy(t, []string{"prod"}, "1.0.0", "1.1.0")
 	item := func(i int, exp time.Time) map[string]any {
 		return map[string]any{"kind": "approve", "item_ids": []int64{r.Items[i].ID}, "expires_at": exp, "reason": "ok"}
 	}
@@ -83,7 +83,11 @@ func TestDecideExpiryBounds(t *testing.T) {
 	}
 	var cr reqOut
 	res.json(t, &cr)
-	if res := decide(f, asUser(carol), cr.ID, map[string]any{"kind": "approve", "expires_at": t0.Add(48 * time.Hour), "reason": "ok"}); res.status != 400 {
+	if res := decide(f, asUser(sam), cr.ID, map[string]any{"kind": "approve", "expires_at": t0.Add(48 * time.Hour), "reason": "ok"}); res.status != 400 {
 		t.Fatalf("beyond request cap: %d %s", res.status, res.body)
+	}
+	// a chain step is bounded by its own feed's default: 30 days in sandbox
+	if res := decide(f, asUser(sam), cr.ID, map[string]any{"kind": "approve", "expires_at": t0.Add(20 * time.Hour), "reason": "ok"}); res.status != 200 {
+		t.Fatalf("sandbox step within cap: %d %s", res.status, res.body)
 	}
 }

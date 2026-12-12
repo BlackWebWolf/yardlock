@@ -23,7 +23,7 @@ func TestQueuePromotableFeedFilterRealCatalog(t *testing.T) {
 	noErr(t, catalog.Migrate(ctx, pool))
 	_, err = pool.Exec(ctx, `UPDATE feeds SET approver_groups = '{prod-approvers}' WHERE name = 'prod'`)
 	noErr(t, err)
-	_, err = pool.Exec(ctx, `UPDATE feeds SET approver_groups = '{staging-approvers}' WHERE name = 'staging'`)
+	_, err = pool.Exec(ctx, `UPDATE feeds SET approver_groups = '{staging-approvers}', promotes_from = NULL WHERE name = 'staging'`)
 	noErr(t, err)
 
 	cat := catalog.New(pool, catalog.WithAudit(audit.AppendTx))
@@ -39,10 +39,10 @@ func TestQueuePromotableFeedFilterRealCatalog(t *testing.T) {
 		}
 	}
 	e := newEnv(t, cat, nil)
-	mk := func(who caller, version string, feeds ...string) reqOut {
+	mk := func(who caller, version string, target string) reqOut {
 		res := e.do(who, "POST", "/requests", map[string]any{
-			"items": []any{map[string]string{"format": "npm", "package": "lodash", "version": version}},
-			"feeds": feeds, "reason": "needed"})
+			"items":  []any{map[string]string{"format": "npm", "package": "lodash", "version": version}},
+			"target": target, "reason": "needed"})
 		if res.status != 201 {
 			t.Fatalf("create: %d %s", res.status, res.body)
 		}
@@ -77,7 +77,7 @@ func TestQueuePromotableFeedFilterRealCatalog(t *testing.T) {
 	}
 	res = e.do(asUser(bob), "GET", "/requests?feed=prod", nil)
 	res.json(t, &byFeed)
-	if res.status != 200 || len(byFeed.Items) != 1 || byFeed.Items[0].Feeds[0] != "prod" {
+	if res.status != 200 || len(byFeed.Items) != 1 || byFeed.Items[0].Target == nil || *byFeed.Items[0].Target != "prod" {
 		t.Fatalf("feed filter: %d %s", res.status, res.body)
 	}
 	// 4.17.20 is approved in staging only, so it can be promoted into prod.

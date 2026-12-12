@@ -19,6 +19,7 @@ type createBody struct {
 		Version string      `json:"version"`
 	} `json:"items"`
 	Feeds     []string         `json:"feeds"`
+	Target    string           `json:"target"`
 	Reason    string           `json:"reason"`
 	Kind      core.RequestKind `json:"kind"`
 	ExpiresAt *time.Time       `json:"expires_at"`
@@ -37,10 +38,6 @@ func (a *API) createRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	if n := len(b.Items); n < 1 || n > maxLimit {
 		a.fail(w, r, badRequest("items must hold 1 to 500 entries"))
-		return
-	}
-	if len(b.Feeds) < 1 {
-		a.fail(w, r, badRequest("feeds must not be empty"))
 		return
 	}
 	if len([]rune(b.Reason)) > 4000 {
@@ -67,20 +64,32 @@ func (a *API) createRequest(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, err)
 		return
 	}
-	for _, f := range b.Feeds {
-		if !slices.ContainsFunc(feeds, func(x core.Feed) bool { return x.Name == f }) {
+	for _, f := range append(slices.Clone(b.Feeds), b.Target) {
+		if f != "" && !slices.ContainsFunc(feeds, func(x core.Feed) bool { return x.Name == f }) {
 			a.fail(w, r, badRequest("unknown feed "+f))
 			return
 		}
 	}
-	if b.Kind != core.RequestNormal {
-		if err := a.requireProtectedRef(r, p, b.Feeds); err != nil {
-			a.fail(w, r, err)
-			return
-		}
+	target, err := core.ResolveTarget(feeds, b.Feeds, b.Target)
+	if err != nil {
+		a.fail(w, r, badRequest(strings.TrimPrefix(err.Error(), core.ErrInvalid.Error()+": ")))
+		return
+	}
+	path, err := core.ChainTo(feeds, target)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	// Every step of the chain counts: an unprotected ref may only ask for targets outside the protected feeds.
+	if err := a.requireProtectedRef(r, p, path); err != nil {
+		a.fail(w, r, err)
+		return
 	}
 	req := core.Request{Requester: core.Principal{Subject: p.Subject, Display: p.Display, Kind: p.Kind, Groups: slices.Clone(p.Groups)},
-		Reason: b.Reason, Feeds: slices.Compact(slices.Sorted(slices.Values(b.Feeds))), Kind: b.Kind, ExpiresAt: utcPtr(b.ExpiresAt)}
+		Reason: b.Reason, Feeds: path, Target: target, Kind: b.Kind, ExpiresAt: utcPtr(b.ExpiresAt)}
+	if ci := ciContext(r); ci != nil && ci.UserEmail != "" {
+		req.OriginRequesters = []string{core.EmailOrigin(ci.UserEmail)}
+	}
 	seen := map[core.ID]bool{}
 	var refused []refusedItem
 	for i, it := range b.Items {
@@ -314,6 +323,10 @@ func (a *API) promote(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, err)
 		return
 	}
+	if p.Kind == core.PrincipalPipeline {
+		a.fail(w, r, forbidden("pipelines cannot promote versions"))
+		return
+	}
 	var b struct {
 		Feed   string `json:"feed"`
 		Reason string `json:"reason"`
@@ -338,10 +351,6 @@ func (a *API) promote(w http.ResponseWriter, r *http.Request) {
 	}
 	target := feeds[i]
 	if err := requireApprover(p, []core.Feed{target}); err != nil {
-		a.fail(w, r, err)
-		return
-	}
-	if err := a.requireProtectedRef(r, p, []string{target.Name}); err != nil {
 		a.fail(w, r, err)
 		return
 	}
@@ -445,6 +454,7 @@ func (a *API) decide(w http.ResponseWriter, r *http.Request) {
 		}
 		scope = slices.Compact(slices.Sorted(slices.Values(b.Feeds)))
 	}
+	touched := decidedFeeds(req, b.ItemIDs, scope)
 	all, err := a.cat.ListFeeds(r.Context())
 	if err != nil {
 		a.fail(w, r, err)
@@ -452,7 +462,7 @@ func (a *API) decide(w http.ResponseWriter, r *http.Request) {
 	}
 	var scoped []core.Feed
 	for _, f := range all {
-		if slices.Contains(scope, f.Name) {
+		if slices.Contains(touched, f.Name) {
 			scoped = append(scoped, f)
 		}
 	}
@@ -490,4 +500,20 @@ func (a *API) decide(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	a.respondRequest(w, r, http.StatusOK, res.Request, true)
+}
+
+// decidedFeeds are the feeds a decision approves into: its chain steps' feeds, or scope for an older request.
+func decidedFeeds(req core.Request, itemIDs []int64, scope []string) []string {
+	if req.Target == "" {
+		return scope
+	}
+	var out []string
+	for _, it := range req.Items {
+		named := slices.Contains(itemIDs, int64(it.ID))
+		pick := named || (len(itemIDs) == 0 && it.Status == core.ItemPending && slices.Contains(scope, it.Feed))
+		if pick && it.Feed != "" && !slices.Contains(out, it.Feed) {
+			out = append(out, it.Feed)
+		}
+	}
+	return out
 }

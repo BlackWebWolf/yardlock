@@ -23,7 +23,7 @@ func TestRequestDecisionAuditChain(t *testing.T) {
 	noErr(t, err)
 	t.Cleanup(pool.Close)
 	noErr(t, catalog.Migrate(ctx, pool))
-	_, err = pool.Exec(ctx, `UPDATE feeds SET approver_groups = '{prod-approvers}' WHERE name = 'prod'`)
+	_, err = pool.Exec(ctx, `UPDATE feeds SET approver_groups = '{prod-approvers}', promotes_from = NULL WHERE name = 'prod'`)
 	noErr(t, err)
 
 	log := audit.New(pool)

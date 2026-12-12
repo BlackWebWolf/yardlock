@@ -64,7 +64,7 @@ func TestDecisionsF05F09F23RealCatalog(t *testing.T) {
 		}
 		noErr(t, cat.SaveScan(ctx, v.ID, core.ScanVerdict{VersionID: v.ID, Digest: d, Scanner: "osv", Status: core.VerdictPass,
 			StartedAt: time.Now(), FinishedAt: time.Now(), KeyID: "trusted", SignedAt: time.Now(), Signature: make([]byte, 64)}))
-		res := e.do(asUser(alice), "POST", "/requests", map[string]any{"items": item(name), "feeds": []string{"sandbox"}, "reason": "try"})
+		res := e.do(asUser(alice), "POST", "/requests", map[string]any{"items": item(name), "target": "sandbox", "reason": "try"})
 		var r reqOut
 		res.json(t, &r)
 		if res := decide2(e, asUser(sam), r.ID, map[string]any{"kind": "approve", "reason": "ok"}); res.status != 200 {
@@ -97,33 +97,34 @@ func TestDecisionsF05F09F23RealCatalog(t *testing.T) {
 		if res.status != 403 || errCode(t, res) != "protected_ref_required" {
 			t.Fatalf("prod break_glass request: %d %s", res.status, res.body)
 		}
-		if res := e.do(asPipelineRef("feature/x", false), "POST", "/requests", map[string]any{"items": item("2.0.0"), "feeds": []string{"prod"}}); res.status != 201 {
-			t.Fatalf("prod normal request: %d %s", res.status, res.body)
+		for _, body := range []map[string]any{{"items": item("2.0.0"), "feeds": []string{"prod"}}, {"items": item("2.0.0"), "feeds": []string{"sandbox"}}} {
+			if res := e.do(asPipelineRef("feature/x", false), "POST", "/requests", body); res.status != 403 || errCode(t, res) != "protected_ref_required" {
+				t.Fatalf("unprotected request into a chain to prod: %d %s", res.status, res.body)
+			}
 		}
-		if res := e.do(asPipelineRef("feature/x", false), "POST", "/requests", map[string]any{"items": item("2.0.0"), "feeds": []string{"sandbox"}}); res.status != 201 {
-			t.Fatalf("sandbox request: %d %s", res.status, res.body)
-		}
-		if res := promote(asPipelineRef("feature/x", false), old, "staging"); res.status != 403 || errCode(t, res) != "protected_ref_required" || active(old, "staging") {
-			t.Fatalf("staging promote: %d %s", res.status, res.body)
+		if res := e.do(asPipelineRef("feature/x", false), "POST", "/requests", map[string]any{"items": item("2.0.0"), "target": "sandbox"}); res.status != 201 {
+			t.Fatalf("sandbox-only request: %d %s", res.status, res.body)
 		}
 	})
 
-	t.Run("F05 pipeline from a protected ref promotes and the ref is audited", func(t *testing.T) {
-		if res := promote(asPipelineRef("main", true), old, "staging"); res.status != 200 || !active(old, "staging") {
-			t.Fatalf("protected promote: %d %s", res.status, res.body)
+	t.Run("F05 CI only asks: no pipeline promotes, the triggering user is audited", func(t *testing.T) {
+		for _, protected := range []bool{false, true} {
+			if res := promote(asPipelineRef("main", protected), old, "staging"); res.status != 403 || active(old, "staging") {
+				t.Fatalf("pipeline promote (protected %v): %d %s", protected, res.status, res.body)
+			}
+		}
+		if res := e.do(asPipelineUser("main", true, "Dev@Example.com"), "POST", "/requests", map[string]any{"items": item("2.0.0"), "reason": "ci"}); res.status != 201 {
+			t.Fatalf("protected request: %d %s", res.status, res.body)
 		}
 		var buf bytes.Buffer
 		noErr(t, log.Export(ctx, 0, 0, &buf))
-		var line string
-		for _, l := range strings.Split(buf.String(), "\n") {
-			if strings.Contains(l, `"version.promote"`) {
-				line = l
-			}
-		}
-		if !strings.Contains(line, `"ref":"main"`) || !strings.Contains(line, `"ref_protected":true`) || !strings.Contains(line, `"project_path":"acme/app"`) {
-			t.Fatalf("promotion audit lacks the ref: %s", line)
+		if !strings.Contains(buf.String(), `"origin_requesters":["email:dev@example.com"]`) {
+			t.Fatal("request audit lacks the pipeline's user")
 		}
 		noErr(t, log.Verify(ctx, 0, 0))
+		if res := promote(asUser(carol), old, "staging"); res.status != 200 || !active(old, "staging") {
+			t.Fatalf("approver promote: %d %s", res.status, res.body)
+		}
 	})
 
 	t.Run("F09 stricter release-age gate makes the promotion pending", func(t *testing.T) {
@@ -136,7 +137,7 @@ func TestDecisionsF05F09F23RealCatalog(t *testing.T) {
 		if r.Status != "needs_review" || len(r.Feeds) != 1 || r.Feeds[0] != "staging" || len(r.Items) != 1 || r.Items[0].Status != "pending" {
 			t.Fatalf("pending request %s", res.body)
 		}
-		if again := promote(asPipelineRef("main", true), young, "staging"); again.status != 202 {
+		if again := promote(asUser(carol), young, "staging"); again.status != 202 {
 			t.Fatalf("repeat: %d %s", again.status, again.body)
 		} else {
 			var r2 reqOut

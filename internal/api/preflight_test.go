@@ -87,7 +87,7 @@ func TestPreflightFeedStates(t *testing.T) {
 		"3.0.0": {"sandbox": "rejected", "prod": "rejected"},
 		"4.0.0": {"sandbox": "expired", "prod": "expired"},
 		"5.0.0": {"sandbox": "expired", "prod": "expired"},
-		"6.0.0": {"sandbox": "requestable", "prod": "pending"},
+		"6.0.0": {"sandbox": "pending", "prod": "pending"}, // the chain to prod covers sandbox too
 	} {
 		out := preflight(t, f, asUser(bob), path(v))
 		if !out.Known || out.Resolved == nil || out.Resolved.Version != v || out.Revocation != nil || !out.CanRequest {
