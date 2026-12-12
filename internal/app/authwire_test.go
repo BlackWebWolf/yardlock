@@ -1,9 +1,11 @@
 package app
 
 import (
+	"bytes"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/BlackWebWolf/yardlock/internal/auth"
@@ -41,5 +43,19 @@ func TestBuildAuthCIJWT(t *testing.T) {
 	rt, err := buildAuth(t.Context(), cfg, slog.Default(), authDeps{tokens: auth.NewMemTokenStore()})
 	if err != nil || rt.Auth.JWT == nil {
 		t.Fatalf("jwt verifier not built: %v", err)
+	}
+}
+
+func TestBuildAuthWarnsSkippedProvider(t *testing.T) {
+	var buf bytes.Buffer
+	cfg := config.Config{SkippedAuthProviders: []config.SkippedAuthProvider{{
+		Provider: config.AuthProvider{ID: "google"}, SecretFile: "/run/google-secret", Reason: "client_secret_file does not exist",
+	}}}
+	rt, err := buildAuth(t.Context(), cfg, slog.New(slog.NewTextHandler(&buf, nil)), authDeps{tokens: auth.NewMemTokenStore()})
+	if err != nil || len(rt.Logins) != 0 {
+		t.Fatalf("%v %+v", err, rt.Logins)
+	}
+	if out := buf.String(); !strings.Contains(out, "level=WARN") || !strings.Contains(out, "provider=google") || !strings.Contains(out, "/run/google-secret") {
+		t.Fatalf("log %q", out)
 	}
 }

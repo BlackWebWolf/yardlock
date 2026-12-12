@@ -56,6 +56,7 @@ config:
   #   - {id: google, name: Google, kind: google, client_id: "123-abc.apps.googleusercontent.com",
   #      client_secret_file: /var/run/yardlock/auth/google-client-secret, allowed_hosted_domains: [example.com],
   #      groups: {static_file: /etc/yardlock/auth/static-groups.yaml}}
+  # A provider whose client_secret_file is missing or empty is skipped with a WARN; startup fails only if no sign-in method is left.
   authProviders: []
   # Optional seed group mapping (shown as source "static"): {users: {email: [groups]}, domains: {domain: [groups]}}.
   # Admins assign groups in the UI (Users & groups); that is the default source for Google.
