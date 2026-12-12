@@ -2,7 +2,7 @@
 # Client tools for the local smoke test. The image trusts no public CA: only the local Caddy root mounted at
 # /run/yardlock-ca/ca.crt, so every fetch has to go through Yardlock.
 # Same version and key as hack/tools.env (make verify-tools checks they match). A bad signature or a rotated key fails the build.
-FROM node:22-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694 AS terraform
+FROM node:25-alpine@sha256:bdf2cca6fe3dabd014ea60163eca3f0f7015fbd5c7ee1b0e9ccb4ced6eb02ef4 AS terraform
 ARG TARGETARCH
 ARG TERRAFORM_VERSION=1.14.6
 ARG HASHICORP_GPG_FINGERPRINT=C874011F0AB405110D02105534365D9472D7468F
@@ -24,7 +24,7 @@ RUN set -eu; \
 
 FROM gcr.io/go-containerregistry/crane:v0.22.1@sha256:1f968817b95790bed063f71175aa6b8ff879fa17064020415f3e18bb6e6a36e1 AS crane
 
-FROM node:22-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694
+FROM node:25-alpine@sha256:bdf2cca6fe3dabd014ea60163eca3f0f7015fbd5c7ee1b0e9ccb4ced6eb02ef4
 COPY --from=terraform /out/terraform /usr/local/bin/terraform
 COPY --from=crane /ko-app/crane /usr/local/bin/crane
 RUN rm -rf /etc/ssl/certs/* /etc/ssl/cert.pem /usr/share/ca-certificates
