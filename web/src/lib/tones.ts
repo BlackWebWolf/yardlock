@@ -68,6 +68,14 @@ export const DECISION_KIND: Record<Schemas['Decision']['kind'], Look> = {
   revoke: REVOKED,
 }
 
+export const FEED_CHANGE: Record<Schemas['FeedChange']['change'], Look> = {
+  approved: OK,
+  promoted: ['ok', 'promote'],
+  rejected: REJECTED,
+  revoked: REVOKED,
+  expired: EXPIRED,
+}
+
 export const PREFLIGHT_STATE: Record<FeedPreflightState, Look> = {
   unknown: ['neutral', 'info'],
   requestable: ['neutral', 'info'],
@@ -97,4 +105,5 @@ export const TONES: Record<string, Look> = {
   ...SCAN_STATUS,
   ...DECISION_KIND,
   ...PREFLIGHT_STATE,
+  ...FEED_CHANGE,
 }

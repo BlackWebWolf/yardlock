@@ -78,10 +78,10 @@ func Build(entries []catalog.InventoryEntry, o Options) Document {
 		Components: make([]Component, 0, len(entries)),
 	}
 	h := sha256.New()
-	fmt.Fprintf(h, "%s\n%s\n", o.Feed, at)
+	_, _ = fmt.Fprintf(h, "%s\n%s\n", o.Feed, at)
 	for _, e := range entries {
 		c := component(e, o)
-		fmt.Fprintf(h, "%s\n", c.BOMRef)
+		_, _ = fmt.Fprintf(h, "%s\n", c.BOMRef)
 		doc.Components = append(doc.Components, c)
 	}
 	doc.SerialNumber = "urn:uuid:" + uuid(h.Sum(nil))

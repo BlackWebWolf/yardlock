@@ -9,6 +9,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Compliance reports (see `docs/compliance.md`):
+  - `yardlock sbom --feed prod` and `GET /feeds/{feed}/sbom` export what a feed allows as a CycloneDX 1.6 SBOM,
+    with package URLs, pinned digests and the approval evidence of each component.
+  - `yardlock where-used` and `GET /packages/{format}/{name}/usage` show which CI projects and tokens pulled a
+    package, by version (exact or semver range) and feed. The package page has a "Used by" card, and the MCP
+    server a `where_used` tool.
+  - `yardlock changes` and `GET /feeds/{feed}/changes` list what was approved, promoted, rejected, revoked or
+    expired in a feed over a period, as a table, JSON or CSV. The web UI has a Reports page with both downloads.
+  - The pull log records a readable client name (the GitLab project path for CI job tokens), and OCI pulls now
+    record the client too. Migration 0020.
+
 - `make try` starts a local stack from the released images in about five minutes. It uses the lite check set, so
   no vulnerability databases are downloaded. `make try-shell` opens a client shell set up as a requester, with a
   guided blocked → request → approved → install walkthrough.

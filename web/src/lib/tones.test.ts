@@ -4,7 +4,7 @@ import * as tables from './tones'
 import { SEVERITY, TONES, type Tone } from './tones'
 
 /** Unions in the generated schema that are not statuses, verdicts or outcomes. */
-const NOT_STATUS_NAMES = new Set(['code', 'action', 'Format', 'RequestKind', 'promotion_mode', 'published_at_source', 'sources', 'Severity'])
+const NOT_STATUS_NAMES = new Set(['code', 'action', 'Format', 'RequestKind', 'promotion_mode', 'published_at_source', 'sources', 'Severity', 'format'])
 const NOT_STATUS_VALUES = new Set(['user|pipeline|token|system', 'oidc|google'])
 
 const EXPECTED: Record<string, Tone> = {
@@ -12,6 +12,7 @@ const EXPECTED: Record<string, Tone> = {
   auto_approve: 'ok',
   approve: 'ok',
   promotion: 'ok',
+  promoted: 'ok',
   pass: 'ok',
   rejected: 'danger',
   reject: 'danger',

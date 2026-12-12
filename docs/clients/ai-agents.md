@@ -20,6 +20,7 @@ requests show you as the requester, and everything is in the audit log.
 | Tool | What it does | Writes |
 |---|---|---|
 | `search_packages` | Packages in the catalog of every format by name: npm, Terraform providers, OCI images, raw tools | no |
+| `where_used` | Which CI projects and tokens pulled a package, by version and feed, with first and last pull. For questions such as "which projects use lodash below 4.17.21" | no |
 | `check_version` | Whether a version may be installed from a feed: approved, pending (with the request link), requestable, rejected, expired or revoked | no |
 | `list_approved_versions` | Versions of a package installable from a feed now | no |
 | `check_lockfile` | Every entry of a lockfile or manifest (`package-lock.json`, `.terraform.lock.hcl`, Dockerfile, Kubernetes YAML) as approved, pending or missing | no |

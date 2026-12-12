@@ -53,11 +53,13 @@ They answer to auditors and to incident response ("are we affected by X?").
   and dates. Approvals expire, so reviews are periodic.
 - **Tamper-evident history:** the audit log is hash-chained (RFC 8785 canonical JSON) and its head is anchored to
   S3 Object Lock. `yardlock audit verify` checks it, and `/audit/export` streams it as JSON lines.
-- **Inventory:** each feed is the list of versions that may be used in that environment, with their digests.
+- **Inventory:** each feed is the list of versions that may be used in that environment. `yardlock sbom` exports
+  it as a CycloneDX 1.6 SBOM, with purls, pinned digests and the approval evidence of each component.
 - **Usage:** every pull is logged with the identity that made it (a GitLab project for CI job tokens, the token
-  owner for API tokens), the feed and the time. The UI shows the last pull of each version.
-- **Planned:** a CycloneDX SBOM export per feed, and a "where is this version used" query over the pull log in
-  the API, CLI and UI.
+  owner for API tokens), the feed and the time. `yardlock where-used` (also the package page and the MCP tool
+  `where_used`) answers "which projects pulled lodash below 4.17.21 in the last 90 days".
+- **Periodic review:** `yardlock changes` lists what was approved, promoted, rejected, revoked or expired in a
+  feed over a period, as a table, JSON or CSV. See [compliance.md](compliance.md).
 
 It suits organisations from a few dozen to a few hundred engineers who run their own infrastructure (Kubernetes,
 PostgreSQL, S3) and prefer an open-source, self-hosted component they can read.

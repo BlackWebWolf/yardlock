@@ -14,6 +14,7 @@ import { RequestsPage } from './pages/RequestsPage'
 import { AccountPage } from './pages/AccountPage'
 import { Placeholder } from './pages/Placeholder'
 import { AuditPage } from './pages/AuditPage'
+import { ReportsPage } from './pages/ReportsPage'
 import { UsersPage } from './pages/UsersPage'
 import { ErrorState } from './components/ui/ErrorState'
 
@@ -50,6 +51,7 @@ export function App() {
         <Route path="approvals" element={<ApprovalsPage />} />
         <Route path="dashboards" element={<DashboardsPage />} />
         <Route path="audit" element={<AuditPage />} />
+        <Route path="reports" element={<ReportsPage />} />
         <Route path="account" element={<AccountPage />} />
         {auth.user.admin && <Route path="admin/users" element={<UsersPage />} />}
         <Route path="*" element={<Placeholder title="Not found" />} />
