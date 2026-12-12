@@ -193,7 +193,7 @@ func (f *fakeCatalog) RecordDecision(_ context.Context, d core.Decision) (core.D
 			if it.ID != d.RequestItemID {
 				continue
 			}
-			if r.Requester.Subject == d.Decider.Subject {
+			if r.RequestedBy(d.Decider.Subject) {
 				return core.Decision{}, core.ErrSelfApproval
 			}
 			r.Items[i].Status = core.ItemRejected

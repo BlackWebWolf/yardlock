@@ -431,7 +431,7 @@ func (a *API) decide(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, err)
 		return
 	}
-	if req.Requester.Subject == p.Subject {
+	if req.RequestedBy(p.Subject) {
 		a.fail(w, r, core.ErrSelfApproval)
 		return
 	}

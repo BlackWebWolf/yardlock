@@ -33,9 +33,9 @@ func (c *Catalog) CreateRequest(ctx context.Context, r core.Request) (core.Reque
 		}
 		now := c.now().UTC()
 		if err := tx.QueryRow(ctx, `
-			INSERT INTO requests (requester, requester_display, reason, feeds, kind, expires_at, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $7) RETURNING id`,
-			r.Requester.Subject, r.Requester.Display, r.Reason, r.Feeds, string(r.Kind), r.ExpiresAt, now).Scan(&id); err != nil {
+			INSERT INTO requests (requester, requester_display, reason, feeds, kind, expires_at, origin_requesters, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8) RETURNING id`,
+			r.Requester.Subject, r.Requester.Display, r.Reason, r.Feeds, string(r.Kind), r.ExpiresAt, orEmptyStrings(r.OriginRequesters), now).Scan(&id); err != nil {
 			return err
 		}
 		for _, it := range r.Items {
@@ -62,6 +62,9 @@ func (c *Catalog) CreateRequest(ctx context.Context, r core.Request) (core.Reque
 		}
 		subject := fmt.Sprintf("request:%d", id)
 		data := map[string]any{"feeds": r.Feeds, "items": len(r.Items), "reason": r.Reason, "kind": string(r.Kind)}
+		if len(r.OriginRequesters) > 0 {
+			data["origin_requesters"] = r.OriginRequesters
+		}
 		if r.ExpiresAt != nil {
 			data["expires_at"] = r.ExpiresAt.UTC().Format(time.RFC3339Nano)
 		}
@@ -83,9 +86,9 @@ func (c *Catalog) CreateRequest(ctx context.Context, r core.Request) (core.Reque
 func (c *Catalog) GetRequest(ctx context.Context, id core.ID) (core.Request, error) {
 	var r core.Request
 	var status, subj, kind string
-	err := c.pool.QueryRow(ctx, `SELECT id, requester, requester_display, reason, feeds, status, kind, expires_at, created_at, updated_at
-		FROM requests WHERE id = $1`, id).Scan(&r.ID, &subj, &r.Requester.Display, &r.Reason, &r.Feeds, &status, &kind, &r.ExpiresAt,
-		&r.CreatedAt, &r.UpdatedAt)
+	err := c.pool.QueryRow(ctx, `SELECT id, requester, requester_display, reason, feeds, status, kind, expires_at, origin_requesters,
+		created_at, updated_at FROM requests WHERE id = $1`, id).Scan(&r.ID, &subj, &r.Requester.Display, &r.Reason, &r.Feeds, &status,
+		&kind, &r.ExpiresAt, &r.OriginRequesters, &r.CreatedAt, &r.UpdatedAt)
 	if err != nil {
 		return core.Request{}, mapErr(err)
 	}
@@ -293,17 +296,18 @@ func (c *Catalog) recordDecisionTx(ctx context.Context, tx pgx.Tx, d core.Decisi
 }
 
 func (c *Catalog) checkItemDecision(ctx context.Context, tx pgx.Tx, d *core.Decision, feeds []string, now time.Time) error {
-	var requester string
+	var req core.Request
 	var reqFeeds []string
 	var itemVersion core.ID
 	var reqExpires *time.Time
 	var status string
-	err := tx.QueryRow(ctx, `SELECT r.requester, r.feeds, i.version_id, r.expires_at, i.status FROM request_items i
-		JOIN requests r ON r.id = i.request_id WHERE i.id = $1 FOR UPDATE OF i`, d.RequestItemID).Scan(&requester, &reqFeeds, &itemVersion, &reqExpires, &status)
+	err := tx.QueryRow(ctx, `SELECT r.requester, r.origin_requesters, r.feeds, i.version_id, r.expires_at, i.status FROM request_items i
+		JOIN requests r ON r.id = i.request_id WHERE i.id = $1 FOR UPDATE OF i`, d.RequestItemID).Scan(&req.Requester.Subject,
+		&req.OriginRequesters, &reqFeeds, &itemVersion, &reqExpires, &status)
 	if err != nil {
 		return err
 	}
-	if requester == d.Decider.Subject {
+	if req.RequestedBy(d.Decider.Subject) {
 		return core.ErrSelfApproval
 	}
 	// A decided item is final: a late policy job must not overwrite a person's decision (or vice versa).

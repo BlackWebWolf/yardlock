@@ -3,6 +3,7 @@ package core
 
 import (
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -232,11 +233,19 @@ type Request struct {
 	Status    RequestStatus
 	// Kind is RequestNormal when empty.
 	Kind RequestKind
+	// OriginRequesters asked for the version in the feeds a promotion review came from; like Requester,
+	// they cannot decide this request.
+	OriginRequesters []string
 	// ExpiresAt caps the global expiry of approvals from this request; the target
 	// feeds' default still wins when earlier. nil = feed default.
 	ExpiresAt *time.Time
 	CreatedAt time.Time
 	UpdatedAt time.Time
+}
+
+// RequestedBy reports whether subject asked for this request, directly or upstream of a promotion.
+func (r Request) RequestedBy(subject string) bool {
+	return r.Requester.Subject == subject || slices.Contains(r.OriginRequesters, subject)
 }
 
 // RequestItem is decided individually; rejecting one never blocks the others.

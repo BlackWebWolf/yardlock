@@ -206,6 +206,27 @@ func TestDecideAuthzMatrix(t *testing.T) {
 	}
 }
 
+// A promotion review is filed by the system; whoever asked for the version upstream still cannot decide it.
+func TestDecideRefusesOriginRequester(t *testing.T) {
+	f := newFixture(t)
+	r := f.create(t, []string{"prod"}, "1.0.0")
+	f.cat.mu.Lock()
+	req := f.cat.requests[core.ID(r.ID)]
+	req.Requester = core.SystemPrincipal
+	req.OriginRequesters = []string{carol.Subject}
+	f.cat.mu.Unlock()
+	approve := map[string]any{"kind": "approve", "reason": "ok"}
+	res := decide(f, asUser(carol), r.ID, approve)
+	var e struct{ Code string }
+	res.json(t, &e)
+	if res.status != 403 || e.Code != "self_approval" || len(f.hook.decisions) != 0 {
+		t.Fatalf("origin requester decided: %d %s", res.status, res.body)
+	}
+	if res := decide(f, asUser(alice), r.ID, approve); res.status != 200 {
+		t.Fatalf("other approver: %d %s", res.status, res.body)
+	}
+}
+
 func TestDecideCSRF(t *testing.T) {
 	f := newFixture(t)
 	r := f.create(t, []string{"prod"}, "1.0.0")
