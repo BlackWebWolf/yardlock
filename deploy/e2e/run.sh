@@ -1,20 +1,30 @@
 #!/usr/bin/env bash
-# make e2e-remote: the full end-to-end suite against a running Yardlock.
-#   YARDLOCK_E2E_URL         https://<host>.<tailnet>.ts.net (required)
-#   YARDLOCK_E2E_TARGET      k8s (default; KUBECONFIG = cluster-admin kubeconfig over the tailnet) or local (a
-#                            deploy/local compose stack selected by YARDLOCK_LOCAL_*; see deploy/e2e/local-stack.sh)
-#   YARDLOCK_E2E_CA          extra CA file (local stacks; the tailnet certificate is publicly trusted)
-#   YARDLOCK_E2E_RESULTS     default deploy/terraform/private-test/e2e-results (gitignored)
-#   YARDLOCK_E2E_UI=0        skip the Playwright UI specs
-#   YARDLOCK_E2E_CLEANUP=1   revoke every version the suite approved (no deletion API exists), then exit
+# make e2e-remote: the full end-to-end suite against a running Yardlock test install.
+#   YARDLOCK_E2E_URL                 public URL of the install, e.g. https://yardlock-test.example.com (required)
+#   YARDLOCK_E2E_TARGET              k8s (default; KUBECONFIG reaches the cluster) or local (a deploy/local compose
+#                                    stack selected by YARDLOCK_LOCAL_*; see deploy/e2e/local-stack.sh)
+#   YARDLOCK_E2E_NAMESPACE           namespace of the install (default yardlock)
+#   YARDLOCK_E2E_RELEASE             Helm release name (default yardlock)
+#   YARDLOCK_E2E_CLIENTS_NAMESPACE   namespace of the client Job (default yardlock-e2e, test/e2e-remote/namespace.yaml)
+#   YARDLOCK_E2E_USERS_SECRET        Secret with the test users (default yardlock-test-users, test/e2e-remote/test-users.sh)
+#   YARDLOCK_E2E_CA                  CA file when the URL's certificate is not publicly trusted
+#   YARDLOCK_E2E_RESULTS             default deploy/e2e/results (gitignored)
+#   YARDLOCK_E2E_UI=0                skip the Playwright UI specs
+#   YARDLOCK_E2E_CLEANUP=1           revoke every version the suite approved (no deletion API exists), then exit
 set -euo pipefail
 E2E_DIR=$(cd "$(dirname "$0")" && pwd)
 REPO_DIR=$(cd "$E2E_DIR/../.." && pwd)
-URL=${YARDLOCK_E2E_URL:?set YARDLOCK_E2E_URL, e.g. https://yardlock-test.tailXXXX.ts.net}
+URL=${YARDLOCK_E2E_URL:?set YARDLOCK_E2E_URL, e.g. https://yardlock-test.example.com}
 export E2E_TARGET=${YARDLOCK_E2E_TARGET:-k8s}
-RESULTS=${YARDLOCK_E2E_RESULTS:-$REPO_DIR/deploy/terraform/private-test/e2e-results}
+RESULTS=${YARDLOCK_E2E_RESULTS:-$E2E_DIR/results}
+export E2E_NAMESPACE=${YARDLOCK_E2E_NAMESPACE:-yardlock} E2E_RELEASE=${YARDLOCK_E2E_RELEASE:-yardlock}
+export E2E_CLIENTS_NAMESPACE=${YARDLOCK_E2E_CLIENTS_NAMESPACE:-yardlock-e2e} E2E_USERS_SECRET=${YARDLOCK_E2E_USERS_SECRET:-yardlock-test-users}
+export E2E_CA=${YARDLOCK_E2E_CA:-}
 case "$E2E_TARGET" in
-k8s) kubectl -n yardlock get deploy yardlock-gateway >/dev/null || { echo "kubectl cannot reach the yardlock namespace (KUBECONFIG?)" >&2; exit 1; } ;;
+k8s)
+	kubectl -n "$E2E_NAMESPACE" get secret "$E2E_USERS_SECRET" >/dev/null || { echo "no Secret $E2E_USERS_SECRET in namespace $E2E_NAMESPACE (KUBECONFIG? test/e2e-remote/test-users.sh)" >&2; exit 1; }
+	kubectl get namespace "$E2E_CLIENTS_NAMESPACE" >/dev/null || { echo "namespace $E2E_CLIENTS_NAMESPACE missing: kubectl apply -f test/e2e-remote/namespace.yaml" >&2; exit 1; }
+	;;
 local) ;;
 *) echo "YARDLOCK_E2E_TARGET must be k8s or local" >&2; exit 2 ;;
 esac

@@ -128,21 +128,21 @@ who can sign in cannot be removed.
 
 Google rejects redirect URIs whose host is not under a public top-level domain ("must end with a public top-level
 domain"), so `https://yardlock.localhost:8443/auth/callback` cannot be registered. Use a name under a domain you own,
-for example `yardlock.blackwebwolf.pl`, pointed at your own machine through `/etc/hosts` (no public DNS record is
+for example `yardlock.example.com`, pointed at your own machine through `/etc/hosts` (no public DNS record is
 needed unless you also use a tunnel, see docs/runbooks/local.md):
 
 ```sh
-echo '127.0.0.1 yardlock.blackwebwolf.pl s3.yardlock.blackwebwolf.pl' | sudo tee -a /etc/hosts   # by hand
-YARDLOCK_LOCAL_HOST=yardlock.blackwebwolf.pl make local-up   # saved; later runs keep it
+echo '127.0.0.1 yardlock.example.com s3.yardlock.example.com' | sudo tee -a /etc/hosts   # by hand
+YARDLOCK_LOCAL_HOST=yardlock.example.com make local-up   # saved; later runs keep it
 ```
 
 In the OAuth client (section 1):
 
-- Authorized redirect URI: `https://yardlock.blackwebwolf.pl:8443/auth/callback` (with the default port; behind a
-  tunnel with `YARDLOCK_LOCAL_PUBLIC_PORT=443` it is `https://yardlock.blackwebwolf.pl/auth/callback`).
+- Authorized redirect URI: `https://yardlock.example.com:8443/auth/callback` (with the default port; behind a
+  tunnel with `YARDLOCK_LOCAL_PUBLIC_PORT=443` it is `https://yardlock.example.com/auth/callback`).
 - Authorized JavaScript origins: not needed; Yardlock does the code flow on the server. Add
-  `https://yardlock.blackwebwolf.pl:8443` only if the console insists.
-- If the console asks for authorized domains on the consent screen, add `blackwebwolf.pl`.
+  `https://yardlock.example.com:8443` only if the console insists.
+- If the console asks for authorized domains on the consent screen, add `example.com`.
 
 Consent screen user type:
 
@@ -213,7 +213,7 @@ and wait for access. Your first Google sign-in shows "Signed in as you@gmail.com
 access": sign in as eve (dev IdP, admin), grant yourself a group under *Waiting for access* (or pre-assign your Gmail
 address before signing in), then sign in with Google again.
 
-Sign in as eve (dev IdP, admin) at `https://yardlock.blackwebwolf.pl:8443` and open *Users & groups* to pre-assign a
+Sign in as eve (dev IdP, admin) at `https://yardlock.example.com:8443` and open *Users & groups* to pre-assign a
 group to your Google email (or grant it from *Waiting for access* after a first attempt), then sign in with Google in
 another browser profile. The dev users' `@yardlock.localhost` emails are identities only and do not interfere:
 assignments are per provider. `deploy/local/.state` is never committed.

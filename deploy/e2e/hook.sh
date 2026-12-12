@@ -4,15 +4,17 @@
 #   hook.sh clients     run clients/*.sh against the target; prints RESULT| lines
 #   hook.sh anchor      sign the audit chain head (verifies the chain against earlier anchors first)
 # E2E_TARGET=local: the compose stack of deploy/local (YARDLOCK_LOCAL_* select which one; clients run in its
-# `clients` container). E2E_TARGET=k8s: kubectl against KUBECONFIG; clients run as a Job in namespace yardlock-e2e.
+# `clients` container). E2E_TARGET=k8s: kubectl against KUBECONFIG; clients run as the Job of
+# test/e2e-remote/clients-job.yaml in E2E_CLIENTS_NAMESPACE.
 set -euo pipefail
 E2E_DIR=$(cd "$(dirname "$0")" && pwd)
+JOB_TEMPLATE=$E2E_DIR/../../test/e2e-remote/clients-job.yaml
 NS=${E2E_NAMESPACE:-yardlock}
+CLIENTS_NS=${E2E_CLIENTS_NAMESPACE:-yardlock-e2e}
+USERS_SECRET=${E2E_USERS_SECRET:-yardlock-test-users}
+FULLNAME=${E2E_RELEASE:-yardlock}
+case "$FULLNAME" in *yardlock*) ;; *) FULLNAME="$FULLNAME-yardlock" ;; esac
 CLIENT_ENV=(E2E_HOST ALICE_TOKEN NPM_PKG NPM_VER NPM_BLOCKED_VER NPM_FEEDS TF_PKG TF_VER TF_FEEDS OCI_REPO OCI_TAG OCI_DIGEST OCI_FEEDS OCI_BLOCKED)
-# Same digests as the Dockerfile (node) and pinned tool versions (hack/tools.env: terraform 1.14.6).
-NODE_IMAGE=node:22-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694
-TERRAFORM_IMAGE=hashicorp/terraform:1.14.6@sha256:47767069b0be3969e5dfaf1c5b01030ce4510002dec43b68380ba7c0799c7f31
-CRANE_IMAGE=gcr.io/go-containerregistry/crane:debug@sha256:e78770b31258a3846f878036d9c1f63fbe4c871f9f56990bf77fd95c013e3c1b
 
 if [ "${E2E_TARGET:-}" = local ]; then
 	# shellcheck source=../local/lib.sh
@@ -32,7 +34,7 @@ creds() {
 	k8s)
 		umask 077
 		for key in passwords tokens.env; do
-			k get secret yardlock-test-users -o "jsonpath={.data.${key//./\\.}}" | base64 -d >"$dir/$key"
+			k get secret "$USERS_SECRET" -o "jsonpath={.data.${key//./\\.}}" | base64 -d >"$dir/$key"
 		done
 		;;
 	esac
@@ -47,54 +49,28 @@ clients_local() {
 }
 
 clients_k8s() {
-	local job="e2e-clients-$(date +%s)" ns=yardlock-e2e
-	kubectl -n "$ns" create configmap "$job" --from-file="$E2E_DIR/clients/" >/dev/null
-	local envs=""
+	local job="e2e-clients-$(date +%s)" v
+	local kc=(kubectl -n "$CLIENTS_NS")
+	local files=(--from-file="$E2E_DIR/clients/")
+	local envs=(--from-literal=HOME=/tmp)
 	for v in "${CLIENT_ENV[@]}"; do
-		[ "$v" = ALICE_TOKEN ] && continue
-		envs+="            - {name: $v, value: \"${!v}\"}"$'\n'
+		[ "$v" = ALICE_TOKEN ] || envs+=(--from-literal="$v=${!v}")
 	done
-	printf '%s' "$ALICE_TOKEN" | kubectl -n "$ns" create secret generic "$job" --from-file=ALICE_TOKEN=/dev/stdin >/dev/null
-	container() { # name image script
-		cat <<EOF
-        - name: $1
-          image: $2
-          command: ["sh", "/scripts/$3.sh"]
-          env:
-            - {name: HOME, value: /tmp}
-            - {name: ALICE_TOKEN, valueFrom: {secretKeyRef: {name: $job, key: ALICE_TOKEN}}}
-$envs          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, runAsUser: 1000, capabilities: {drop: [ALL]}, seccompProfile: {type: RuntimeDefault}}
-          resources: {requests: {cpu: 100m, memory: 128Mi}, limits: {memory: 512Mi}}
-          volumeMounts: [{name: scripts, mountPath: /scripts}, {name: tmp, mountPath: /tmp}]
-EOF
-	}
-	kubectl -n "$ns" apply -f - >/dev/null <<EOF
-apiVersion: batch/v1
-kind: Job
-metadata: {name: $job}
-spec:
-  backoffLimit: 0
-  activeDeadlineSeconds: 900
-  ttlSecondsAfterFinished: 3600
-  template:
-    spec:
-      restartPolicy: Never
-      automountServiceAccountToken: false
-      enableServiceLinks: false
-      containers:
-$(container npm "$NODE_IMAGE" npm)
-$(container terraform "$TERRAFORM_IMAGE" terraform)
-$(container crane "$CRANE_IMAGE" crane)
-      volumes:
-        - {name: scripts, configMap: {name: $job}}
-        - {name: tmp, emptyDir: {sizeLimit: 1Gi}}
-EOF
-	kubectl -n "$ns" wait --for=condition=complete --timeout=900s "job/$job" >/dev/null 2>&1 ||
-		kubectl -n "$ns" wait --for=condition=failed --timeout=5s "job/$job" >/dev/null 2>&1 || true
+	if [ -n "${E2E_CA:-}" ]; then
+		files+=(--from-file=ca.crt="$E2E_CA")
+		envs+=(--from-literal=NODE_EXTRA_CA_CERTS=/scripts/ca.crt --from-literal=SSL_CERT_FILE=/scripts/ca.crt)
+	fi
+	"${kc[@]}" create configmap "$job" "${files[@]}" >/dev/null
+	"${kc[@]}" create configmap "$job-env" "${envs[@]}" >/dev/null
+	printf '%s' "$ALICE_TOKEN" | "${kc[@]}" create secret generic "$job" --from-file=ALICE_TOKEN=/dev/stdin >/dev/null
+	sed "s/__NAME__/$job/g" "$JOB_TEMPLATE" | "${kc[@]}" apply -f - >/dev/null
+	"${kc[@]}" wait --for=condition=complete --timeout=900s "job/$job" >/dev/null 2>&1 ||
+		"${kc[@]}" wait --for=condition=failed --timeout=5s "job/$job" >/dev/null 2>&1 || true
 	for c in npm terraform crane; do
-		kubectl -n "$ns" logs "job/$job" -c "$c" 2>&1 || echo "RESULT|FAIL|clients $c|no logs"
+		"${kc[@]}" logs "job/$job" -c "$c" 2>&1 || echo "RESULT|FAIL|clients $c|no logs"
 	done
-	kubectl -n "$ns" delete configmap,secret "$job" >/dev/null 2>&1 || true
+	"${kc[@]}" delete configmap "$job" "$job-env" >/dev/null 2>&1 || true
+	"${kc[@]}" delete secret "$job" >/dev/null 2>&1 || true
 }
 
 anchor() {
@@ -114,7 +90,7 @@ anchor() {
 		;;
 	k8s)
 		local job="e2e-anchor-$(date +%s)"
-		k create job --from=cronjob/yardlock-audit-anchor "$job" >/dev/null
+		k create job --from="cronjob/$FULLNAME-audit-anchor" "$job" >/dev/null
 		if k wait --for=condition=complete --timeout=300s "job/$job" >/dev/null 2>&1; then
 			echo "RESULT|PASS|audit anchor (verifies the chain against stored anchors, then signs the head)|$(k logs "job/$job" 2>&1 | tail -1 | cut -c1-200)"
 		else

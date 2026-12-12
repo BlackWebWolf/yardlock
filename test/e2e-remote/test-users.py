@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Test IdP users for the private test install (stdlib only, runs on the node).
+"""Test IdP users for a test install (stdlib only; called by test-users.sh).
 
-new DIR             writes users.json (password hashes), passwords, tokens.env, tokens.json, client-secret
-devidp DIR URL      prints the dev IdP config.json for public URL (issuer URL/idp, redirect URL/auth/callback)
+new DIR               writes users.json (password hashes), passwords, tokens.env, tokens.json, client-secret
+devidp DIR URL        prints the dev IdP config.json for public URL (issuer URL/idp, redirect URL/auth/callback)
+merge-tokens OLD NEW  prints the API token list OLD with the entries of NEW added (same subject replaced)
 
 Same users and groups as deploy/local/users.json; never prints a secret.
 """
@@ -72,10 +73,22 @@ def devidp(d, url):
     }, indent=2))
 
 
+def merge_tokens(old_path, new_path):
+    with open(old_path) as f:
+        text = f.read().strip()
+    old = json.loads(text) if text else []
+    with open(new_path) as f:
+        new = json.load(f)
+    subjects = {t["subject"] for t in new}
+    print(json.dumps([t for t in old if t.get("subject") not in subjects] + new, indent=2))
+
+
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "new":
         new(sys.argv[2])
     elif len(sys.argv) == 4 and sys.argv[1] == "devidp":
         devidp(sys.argv[2], sys.argv[3])
+    elif len(sys.argv) == 4 and sys.argv[1] == "merge-tokens":
+        merge_tokens(sys.argv[2], sys.argv[3])
     else:
         sys.exit(__doc__)

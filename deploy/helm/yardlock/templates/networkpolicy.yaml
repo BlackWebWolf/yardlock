@@ -14,6 +14,9 @@ spec:
     - from:
         - namespaceSelector:
             matchLabels: {{- toYaml $np.ingressController.namespaceLabels | nindent 14 }}
+        {{- range $np.ingressController.cidrs }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
       ports:
         - {protocol: TCP, port: {{ .Values.config.listenPort }}}
     - from:
@@ -67,6 +70,9 @@ spec:
         - {protocol: TCP, port: {{ . }}}
         {{- end }}
     {{- end }}
+    {{- with $np.extraEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
 ---
 # Jobs worker: no ingress except Prometheus; egress to DNS, Postgres, S3, upstream registries and notification sinks.
 apiVersion: networking.k8s.io/v1
@@ -110,6 +116,9 @@ spec:
       ports:
         - {protocol: TCP, port: 443}
     {{- end }}
+    {{- end }}
+    {{- with $np.extraEgress }}
+    {{- toYaml . | nindent 4 }}
     {{- end }}
 ---
 # Worker: no ingress except Prometheus; egress only to DNS, Postgres, S3 and the vuln-DB mirror. No internet.
@@ -161,6 +170,9 @@ spec:
       ports:
         - {protocol: TCP, port: 443}
     {{- end }}
+    {{- with $np.extraEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
 {{- if .Values.vulnDbUpdate.enabled }}
 ---
 # Vuln-DB refresh: no ingress; egress to DNS and the upstream DB hosts only (no Postgres, no S3).
@@ -207,6 +219,9 @@ spec:
     - from:
         - namespaceSelector:
             matchLabels: {{- toYaml $np.ingressController.namespaceLabels | nindent 14 }}
+        {{- range $np.ingressController.cidrs }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
       ports:
         - {protocol: TCP, port: 9000}
 {{- end }}
@@ -240,6 +255,9 @@ spec:
       ports:
         - {protocol: TCP, port: {{ $cidrs.p }}}
     {{- end }}
+    {{- end }}
+    {{- with $np.extraEgress }}
+    {{- toYaml . | nindent 4 }}
     {{- end }}
 {{- end }}
 {{- end }}
