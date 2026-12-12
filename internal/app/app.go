@@ -16,6 +16,7 @@ import (
 	"github.com/riverqueue/river"
 
 	"github.com/BlackWebWolf/yardlock/internal/audit"
+	"github.com/BlackWebWolf/yardlock/internal/blob"
 	"github.com/BlackWebWolf/yardlock/internal/blob/fs"
 	"github.com/BlackWebWolf/yardlock/internal/blob/s3"
 	"github.com/BlackWebWolf/yardlock/internal/catalog"
@@ -149,17 +150,9 @@ func readJSON(path string, v any) error {
 	return nil
 }
 
-// blobProbe is a digest that is never stored; Stat answering ErrNotFound proves the store is reachable.
-const blobProbe = core.Digest("sha256:0000000000000000000000000000000000000000000000000000000000000000")
-
 func (d *Deps) readiness() map[string]func(context.Context) error {
 	return map[string]func(context.Context) error{
 		"database": func(ctx context.Context) error { return d.Pool.Ping(ctx) },
-		"blobs": func(ctx context.Context) error {
-			if _, err := d.Blobs.Stat(ctx, blobProbe); err != nil && !isNotFound(err) {
-				return err
-			}
-			return nil
-		},
+		"blobs":    func(ctx context.Context) error { return blob.Probe(ctx, d.Blobs) },
 	}
 }

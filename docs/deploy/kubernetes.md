@@ -45,7 +45,8 @@ upgrade (runbooks/upgrade.md). Several installs on one cluster need distinct rol
 
 Access per identity (enforced by the cloud IAM, not the chart): gateway and jobs read/write `quarantine/*`
 and `approved/*`; the scan worker reads `quarantine/*` only; the audit anchor reads/writes
-`audit-anchors/*` only. Every identity may `ListBucket` (a missing object is then a 404, not a 403).
+`audit-anchors/*` only. Gateway, jobs and audit anchor may `ListBucket` (a missing object is then a 404, not a
+403); the scan worker needs only `GetObject` on `quarantine/*`, `ListBucket` is optional.
 
 ### Secrets and ConfigMaps the chart expects
 

@@ -95,6 +95,7 @@ spec:
           readinessProbe:
             httpGet: {path: /readyz, port: metrics}
             periodSeconds: 10
+            timeoutSeconds: 5
           securityContext: {{- include "yardlock.containerSecurityContext" . | nindent 12 }}
           resources: {{- toYaml .Values.worker.resources | nindent 12 }}
           volumeMounts:
