@@ -2,7 +2,7 @@
 # Every base image is pinned by digest (multi-arch index); bump tag and digest together.
 # Go and Node stages run on the build platform; Go cross-compiles via GOOS/GOARCH, so no emulation is needed.
 
-FROM --platform=$BUILDPLATFORM node:22-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694 AS web
+FROM --platform=$BUILDPLATFORM node:25-alpine@sha256:bdf2cca6fe3dabd014ea60163eca3f0f7015fbd5c7ee1b0e9ccb4ced6eb02ef4 AS web
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --ignore-scripts
