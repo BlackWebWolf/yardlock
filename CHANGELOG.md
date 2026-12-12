@@ -1,0 +1,84 @@
+# Changelog
+
+All notable changes to Yardlock are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- `make try` starts a local stack from the released images in about five minutes. It uses the lite check set, so
+  no vulnerability databases are downloaded. `make try-shell` opens a client shell set up as a requester, with a
+  guided blocked → request → approved → install walkthrough.
+- `yardlock mcp` is an MCP server for coding agents such as Claude Code. Agents can check a version, list approved
+  versions, check a lockfile, search packages, and file requests with a reason. They can never approve, reject,
+  promote or revoke. `--read-only` removes the request tool.
+- npm versions and configured raw tools can be requested before any client has downloaded them, from the CLI,
+  the web form or an agent. Before, such a request failed with a 404.
+- Configured raw tools are listed in the catalog at gateway start, so search, the UI and agents find them before
+  the first download.
+
+### Changed
+
+- The local stack configures `jq` as an example raw tool, and the tools file is now documented in
+  `docs/clients/raw.md`.
+
+## [0.1.1] - 2026-12-12
+
+### Security
+
+- npm: the metadata of a pinned version (dependencies, scripts, `bin`) stays as it was first fetched. Before, a
+  later upstream fetch could silently replace it for an approved version. The original entry keeps being served,
+  and an upstream change is recorded as `version.metadata_changed` in the audit log.
+- Promotion reviews refuse the people who requested or promoted the version in the source feed as deciders, so
+  a requester can no longer approve their own version into another feed through auto-promotion.
+- The scan worker gets a read-only view of `quarantine/` only.
+
+### Added
+
+- Blob downloads support HTTP `Range` requests on both filesystem and S3 storage.
+- Optional presigned redirects for OCI blob downloads (`YARDLOCK_OCI_PRESIGN_TTL`, Helm `config.oci.presignTTL`;
+  off by default, S3 only).
+
+### Changed
+
+- A sign-in provider whose client secret file is missing or empty is skipped with a warning instead of
+  stopping the gateway. Startup still fails if no sign-in method is left. The chart's provider Secret volume is
+  optional.
+- Rewritten README and product description.
+
+### Fixed
+
+- Large blob downloads (OCI layers, archives) are no longer cut off by the request timeout. Blob responses use
+  an idle timeout that is extended on every write.
+- The blob storage readiness check no longer fails for roles that cannot list the bucket. Chart readiness probes
+  have a 5 s timeout.
+- Helm: the migrate hook runs under its own ServiceAccount, so a fresh install no longer fails to start the
+  migration Job.
+
+## [0.1.0] - 2026-12-12
+
+First public release.
+
+### Added
+
+- Approval-gated feeds for npm, Terraform and OpenTofu providers, Docker/OCI images and raw binaries. Clients
+  only see versions approved for their feed, pinned by content digest on first fetch.
+- Requests for single versions or whole lockfiles, Dockerfiles and Kubernetes manifests from the web UI, the
+  `yardlock` CLI or CI. Policy as YAML: auto-approve, hold by release age, review or reject. Four-eyes approval,
+  expiry, revocation, promotion between feeds, break-glass requests and shadow mode.
+- Upstream signature verification (npm registry signatures, Terraform provider GPG signatures). Scans run in
+  isolated workers with Ed25519-signed verdicts. Built-in checks cover integrity, vulnerabilities (Trivy, Grype,
+  OSV-Scanner), npm malware heuristics and end-of-life detection, and external SARIF, CycloneDX VEX or OSV checks
+  can be added.
+- Hash-chained audit log anchored to S3 Object Lock, with `yardlock audit verify`.
+- OIDC and Google sign-in, GitLab CI job tokens, API tokens, and users and groups with per-feed grants.
+- Web UI with approval queue, package pages, dashboards, audit search and keyboard shortcuts.
+- Helm chart with NetworkPolicies, a separate scanner image and in-cluster vulnerability database refresh, plus
+  a Docker Compose local stack. Release images are multi-arch, signed with cosign and carry SBOM attestations.
+
+[Unreleased]: https://github.com/BlackWebWolf/yardlock/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/BlackWebWolf/yardlock/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/BlackWebWolf/yardlock/releases/tag/v0.1.0
