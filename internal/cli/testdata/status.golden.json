@@ -1,14 +1,83 @@
 {
+  "chains": [
+    {
+      "steps": [
+        {
+          "approver_groups": [
+            "sandbox-approvers"
+          ],
+          "feed": "sandbox",
+          "item_id": null,
+          "state": "waiting",
+          "until": null
+        },
+        {
+          "approver_groups": [
+            "staging-approvers"
+          ],
+          "feed": "staging",
+          "item_id": null,
+          "state": "waiting",
+          "until": null
+        },
+        {
+          "approver_groups": [
+            "prod-approvers"
+          ],
+          "feed": "prod",
+          "item_id": null,
+          "state": "waiting",
+          "until": null
+        }
+      ],
+      "version_id": 2
+    },
+    {
+      "steps": [
+        {
+          "approver_groups": [
+            "sandbox-approvers"
+          ],
+          "feed": "sandbox",
+          "item_id": null,
+          "state": "waiting",
+          "until": null
+        },
+        {
+          "approver_groups": [
+            "staging-approvers"
+          ],
+          "feed": "staging",
+          "item_id": null,
+          "state": "waiting",
+          "until": null
+        },
+        {
+          "approver_groups": [
+            "prod-approvers"
+          ],
+          "feed": "prod",
+          "item_id": null,
+          "state": "waiting",
+          "until": null
+        }
+      ],
+      "version_id": 1
+    }
+  ],
   "comments": [],
   "created_at": "2026-12-08T10:00:00Z",
   "decisions": [],
   "expires_at": null,
   "feeds": [
+    "sandbox",
+    "staging",
     "prod"
   ],
   "id": 101,
   "items": [
     {
+      "feed": null,
       "id": 102,
       "outcome": null,
       "status": "pending",
@@ -35,6 +104,7 @@
       }
     },
     {
+      "feed": null,
       "id": 103,
       "outcome": null,
       "status": "pending",
@@ -106,6 +176,7 @@
     }
   ],
   "status": "open",
+  "target": "prod",
   "updated_at": "2026-12-08T10:00:00Z"
 }
 

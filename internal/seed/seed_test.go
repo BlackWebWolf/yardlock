@@ -184,6 +184,20 @@ func TestBatchesSplitAt500(t *testing.T) {
 	}
 }
 
+func TestBatchesTarget(t *testing.T) {
+	p := &Plan{ExpiresAt: now, Target: "staging", Entries: []Entry{
+		{Format: core.FormatNPM, Package: "a", Version: "1.0.0", Feeds: []string{"prod"}},
+		{Format: core.FormatNPM, Package: "b", Version: "1.0.0", Feeds: []string{"staging"}},
+	}}
+	batches, err := p.Batches("seed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(batches) != 1 || batches[0].Request.Target != "staging" || !slices.Equal(batches[0].Request.Feeds, []string{"staging"}) {
+		t.Fatalf("batches = %+v", batches)
+	}
+}
+
 func TestBadClusterFile(t *testing.T) {
 	f := t.TempDir() + "/pods.json"
 	if err := os.WriteFile(f, []byte(`[1]`), 0o600); err != nil {

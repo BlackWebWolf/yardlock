@@ -93,10 +93,12 @@ func (r *runner) whyFeed(ctx context.Context, p preflight, f preflightFeed, form
 		if err != nil {
 			return err
 		}
+		var vid int64
 		for _, it := range rq.Items {
-			if it.Version.Package != name || it.Version.Version != ver || it.Outcome == nil {
+			if it.Version.Package != name || it.Version.Version != ver || it.Outcome == nil || it.Status != "pending" {
 				continue
 			}
+			vid = it.Version.ID
 			oc := strings.ReplaceAll(it.Outcome.Kind, "_", " ")
 			if it.Outcome.Until != nil {
 				oc += " until " + it.Outcome.Until.UTC().Format(time.RFC3339)
@@ -104,6 +106,11 @@ func (r *runner) whyFeed(ctx context.Context, p preflight, f preflightFeed, form
 			_, _ = fmt.Fprintf(r.out, "  Outcome: %s\n", oc)
 			for _, reason := range it.Outcome.Reasons {
 				_, _ = fmt.Fprintf(r.out, "    - %s\n", reason)
+			}
+		}
+		for _, c := range rq.Chains {
+			if c.VersionID == vid {
+				_, _ = fmt.Fprintf(r.out, "  Chain: %s\n", c.line())
 			}
 		}
 		_, _ = fmt.Fprintf(r.out, "  Waiting for a decision: %s\n", r.link(*f.RequestID))
@@ -121,7 +128,8 @@ func (r *runner) whyFeed(ctx context.Context, p preflight, f preflightFeed, form
 	if !p.CanRequest {
 		return nil
 	}
-	_, _ = fmt.Fprintf(r.out, "  Request it: yardlock request pkg %s %s %s --feed %s --reason TEXT\n", format, name, ver, f.Feed)
+	_, _ = fmt.Fprintf(r.out, "  Request it: yardlock request pkg %s %s %s --target %s --reason TEXT\n", format, name, ver, f.Feed)
+	_, _ = fmt.Fprintln(r.out, "              (it is decided feed by feed along the promotion chain up to that feed)")
 	_, _ = fmt.Fprintf(r.out, "  or open:    %s\n", r.requestFormURL(format, name, ver, f.Feed))
 	return nil
 }

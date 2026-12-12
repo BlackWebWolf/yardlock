@@ -119,6 +119,7 @@ type VersionRef struct {
 type CreateRequest struct {
 	Items     []VersionRef `json:"items"`
 	Feeds     []string     `json:"feeds"`
+	Target    string       `json:"target,omitempty"`
 	Reason    string       `json:"reason,omitempty"`
 	Kind      string       `json:"kind,omitempty"` // normal, seed or break_glass
 	ExpiresAt *time.Time   `json:"expires_at,omitempty"`

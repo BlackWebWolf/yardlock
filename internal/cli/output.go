@@ -53,8 +53,21 @@ type outcome struct {
 type requestItem struct {
 	ID      int64    `json:"id"`
 	Status  string   `json:"status"`
+	Feed    *string  `json:"feed"`
 	Version version  `json:"version"`
 	Outcome *outcome `json:"outcome"`
+}
+
+type chainStep struct {
+	Feed           string     `json:"feed"`
+	State          string     `json:"state"`
+	Until          *time.Time `json:"until"`
+	ApproverGroups []string   `json:"approver_groups"`
+}
+
+type requestChain struct {
+	VersionID int64       `json:"version_id"`
+	Steps     []chainStep `json:"steps"`
 }
 
 type finding struct {
@@ -93,10 +106,20 @@ type request struct {
 	Requester principal       `json:"requester"`
 	Reason    string          `json:"reason"`
 	Feeds     []string        `json:"feeds"`
+	Target    *string         `json:"target"`
+	Chains    []requestChain  `json:"chains"`
 	Status    string          `json:"status"`
 	Outcome   *outcomeSummary `json:"outcome_summary"`
 	Items     []requestItem   `json:"items"`
 	Scans     []scanVerdict   `json:"scans"`
+}
+
+// chain shows the feeds a request moves through ("sandbox>staging>prod"); older requests list their feeds.
+func (rq request) chain() string {
+	if rq.Target == nil {
+		return strings.Join(rq.Feeds, ",")
+	}
+	return strings.Join(rq.Feeds, ">")
 }
 
 // outcome is what the request means for the requester; the lifecycle status only when the server sends no summary.
@@ -173,7 +196,7 @@ func activeFeeds(v version) string {
 
 func (r *runner) printItems(rq request) {
 	tw := newTable(r.out)
-	row(tw, "ITEM", "FORMAT", "PACKAGE", "VERSION", "STATUS", "STATE", "OUTCOME", "FEEDS")
+	row(tw, "ITEM", "STEP", "FORMAT", "PACKAGE", "VERSION", "STATUS", "STATE", "OUTCOME", "FEEDS")
 	for _, it := range rq.Items {
 		oc := "-"
 		if it.Outcome != nil {
@@ -182,9 +205,46 @@ func (r *runner) printItems(rq request) {
 				oc += ": " + strings.Join(it.Outcome.Reasons, "; ")
 			}
 		}
-		row(tw, it.ID, it.Version.Format, it.Version.Package, it.Version.Version, it.Status, it.Version.State, oc, activeFeeds(it.Version))
+		step := "all"
+		if it.Feed != nil {
+			step = *it.Feed
+		}
+		row(tw, it.ID, step, it.Version.Format, it.Version.Package, it.Version.Version, it.Status, it.Version.State, oc, activeFeeds(it.Version))
 	}
 	_ = tw.Flush()
+}
+
+// printChains shows where each version of a chain request stands, feed by feed.
+func (r *runner) printChains(rq request) {
+	if len(rq.Chains) == 0 {
+		return
+	}
+	names := map[int64]string{}
+	for _, it := range rq.Items {
+		names[it.Version.ID] = it.Version.Package + "@" + it.Version.Version
+	}
+	_, _ = fmt.Fprintln(r.out)
+	tw := newTable(r.out)
+	row(tw, "VERSION", "CHAIN")
+	for _, c := range rq.Chains {
+		row(tw, dash(names[c.VersionID]), c.line())
+	}
+	_ = tw.Flush()
+}
+
+// line reads like "sandbox approved > staging held until <time> > prod waiting (prod-approvers)".
+func (c requestChain) line() string {
+	steps := make([]string, len(c.Steps))
+	for i, s := range c.Steps {
+		steps[i] = s.Feed + " " + strings.ReplaceAll(s.State, "_", " ")
+		switch {
+		case s.State == "held" && s.Until != nil:
+			steps[i] += " until " + s.Until.UTC().Format(time.RFC3339)
+		case s.State == "in_review" || s.State == "waiting":
+			steps[i] += " (" + dash(strings.Join(s.ApproverGroups, ",")) + ")"
+		}
+	}
+	return strings.Join(steps, " > ")
 }
 
 func (r *runner) link(id int64) string {

@@ -78,6 +78,7 @@ type opts struct {
 	feeds, items, repos stringList
 	reason, expires, to string
 	format              string
+	target, pkg, ver    string
 	all                 bool
 	pods, tools         string
 	dryRun              bool

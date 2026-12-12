@@ -1,2 +1,2 @@
-REQUEST  ITEMS  FEEDS  STATUS     LINK
-101      2      prod   in review  http://SERVER/requests/101
+REQUEST  ITEMS  CHAIN                 STATUS     LINK
+101      2      sandbox>staging>prod  in review  http://SERVER/requests/101

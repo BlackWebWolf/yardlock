@@ -23,6 +23,12 @@ func (p *Plan) WriteMarkdown(w io.Writer) error {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "# Yardlock seed plan\n\nGenerated %s. Proposed expiry %s. Nothing is approved by this plan.\n\n",
 		p.GeneratedAt.Format(time.DateOnly), p.ExpiresAt.Format(time.DateOnly))
+	target := "the end of each entry's promotion chain (normally prod)"
+	if p.Target != "" {
+		target = p.Target
+	}
+	fmt.Fprintf(&sb, "Target: %s. Each request is decided feed by feed along the chain, by that feed's seed gate, "+
+		"policy and approvers, up to the target; no manual promote is needed.\n\n", target)
 	fmt.Fprintf(&sb, "Entries: %d\n\n", len(p.Entries))
 
 	byFormat, byFeed, bySource := map[string]int{}, map[string]int{}, map[string]int{}
@@ -45,7 +51,7 @@ func (p *Plan) WriteMarkdown(w io.Writer) error {
 		sb.WriteString("\n")
 	}
 	table("By format", byFormat)
-	table("By feed", byFeed)
+	table("By requested feed", byFeed)
 
 	type kv struct {
 		k string

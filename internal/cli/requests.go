@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -17,17 +19,22 @@ import (
 var requestSpec = spec{
 	name:    "request",
 	summary: "request approval of a lockfile, Dockerfile or single package",
-	usage:   "<file> --feed prod [--feed staging] --reason TEXT\n       yardlock request pkg <format> <name> <version> --feed prod --reason TEXT",
+	usage:   "<file> [--feed prod] [--target staging] --reason TEXT\n       yardlock request pkg <format> <name> <version> [--feed prod] [--target staging] --reason TEXT",
 	flags: func(o *opts, fs *flag.FlagSet) {
-		fs.Var(&o.feeds, "feed", "target feed (repeatable)")
+		fs.Var(&o.feeds, "feed", "feed whose promotion chain the request follows (repeatable); default target = end of that chain")
+		fs.StringVar(&o.target, "target", "", "last feed to reach, e.g. staging for staging-only tools (default: end of the chain)")
 		fs.StringVar(&o.reason, "reason", "", "justification (required)")
 	},
 	run: runRequest,
 }
 
 func runRequest(ctx context.Context, r *runner, pos []string) error {
-	if len(r.o.feeds) == 0 || strings.TrimSpace(r.o.reason) == "" {
-		return usagef("--feed and --reason are required")
+	if (len(r.o.feeds) == 0 && r.o.target == "") || strings.TrimSpace(r.o.reason) == "" {
+		return usagef("--feed or --target, and --reason are required")
+	}
+	feeds := r.o.feeds
+	if len(feeds) == 0 {
+		feeds = stringList{r.o.target}
 	}
 	var items []lockfile.Item
 	switch {
@@ -57,11 +64,12 @@ func runRequest(ctx context.Context, r *runner, pos []string) error {
 	var failure error
 	for len(items) > 0 {
 		n := min(len(items), lockfile.MaxItems)
-		body, err := lockfile.ToCreateRequest(items[:n], r.o.feeds, r.o.reason)
+		body, err := lockfile.ToCreateRequest(items[:n], feeds, r.o.reason)
 		if err != nil {
 			failure = err
 			break
 		}
+		body.Target = r.o.target
 		rq, raw, err := fetch[request](ctx, r, "POST", "/requests", nil, body)
 		if err != nil {
 			failure = err
@@ -76,9 +84,9 @@ func runRequest(ctx context.Context, r *runner, pos []string) error {
 		}
 	} else if len(created) > 0 {
 		tw := newTable(r.out)
-		row(tw, "REQUEST", "ITEMS", "FEEDS", "STATUS", "LINK")
+		row(tw, "REQUEST", "ITEMS", "CHAIN", "STATUS", "LINK")
 		for _, rq := range created {
-			row(tw, rq.ID, len(rq.Items), strings.Join(rq.Feeds, ","), rq.outcome(), r.link(rq.ID))
+			row(tw, rq.ID, len(rq.Items), rq.chain(), rq.outcome(), r.link(rq.ID))
 		}
 		_ = tw.Flush()
 	}
@@ -102,12 +110,13 @@ var statusSpec = spec{
 		if r.o.json {
 			return r.printJSON(raw)
 		}
-		_, _ = fmt.Fprintf(r.out, "Request %d  %s  feeds=%s  requester=%s\n", rq.ID, rq.outcome(), strings.Join(rq.Feeds, ","), rq.Requester.Subject)
+		_, _ = fmt.Fprintf(r.out, "Request %d  %s  chain=%s  requester=%s\n", rq.ID, rq.outcome(), rq.chain(), rq.Requester.Subject)
 		if rq.Reason != "" {
 			_, _ = fmt.Fprintf(r.out, "Reason: %s\n", rq.Reason)
 		}
 		_, _ = fmt.Fprintf(r.out, "Link: %s\n\n", r.link(rq.ID))
 		r.printItems(rq)
+		r.printChains(rq)
 		if len(rq.Scans) == 0 {
 			return nil
 		}
@@ -136,7 +145,7 @@ func decideSpec(kind, summary string) spec {
 	return spec{name: kind, summary: summary, usage: usage,
 		flags: func(o *opts, fs *flag.FlagSet) {
 			fs.Var(&o.items, "item", "request item id (repeatable; default all undecided)")
-			fs.Var(&o.feeds, "feed", "limit to these feeds of the request (repeatable)")
+			fs.Var(&o.feeds, "feed", "limit to these feeds of the request, e.g. the chain step you approve (repeatable)")
 			fs.StringVar(&o.reason, "reason", "", "decision reason (required)")
 			if kind == "approve" {
 				fs.StringVar(&o.expires, "expires", "", "global expiry: 30d, 12w, 720h, RFC 3339 or YYYY-MM-DD")
@@ -186,18 +195,22 @@ func decideSpec(kind, summary string) spec {
 }
 
 var promoteSpec = spec{
-	name: "promote", summary: "promote an approved version into the next feed", usage: "<version-id> --to FEED [--reason TEXT]",
+	name: "promote", summary: "promote an approved version into the next feed",
+	usage: "<version-id> --to FEED [--reason TEXT]\n       yardlock promote --format FORMAT --package NAME --version VERSION --to FEED [--reason TEXT]",
 	flags: func(o *opts, fs *flag.FlagSet) {
 		fs.StringVar(&o.to, "to", "", "target feed (required)")
 		fs.StringVar(&o.reason, "reason", "", "reason")
+		fs.StringVar(&o.format, "format", "", "package format, with --package and --version instead of a version id")
+		fs.StringVar(&o.pkg, "package", "", "package name")
+		fs.StringVar(&o.ver, "version", "", "version, OCI digest or tag")
 	},
 	run: func(ctx context.Context, r *runner, pos []string) error {
-		id, err := idArg(pos, "version-id")
-		if err != nil {
-			return err
-		}
 		if r.o.to == "" {
 			return usagef("--to is required")
+		}
+		id, err := r.promoteTarget(ctx, pos)
+		if err != nil {
+			return err
 		}
 		body := map[string]string{"feed": r.o.to}
 		if r.o.reason != "" {
@@ -225,6 +238,34 @@ var promoteSpec = spec{
 		_, _ = fmt.Fprintf(r.out, "Promoted version %d from %s to %s (decision %d)\n", d.VersionID, src, strings.Join(d.Feeds, ","), d.ID)
 		return nil
 	},
+}
+
+type resolvedVersion struct {
+	Resolved *struct {
+		ID int64 `json:"id"`
+	} `json:"resolved"`
+}
+
+// promoteTarget is the version id from the argument, or resolved from --format/--package/--version.
+func (r *runner) promoteTarget(ctx context.Context, pos []string) (string, error) {
+	byName := r.o.format != "" || r.o.pkg != "" || r.o.ver != ""
+	if !byName {
+		return idArg(pos, "version-id")
+	}
+	if len(pos) != 0 || r.o.format == "" || r.o.pkg == "" || r.o.ver == "" {
+		return "", usagef("give either <version-id> or all of --format, --package and --version")
+	}
+	if !core.Format(r.o.format).Valid() {
+		return "", usagef("unknown format %q", r.o.format)
+	}
+	res, _, err := fetch[resolvedVersion](ctx, r, "GET", "/packages/"+r.o.format+"/"+url.PathEscape(r.o.pkg)+"/versions/resolve", url.Values{"version": {r.o.ver}}, nil)
+	if err != nil {
+		return "", err
+	}
+	if res.Resolved == nil {
+		return "", &APIError{Status: http.StatusNotFound, Code: "not_found", Message: fmt.Sprintf("%s %s %s is not in the catalog", r.o.format, r.o.pkg, r.o.ver)}
+	}
+	return strconv.FormatInt(res.Resolved.ID, 10), nil
 }
 
 var revokeSpec = spec{
