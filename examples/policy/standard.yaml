@@ -3,12 +3,14 @@
 
 # Auto-approval needs a trusted verdict for every requirement (F11); integrity alone only proves the bytes match.
 # Entries are check kinds (any check of that kind counts: trivy or grype for vulnerability) or exact check names
-# (docs/checks.md). No vulnerability check reads terraform providers or raw binaries.
+# (docs/checks.md). No vulnerability check reads terraform providers or raw binaries. Modules are their own format
+# (terraform-module), so a misconfiguration check (an external check, docs/checks.md) can be required for them alone.
 required_scanners:
   oci: [integrity, vulnerability, eol]
   npm: [integrity, vulnerability, malware]
   terraform: [integrity]
   raw: [integrity]
+  terraform-module: [integrity]
 
 # End-of-life OS or runtime (findings eol.*) is a warn everywhere (review); prod rejects it.
 #

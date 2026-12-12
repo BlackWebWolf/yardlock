@@ -14,11 +14,13 @@ const (
 	FormatNPM       Format = "npm"
 	FormatOCI       Format = "oci"
 	FormatRaw       Format = "raw"
+	// FormatTerraformModule is a module registry module; names are "<namespace>/<name>/<system>".
+	FormatTerraformModule Format = "terraform-module"
 )
 
 func (f Format) Valid() bool {
 	switch f {
-	case FormatTerraform, FormatNPM, FormatOCI, FormatRaw:
+	case FormatTerraform, FormatNPM, FormatOCI, FormatRaw, FormatTerraformModule:
 		return true
 	}
 	return false

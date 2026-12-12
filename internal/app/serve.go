@@ -104,6 +104,9 @@ func (g *Gateway) build(ctx context.Context, o GatewayOptions) error {
 	if g.Adapters, err = g.buildAdapters(reg, ociAuth); err != nil {
 		return err
 	}
+	if cfg.HasFormat(string(core.FormatTerraformModule)) && cfg.TerraformModuleURLKey == nil {
+		log.Warn("YARDLOCK_TERRAFORM_MODULE_URL_KEY is not set: module archive URLs work only on the replica that issued them")
+	}
 	if err := g.registerPackages(ctx); err != nil {
 		return err
 	}
@@ -136,7 +139,7 @@ func (g *Gateway) build(ctx context.Context, o GatewayOptions) error {
 				r.Use(uiFirst(spa))
 			}
 			r.Use(routes.Auth.Middleware)
-			for _, f := range []core.Format{core.FormatTerraform, core.FormatNPM, core.FormatRaw} {
+			for _, f := range []core.Format{core.FormatTerraform, core.FormatNPM, core.FormatRaw, core.FormatTerraformModule} {
 				if ad, ok := g.Adapters[f]; ok {
 					ad.Mount(r)
 				}
@@ -145,6 +148,7 @@ func (g *Gateway) build(ctx context.Context, o GatewayOptions) error {
 		if ad, ok := g.Adapters[core.FormatOCI]; ok {
 			ad.Mount(r)
 		}
+		g.mountPublic(r)
 	}
 	g.Server = server.New(server.Options{
 		Auth: routes, Addr: cfg.ListenAddr, MetricsAddr: cfg.MetricsAddr,
@@ -235,6 +239,23 @@ func (g *Gateway) registerPackages(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// publicMounter is an adapter with routes that authenticate themselves (signed URLs for clients that send no
+// credentials); they are mounted outside the authenticated group.
+type publicMounter interface {
+	MountPublic(r core.Router)
+}
+
+func (g *Gateway) mountPublic(r chi.Router) {
+	for _, ad := range g.Adapters {
+		if fm, ok := ad.(*feedModeAdapter); ok {
+			ad = fm.FormatAdapter
+		}
+		if p, ok := ad.(publicMounter); ok {
+			p.MountPublic(r)
+		}
+	}
 }
 
 type discoverer interface {

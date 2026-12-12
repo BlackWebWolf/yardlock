@@ -96,7 +96,7 @@ func (q Requirement) SatisfiedBy(reg *check.Registry, ran map[string]core.Verdic
 
 func (q Requirement) met(by []string) bool { return len(by) >= max(q.Min, 1) }
 
-var allFormats = []core.Format{core.FormatTerraform, core.FormatNPM, core.FormatOCI, core.FormatRaw}
+var allFormats = []core.Format{core.FormatTerraform, core.FormatNPM, core.FormatOCI, core.FormatRaw, core.FormatTerraformModule}
 
 type ruleDoc struct {
 	ID        string  `yaml:"id"`
