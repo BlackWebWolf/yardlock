@@ -15,11 +15,6 @@ import (
 
 const minHold = time.Minute
 
-// freshVerdicts are the latest verdicts that finished after the version entered quarantine.
-func freshVerdicts(scans []core.ScanVerdict, v core.Version) []core.ScanVerdict {
-	return slices.DeleteFunc(core.LatestVerdicts(scans), func(s core.ScanVerdict) bool { return s.FinishedAt.Before(v.StateChangedAt) })
-}
-
 // checked downgrades verdicts that are unsigned, badly signed, or bound to another digest to error (ADR 0006).
 func (p *Pipeline) checked(scans []core.ScanVerdict, v core.Version) []core.ScanVerdict {
 	out := make([]core.ScanVerdict, len(scans))
@@ -67,7 +62,7 @@ func (p *Pipeline) HandleEvaluate(ctx context.Context, j core.Job) error {
 	}
 	var verdicts []core.ScanVerdict
 	if v.State == core.StateQuarantined {
-		verdicts = freshVerdicts(scans, v)
+		verdicts = core.FreshVerdicts(scans, v)
 		if len(verdicts) == 0 {
 			if p.now().Sub(v.StateChangedAt) < p.cfg.ScanTimeout {
 				return nil

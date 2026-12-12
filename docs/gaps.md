@@ -76,6 +76,7 @@ Decided by the owner, 2026-12-12.
 - Effect: one historical `fail` or unsigned row forces reject/review forever. This fails safe but is wrong.
 - Fix: reuse the pipeline's latest-per-scanner selection.
 - Acceptance: a unit test shows an old `fail` followed by a newer `pass` lets the hold auto-approve.
+- Done: the hold re-check and the pipeline share `core.FreshVerdicts` (newest run per scanner, finished after the version entered quarantine). `TestHoldUsesLatestVerdictPerScanner`. Hold verdicts are still not signature-checked as the pipeline's are.
 
 ---
 
