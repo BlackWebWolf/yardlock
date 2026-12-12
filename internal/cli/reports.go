@@ -243,9 +243,18 @@ func runChanges(ctx context.Context, r *runner, pos []string) error {
 			reason = strings.TrimSpace("from " + *c.SourceFeed + "; " + reason)
 			reason = strings.TrimSuffix(reason, ";")
 		}
-		row(tw, c.At.UTC().Format("2006-01-02 15:04"), c.Change, c.Format, c.Package, c.Version, by, dash(oneLine(reason)), req)
+		row(tw, c.At.UTC().Format("2006-01-02 15:04"), c.Change, c.Format, c.Package, c.Version, by, dash(clip(oneLine(reason), 80)), req)
 	}
 	return tw.Flush()
+}
+
+// clip shortens s to at most n runes, marking the cut; --format csv or json gives the full text.
+func clip(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n-1]) + "…"
 }
 
 // oneLine keeps a table row on one line.
