@@ -50,7 +50,7 @@ func (a *API) createRequest(w http.ResponseWriter, r *http.Request) {
 	if b.Kind == "" {
 		b.Kind = core.RequestNormal
 	}
-	if !b.Kind.Valid() {
+	if !b.Kind.Valid() || b.Kind == core.RequestRenewal {
 		a.fail(w, r, badRequest("kind must be normal, seed or break_glass"))
 		return
 	}
@@ -79,7 +79,7 @@ func (a *API) createRequest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	req := core.Request{Requester: core.Principal{Subject: p.Subject, Display: p.Display, Kind: p.Kind},
+	req := core.Request{Requester: core.Principal{Subject: p.Subject, Display: p.Display, Kind: p.Kind, Groups: slices.Clone(p.Groups)},
 		Reason: b.Reason, Feeds: slices.Compact(slices.Sorted(slices.Values(b.Feeds))), Kind: b.Kind, ExpiresAt: utcPtr(b.ExpiresAt)}
 	seen := map[core.ID]bool{}
 	var refused []refusedItem

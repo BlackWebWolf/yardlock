@@ -44,6 +44,10 @@ func (p *Pipeline) HandleEvaluate(ctx context.Context, j core.Job) error {
 	if err != nil || !ok {
 		return err
 	}
+	// Renewals extend an existing approval and are decided by people only.
+	if req.Kind == core.RequestRenewal {
+		return nil
+	}
 	st := p.cfg.Store
 	v, err := st.GetVersionByID(ctx, item.VersionID)
 	if err != nil {
@@ -96,7 +100,8 @@ func (p *Pipeline) HandleEvaluate(ctx context.Context, j core.Job) error {
 	outcomes := make([]core.Outcome, 0, len(feeds))
 	for _, f := range feeds {
 		o, err := p.cfg.Policy.Evaluate(ctx, core.PolicyInput{
-			Version: v, Feed: f, Requester: req.Requester, Scans: verdicts, Now: now, Approved: approved})
+			Version: v, Feed: f, Requester: req.Requester, RequestKind: req.Kind, RequestedAt: req.CreatedAt,
+			Scans: verdicts, Now: now, Approved: approved})
 		if err != nil {
 			return err
 		}

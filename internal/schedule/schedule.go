@@ -1,5 +1,5 @@
 // Package schedule holds the time-driven jobs: release-age hold re-checks, approval expiry,
-// automatic feed promotion (ADR 0007), the nightly advisory re-scan and the blob_gc trigger.
+// automatic feed promotion (ADR 0007), the nightly advisory re-scan, renewal requests and the blob_gc trigger.
 package schedule
 
 import (
@@ -47,6 +47,10 @@ type Scheduler struct {
 	// RecheckBatchSize versions are scanned per RecheckBatchGap during the nightly re-check.
 	RecheckBatchSize int
 	RecheckBatchGap  time.Duration
+
+	// Renewals files renewal requests for approvals expiring within RenewalWindow; nil or 0 = off.
+	Renewals      Renewals
+	RenewalWindow time.Duration
 }
 
 func (s *Scheduler) now() time.Time {
@@ -70,7 +74,7 @@ func (s *Scheduler) log() *slog.Logger {
 	return slog.Default()
 }
 
-// Register adds the workers for recheck_hold, expire, feed_promote and advisory_recheck.
+// Register adds the workers for recheck_hold, expire, feed_promote, advisory_recheck and renewal.
 func (s *Scheduler) Register(w *river.Workers) error {
 	handlers := []struct {
 		kind core.JobKind
@@ -83,6 +87,7 @@ func (s *Scheduler) Register(w *river.Workers) error {
 		}},
 		{core.JobFeedPromote, func(ctx context.Context, _ core.Job) error { return s.PromoteDue(ctx) }},
 		{core.JobAdvisoryRecheck, func(ctx context.Context, _ core.Job) error { return s.RecheckAll(ctx) }},
+		{core.JobRenewal, func(ctx context.Context, _ core.Job) error { return s.Renew(ctx) }},
 	}
 	for _, x := range handlers {
 		if err := queue.Register(w, x.kind, x.h); err != nil {
@@ -97,6 +102,7 @@ type PeriodicConfig struct {
 	PromoteEvery time.Duration // default 15m
 	RecheckHour  int           // UTC hour of the nightly advisory re-check; default 2
 	BlobGCEvery  time.Duration // 0 = no blob_gc job
+	RenewEvery   time.Duration // 0 = no renewal job
 }
 
 type dailyAt struct{ hour int }
@@ -128,6 +134,9 @@ func PeriodicJobs(c PeriodicConfig) []*river.PeriodicJob {
 	}
 	if c.BlobGCEvery > 0 {
 		jobs = append(jobs, queue.Periodic(river.PeriodicInterval(c.BlobGCEvery), core.Job{Kind: core.JobBlobGC}, nil))
+	}
+	if c.RenewEvery > 0 {
+		jobs = append(jobs, queue.Periodic(river.PeriodicInterval(c.RenewEvery), core.Job{Kind: core.JobRenewal}, nil))
 	}
 	return jobs
 }

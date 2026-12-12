@@ -31,6 +31,14 @@ type fileDoc struct {
 type feedDoc struct {
 	RequiredScanners map[string][]reqDoc `yaml:"required_scanners"`
 	EOL              string              `yaml:"eol"`
+	Seed             *seedDoc            `yaml:"seed"`
+}
+
+// seedDoc admits seed requests into the feed for `when.kind: [seed]`: filed by a member of one of Groups and/or
+// before the end of Until (UTC date or RFC 3339 time). Without a gate a seed request is evaluated as normal.
+type seedDoc struct {
+	Groups []string `yaml:"groups"`
+	Until  string   `yaml:"until"`
 }
 
 // reqDoc is a required_scanners entry: a kind or check name ("vulnerability", "trivy"), or {<kind>: {min: N}}.
@@ -104,6 +112,7 @@ type whenDoc struct {
 	Feed       []string `yaml:"feed"`
 	Package    []string `yaml:"package"`
 	Bump       []string `yaml:"bump"`
+	Kind       []string `yaml:"kind"`
 	Prerelease *bool    `yaml:"prerelease"`
 	Age        *ageDoc  `yaml:"age"`
 	Scan       *scanDoc `yaml:"scan"`
@@ -225,6 +234,7 @@ type rule struct {
 	feeds    []string
 	packages []*regexp.Regexp
 	bumps    []bumpKind
+	kinds    []core.RequestKind
 	pre      *bool
 	age      *ageDoc
 	scan     *compiledScan
@@ -249,6 +259,35 @@ type RuleSet struct {
 type feedPolicy struct {
 	required map[core.Format][]Requirement
 	eolFail  bool
+	seed     *seedGate
+}
+
+type seedGate struct {
+	groups []string
+	until  time.Time // zero = no window
+}
+
+// admits reports whether a seed request filed by requester at filed passes the gate; an unknown filing time fails a window.
+func (g *seedGate) admits(requester core.Principal, filed time.Time) bool {
+	if g == nil {
+		return false
+	}
+	if len(g.groups) > 0 && !slices.ContainsFunc(requester.Groups, func(x string) bool { return slices.Contains(g.groups, x) }) {
+		return false
+	}
+	return g.until.IsZero() || (!filed.IsZero() && filed.Before(g.until))
+}
+
+// requestKind is the kind rules match: a seed request the feed gate does not admit counts as normal.
+func (rs *RuleSet) requestKind(in core.PolicyInput) core.RequestKind {
+	switch k := in.RequestKind; {
+	case k == "":
+		return core.RequestNormal
+	case k == core.RequestSeed && !rs.feeds[in.Feed.Name].seed.admits(in.Requester, in.RequestedAt):
+		return core.RequestNormal
+	default:
+		return k
+	}
 }
 
 // Requirements are what a version of format f needs before it may auto-approve into feed.
@@ -307,6 +346,12 @@ func CompileWith(data []byte, reg *check.Registry) (*RuleSet, []error) {
 			fp.eolFail = true
 		default:
 			errs = append(errs, fmt.Errorf("feeds.%s.eol: %q: want warn or fail", name, fd.EOL))
+		}
+		if fd.Seed != nil {
+			fp.seed, es = compileSeed(*fd.Seed)
+			for _, e := range es {
+				errs = append(errs, fmt.Errorf("feeds.%s.seed: %w", name, e))
+			}
 		}
 		rs.feeds[name] = fp
 	}
@@ -423,6 +468,31 @@ func compileRequired(where string, m map[string][]reqDoc, reg *check.Registry) (
 	return out, errs
 }
 
+func compileSeed(d seedDoc) (*seedGate, []error) {
+	var errs []error
+	g := &seedGate{}
+	for _, x := range d.Groups {
+		if strings.TrimSpace(x) == "" {
+			errs = append(errs, errors.New("groups: empty group name"))
+			continue
+		}
+		g.groups = append(g.groups, x)
+	}
+	if d.Until != "" {
+		if t, err := time.Parse(time.DateOnly, d.Until); err == nil {
+			g.until = t.AddDate(0, 0, 1)
+		} else if t, err := time.Parse(time.RFC3339, d.Until); err == nil {
+			g.until = t.UTC()
+		} else {
+			errs = append(errs, fmt.Errorf("until: %q: want YYYY-MM-DD or an RFC 3339 time", d.Until))
+		}
+	}
+	if len(d.Groups) == 0 && d.Until == "" {
+		errs = append(errs, errors.New("set groups and/or until; an open seed gate would let anyone skip review"))
+	}
+	return g, errs
+}
+
 func kindNames(reg *check.Registry) []string {
 	var out []string
 	for _, k := range reg.Kinds() {
@@ -451,7 +521,7 @@ func compileRule(d ruleDoc, isDefault bool) (rule, []error) {
 		bad("hold_for only applies to hold")
 	}
 	w := d.When
-	if isDefault && (len(w.Format)+len(w.Feed)+len(w.Package)+len(w.Bump) > 0 ||
+	if isDefault && (len(w.Format)+len(w.Feed)+len(w.Package)+len(w.Bump)+len(w.Kind) > 0 ||
 		w.Prerelease != nil || w.Age != nil || w.Scan != nil) {
 		bad("default rule cannot have a when clause")
 	}
@@ -476,6 +546,14 @@ func compileRule(d ruleDoc, isDefault bool) (rule, []error) {
 			r.bumps = append(r.bumps, k)
 		default:
 			bad("when.bump: %q: want patch, minor, major or new", b)
+		}
+	}
+	for _, k := range w.Kind {
+		switch rk := core.RequestKind(k); rk {
+		case core.RequestNormal, core.RequestSeed, core.RequestBreakGlass:
+			r.kinds = append(r.kinds, rk)
+		default:
+			bad("when.kind: %q: want normal, seed or break_glass", k)
 		}
 	}
 	r.pre = w.Prerelease

@@ -94,6 +94,9 @@ func NewWorker(ctx context.Context, cfg config.Config, log *slog.Logger, role co
 	if role == config.RoleJobs {
 		o.Workers = workers
 		pc := schedule.PeriodicConfig{ExpireEvery: cfg.ExpireEvery, PromoteEvery: cfg.PromoteEvery, RecheckHour: cfg.RecheckHour}
+		if cfg.RenewalWindow > 0 {
+			pc.RenewEvery = cfg.RenewalEvery
+		}
 		if cfg.BlobGC {
 			pc.BlobGCEvery = cfg.BlobGCEvery
 		}
@@ -128,7 +131,8 @@ func (w *Worker) buildJobs(workers *river.Workers, o WorkerOptions) error {
 	if w.Adapters, err = w.buildAdapters(w.reg, nil); err != nil {
 		return err
 	}
-	s := &schedule.Scheduler{Catalog: w.Catalog, Policy: pol, Queue: w.Queue, Now: w.Now, Logger: w.Log}
+	s := &schedule.Scheduler{Catalog: w.Catalog, Policy: pol, Queue: w.Queue, Now: w.Now, Logger: w.Log,
+		Renewals: w.Catalog, RenewalWindow: w.Config.RenewalWindow}
 	trusted, err := trustedKeys(w.Config.ScanTrustedKeys)
 	if err != nil {
 		return err
@@ -155,6 +159,7 @@ func (w *Worker) buildJobs(workers *river.Workers, o WorkerOptions) error {
 		{core.JobNotify, deliver.Handle},
 		{core.JobPromote, promoter.Handle},
 		{core.JobBlobGC, gc},
+		{core.JobRenewal, func(ctx context.Context, _ core.Job) error { return s.Renew(ctx) }},
 	}
 	for _, x := range handlers {
 		if err := queue.Register(workers, x.kind, x.h); err != nil {

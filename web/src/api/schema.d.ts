@@ -1053,8 +1053,11 @@ export interface components {
             /** Format: date-time */
             last_at: string;
         };
-        /** @enum {string} */
-        RequestKind: "normal" | "seed" | "break_glass";
+        /**
+         * @description seed is evaluated as normal unless the target feed's policy seed gate admits it. renewal requests are filed by the renewal job only (createRequest refuses them): approving an item extends the expiry of the already approved version, with no new fetch or scan.
+         * @enum {string}
+         */
+        RequestKind: "normal" | "seed" | "break_glass" | "renewal";
         VersionRef: {
             format: components["schemas"]["Format"];
             package: string;

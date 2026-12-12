@@ -16,12 +16,15 @@ func requestExpiryCap(ctx context.Context, q querier, versionID core.ID) (*time.
 	var t *time.Time
 	err := q.QueryRow(ctx, `SELECT min(r.expires_at) FROM decisions d
 		JOIN request_items i ON i.id = d.request_item_id JOIN requests r ON r.id = i.request_id
-		WHERE d.version_id = $1 AND d.kind = 'approve'`, versionID).Scan(&t)
+		WHERE d.version_id = $1 AND d.kind = 'approve'
+		  AND d.id >= COALESCE((SELECT max(rd.id) FROM decisions rd
+		      JOIN request_items ri ON ri.id = rd.request_item_id JOIN requests rr ON rr.id = ri.request_id
+		      WHERE rd.version_id = $1 AND rd.kind = 'approve' AND rr.kind = 'renewal'), 0)`, versionID).Scan(&t)
 	return t, mapErr(err)
 }
 
-// RequestExpiryCap is the earliest expires_at of the requests whose approve decisions cover the version;
-// nil = uncapped. Promotion never lifts it (F09).
+// RequestExpiryCap is the earliest expires_at of the requests whose approve decisions cover the version,
+// counting only decisions since its latest renewal; nil = uncapped. Promotion never lifts it (F09).
 func (c *Catalog) RequestExpiryCap(ctx context.Context, versionID core.ID) (*time.Time, error) {
 	return requestExpiryCap(ctx, c.pool, versionID)
 }
@@ -32,7 +35,7 @@ func (c *Catalog) LatestFeedItem(ctx context.Context, versionID core.ID, feed st
 	var st string
 	err := c.pool.QueryRow(ctx, `SELECT i.id, i.request_id, i.version_id, i.status FROM request_items i
 		JOIN requests r ON r.id = i.request_id
-		WHERE i.version_id = $1 AND r.feeds = ARRAY[$2]::text[] AND r.status <> 'cancelled'
+		WHERE i.version_id = $1 AND r.feeds = ARRAY[$2]::text[] AND r.status <> 'cancelled' AND r.kind <> 'renewal'
 		ORDER BY i.id DESC LIMIT 1`, versionID, feed).Scan(&it.ID, &it.RequestID, &it.VersionID, &st)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return it, false, nil

@@ -131,6 +131,8 @@ config:
     expireEvery: 5m
     promoteEvery: 15m
     recheckHour: 2
+    renewalWindow: 720h   # file renewal requests this long before an approval expires; "0" = off
+    renewalEvery: 1h
   # blob_gc job (jobs role): deletes quarantine blobs that only rejected versions reference, or none, after
   # gracePeriod. Approved, pending, expired and revoked versions keep their quarantine copies.
   blobGC:

@@ -33,9 +33,10 @@ func (c *Catalog) CreateRequest(ctx context.Context, r core.Request) (core.Reque
 		}
 		now := c.now().UTC()
 		if err := tx.QueryRow(ctx, `
-			INSERT INTO requests (requester, requester_display, reason, feeds, kind, expires_at, origin_requesters, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8) RETURNING id`,
-			r.Requester.Subject, r.Requester.Display, r.Reason, r.Feeds, string(r.Kind), r.ExpiresAt, orEmptyStrings(r.OriginRequesters), now).Scan(&id); err != nil {
+			INSERT INTO requests (requester, requester_display, reason, feeds, kind, expires_at, origin_requesters, requester_groups, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9) RETURNING id`,
+			r.Requester.Subject, r.Requester.Display, r.Reason, r.Feeds, string(r.Kind), r.ExpiresAt, orEmptyStrings(r.OriginRequesters),
+			orEmptyStrings(r.Requester.Groups), now).Scan(&id); err != nil {
 			return err
 		}
 		for _, it := range r.Items {
@@ -65,6 +66,9 @@ func (c *Catalog) CreateRequest(ctx context.Context, r core.Request) (core.Reque
 		if len(r.OriginRequesters) > 0 {
 			data["origin_requesters"] = r.OriginRequesters
 		}
+		if r.Kind == core.RequestSeed {
+			data["requester_groups"] = orEmptyStrings(r.Requester.Groups)
+		}
 		if r.ExpiresAt != nil {
 			data["expires_at"] = r.ExpiresAt.UTC().Format(time.RFC3339Nano)
 		}
@@ -87,8 +91,8 @@ func (c *Catalog) GetRequest(ctx context.Context, id core.ID) (core.Request, err
 	var r core.Request
 	var status, subj, kind string
 	err := c.pool.QueryRow(ctx, `SELECT id, requester, requester_display, reason, feeds, status, kind, expires_at, origin_requesters,
-		created_at, updated_at FROM requests WHERE id = $1`, id).Scan(&r.ID, &subj, &r.Requester.Display, &r.Reason, &r.Feeds, &status,
-		&kind, &r.ExpiresAt, &r.OriginRequesters, &r.CreatedAt, &r.UpdatedAt)
+		requester_groups, created_at, updated_at FROM requests WHERE id = $1`, id).Scan(&r.ID, &subj, &r.Requester.Display, &r.Reason,
+		&r.Feeds, &status, &kind, &r.ExpiresAt, &r.OriginRequesters, &r.Requester.Groups, &r.CreatedAt, &r.UpdatedAt)
 	if err != nil {
 		return core.Request{}, mapErr(err)
 	}
@@ -300,10 +304,10 @@ func (c *Catalog) checkItemDecision(ctx context.Context, tx pgx.Tx, d *core.Deci
 	var reqFeeds []string
 	var itemVersion core.ID
 	var reqExpires *time.Time
-	var status string
-	err := tx.QueryRow(ctx, `SELECT r.requester, r.origin_requesters, r.feeds, i.version_id, r.expires_at, i.status FROM request_items i
+	var status, kind string
+	err := tx.QueryRow(ctx, `SELECT r.requester, r.origin_requesters, r.feeds, i.version_id, r.expires_at, i.status, r.kind FROM request_items i
 		JOIN requests r ON r.id = i.request_id WHERE i.id = $1 FOR UPDATE OF i`, d.RequestItemID).Scan(&req.Requester.Subject,
-		&req.OriginRequesters, &reqFeeds, &itemVersion, &reqExpires, &status)
+		&req.OriginRequesters, &reqFeeds, &itemVersion, &reqExpires, &status, &kind)
 	if err != nil {
 		return err
 	}
@@ -349,8 +353,29 @@ func (c *Catalog) checkItemDecision(ctx context.Context, tx pgx.Tx, d *core.Deci
 		}
 		expires = bound
 	}
+	if kind == string(core.RequestRenewal) {
+		return c.renewTx(ctx, tx, d, expires, now)
+	}
 	_, err = tx.Exec(ctx, `UPDATE versions SET expires_at = $2 WHERE id = $1 AND state <> 'approved'`, d.VersionID, expires)
 	return err
+}
+
+// renewTx moves the expiry of an approved version out to expires; it never shortens it.
+func (c *Catalog) renewTx(ctx context.Context, tx pgx.Tx, d *core.Decision, expires *time.Time, now time.Time) error {
+	v, err := loadVersion(ctx, tx, d.VersionID, true)
+	if err != nil {
+		return err
+	}
+	if v.State != core.StateApproved || v.ExpiresAt == nil || expires == nil || !expires.After(*v.ExpiresAt) {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `UPDATE versions SET expires_at = $2 WHERE id = $1`, v.ID, *expires); err != nil {
+		return err
+	}
+	d.ExpiresAt = expires
+	return c.emit(ctx, tx, now, d.Decider.Subject, "version.renew", versionSubject(v), map[string]any{
+		"from": v.ExpiresAt.UTC().Format(time.RFC3339Nano), "to": expires.UTC().Format(time.RFC3339Nano),
+		"request_item_id": int64(d.RequestItemID)})
 }
 
 func contains(s []string, v string) bool {

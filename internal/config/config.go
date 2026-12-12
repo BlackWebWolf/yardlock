@@ -148,6 +148,9 @@ type Config struct {
 	ExpireEvery   time.Duration
 	PromoteEvery  time.Duration
 	RecheckHour   int
+	// RenewalWindow: approvals expiring within it are filed as renewal requests every RenewalEvery; 0 = off.
+	RenewalWindow time.Duration
+	RenewalEvery  time.Duration
 	// BlobGC enables the blob_gc job in the jobs role: quarantine blobs that no live version references are
 	// deleted after BlobGCGrace; BlobGCRetention > 0 also deletes approved copies of versions that are all
 	// rejected, expired or revoked for that long.
@@ -286,6 +289,14 @@ func (l *loader) boolDefault(key string, def bool) bool {
 	return l.boolean(key)
 }
 
+// durOrOff is dur where "0" turns the feature off.
+func (l *loader) durOrOff(key string, def time.Duration) time.Duration {
+	if l.raw(key) == "0" {
+		return 0
+	}
+	return l.dur(key, def)
+}
+
 func (l *loader) optDur(key string) time.Duration {
 	if l.raw(key) == "" {
 		return 0
@@ -376,6 +387,8 @@ func load(l *loader) (Config, error) {
 		ExpireEvery:            l.dur("EXPIRE_EVERY", 5*time.Minute),
 		PromoteEvery:           l.dur("PROMOTE_EVERY", 15*time.Minute),
 		RecheckHour:            l.integer("RECHECK_HOUR", 2, 0, 23),
+		RenewalWindow:          l.durOrOff("RENEWAL_WINDOW", 30*24*time.Hour),
+		RenewalEvery:           l.dur("RENEWAL_EVERY", time.Hour),
 		BlobGC:                 l.boolean("BLOB_GC_ENABLED"),
 		BlobGCEvery:            l.dur("BLOB_GC_EVERY", 6*time.Hour),
 		BlobGCGrace:            l.dur("BLOB_GC_GRACE", 7*24*time.Hour),

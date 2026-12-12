@@ -162,6 +162,8 @@ External checks may not receive any `YARDLOCK_*` variable in their environment.
 | `YARDLOCK_EXPIRE_EVERY` | `5m` | | jobs | Interval of the approval expiry job. |
 | `YARDLOCK_PROMOTE_EVERY` | `15m` | | jobs | Interval of the scheduled feed promotion job. |
 | `YARDLOCK_RECHECK_HOUR` | `2` | | jobs | UTC hour (0-23) of the nightly advisory re-scan. |
+| `YARDLOCK_RENEWAL_WINDOW` | `720h` | | jobs | Approvals that expire within this window are filed, per feed, into one open `renewal` request; `0` turns the renewal job off. |
+| `YARDLOCK_RENEWAL_EVERY` | `1h` | | jobs | Interval of the renewal job. |
 
 ## Audit
 

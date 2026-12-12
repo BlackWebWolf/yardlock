@@ -140,6 +140,7 @@ Decided by the owner, 2026-12-12.
 - Acceptance:
   - Seeding a 300-package lockfile into prod with the example policy yields auto-approvals for clean packages and review only for flagged ones.
   - Expiring versions appear in a renewal request 30 days before expiry.
+- Done: policy rules match `when.kind`; a `seed` request counts as seed only when the feed's `feeds.<feed>.seed` gate (requester group recorded at filing and/or `until` date) admits it, so required checks, invariants and no self-approval still apply. `standard.yaml` ships a `seed-baseline` rule with a commented prod/staging gate. The jobs role files one open `renewal` request per feed for approvals expiring within `YARDLOCK_RENEWAL_WINDOW` (720h); approving an item extends the expiry to now + feed TTL without a fetch. Migration 0015 (`requests.requester_groups`, kind `renewal`). Tests: `TestSeedLockfileIntoProd` (50 packages, policy), `TestSeedIntoProd` (50 items through the pipeline), `TestRenewal`. ADR 0010 addendum.
 
 ### G-VAL-6 (P2) Terraform `h1:` hashes computed lazily per process
 - Evidence: `internal/formats/terraform/h1.go:19-47` downloads every platform zip from S3 on the first `<version>.json` request and caches the result in memory.

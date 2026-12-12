@@ -66,13 +66,15 @@ func TestCreateRequestKinds(t *testing.T) {
 	if out.Kind != "seed" || out.ExpiresAt == nil || !out.ExpiresAt.Equal(exp) {
 		t.Fatalf("seed request %s", res.body)
 	}
-	if got := hook.created[0]; got.Kind != core.RequestSeed || got.ExpiresAt == nil || len(hook.sent) != 0 {
+	if got := hook.created[0]; got.Kind != core.RequestSeed || got.ExpiresAt == nil || len(hook.sent) != 0 ||
+		!slices.Equal(got.Requester.Groups, alice.Groups) {
 		t.Fatalf("hook saw %+v, notifications %v", got, hook.sent)
 	}
 
 	for name, body := range map[string]map[string]any{
-		"break_glass without reason": {"items": []any{ref("2.0.0")}, "feeds": []string{"prod"}, "kind": "break_glass", "reason": "  "},
-		"expiry in the past":         {"items": []any{ref("2.0.0")}, "feeds": []string{"prod"}, "expires_at": t0.Add(-time.Hour)},
+		"break_glass without reason":  {"items": []any{ref("2.0.0")}, "feeds": []string{"prod"}, "kind": "break_glass", "reason": "  "},
+		"expiry in the past":          {"items": []any{ref("2.0.0")}, "feeds": []string{"prod"}, "expires_at": t0.Add(-time.Hour)},
+		"renewal is filed by the job": {"items": []any{ref("2.0.0")}, "feeds": []string{"prod"}, "kind": "renewal"},
 	} {
 		if res := e.do(asUser(alice), "POST", "/requests", body); res.status != http.StatusBadRequest {
 			t.Errorf("%s: %d %s", name, res.status, res.body)

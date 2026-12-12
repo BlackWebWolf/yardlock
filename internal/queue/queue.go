@@ -37,6 +37,7 @@ type (
 	FeedPromoteArgs     payload
 	AdvisoryRecheckArgs payload
 	BlobGCArgs          payload
+	RenewalArgs         payload
 )
 
 func (FetchArgs) Kind() string           { return string(core.JobFetch) }
@@ -49,6 +50,7 @@ func (RecheckHoldArgs) Kind() string     { return string(core.JobRecheckHold) }
 func (FeedPromoteArgs) Kind() string     { return string(core.JobFeedPromote) }
 func (AdvisoryRecheckArgs) Kind() string { return string(core.JobAdvisoryRecheck) }
 func (BlobGCArgs) Kind() string          { return string(core.JobBlobGC) }
+func (RenewalArgs) Kind() string         { return string(core.JobRenewal) }
 
 func (a FetchArgs) body() payload           { return payload(a) }
 func (a ScanArgs) body() payload            { return payload(a) }
@@ -60,6 +62,7 @@ func (a RecheckHoldArgs) body() payload     { return payload(a) }
 func (a FeedPromoteArgs) body() payload     { return payload(a) }
 func (a AdvisoryRecheckArgs) body() payload { return payload(a) }
 func (a BlobGCArgs) body() payload          { return payload(a) }
+func (a RenewalArgs) body() payload         { return payload(a) }
 
 type bodyArgs interface {
 	river.JobArgs
@@ -100,6 +103,8 @@ func Register(w *river.Workers, kind core.JobKind, h Handler) error {
 		return river.AddWorkerSafely(w, &worker[AdvisoryRecheckArgs]{h: h})
 	case core.JobBlobGC:
 		return river.AddWorkerSafely(w, &worker[BlobGCArgs]{h: h})
+	case core.JobRenewal:
+		return river.AddWorkerSafely(w, &worker[RenewalArgs]{h: h})
 	}
 	return fmt.Errorf("%w: unknown job kind %q", core.ErrInvalid, kind)
 }
@@ -126,6 +131,8 @@ func argsFor(kind core.JobKind, p payload) (river.JobArgs, error) {
 		return AdvisoryRecheckArgs(p), nil
 	case core.JobBlobGC:
 		return BlobGCArgs(p), nil
+	case core.JobRenewal:
+		return RenewalArgs(p), nil
 	}
 	return nil, fmt.Errorf("%w: unknown job kind %q", core.ErrInvalid, kind)
 }
