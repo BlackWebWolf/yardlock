@@ -23,7 +23,7 @@ const Name = "integrity"
 var Check = check.Descriptor{
 	Name:    Name,
 	Kinds:   []check.Kind{check.KindIntegrity},
-	Formats: []core.Format{core.FormatTerraform, core.FormatNPM, core.FormatOCI, core.FormatRaw},
+	Formats: []core.Format{core.FormatTerraform, core.FormatNPM, core.FormatOCI, core.FormatRaw, core.FormatGo},
 	Doc:     "pinned digests, stored checksums and signatures, pinned keys; no network",
 	New: func(d check.Deps) (core.Scanner, error) {
 		src, _ := d.Provenance.(Source)
@@ -147,6 +147,8 @@ func (s *Scanner) run(ctx context.Context, a core.Artifact, rep *report) error {
 		return s.oci(ctx, a, rep)
 	case core.FormatRaw:
 		return s.raw(ctx, a, sums, rep)
+	case core.FormatGo:
+		return s.golang(ctx, a, sums, rep)
 	}
 	return fmt.Errorf("%w: format %q", core.ErrInvalid, a.Version.Ref.Format)
 }

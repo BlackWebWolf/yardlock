@@ -1,6 +1,6 @@
 # Client Job of the e2e suite (deploy/e2e/hook.sh clients). __NAME__ is replaced per run; the ConfigMap
 # __NAME__ holds clients/*.sh (+ ca.crt), __NAME__-env the client settings, Secret __NAME__ the API token.
-# Images pinned by digest: node as in the Dockerfile, terraform as in hack/tools.env.
+# Images pinned by digest: node and golang as in the Dockerfile, terraform as in hack/tools.env.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -41,6 +41,13 @@ spec:
           envFrom: *env
           securityContext: *sc
           resources: *res
+          volumeMounts: *mounts
+        - name: go
+          image: golang:1.26.12-alpine@sha256:d8fb4fff81351d1107e8cf6e1e542e556dcb78bb55e70631c65813e4a4e685dd
+          command: ["sh", "/scripts/go.sh"]
+          envFrom: *env
+          securityContext: *sc
+          resources: {requests: {cpu: 250m, memory: 256Mi, ephemeral-storage: 256Mi}, limits: {memory: 1Gi, ephemeral-storage: 1Gi}}
           volumeMounts: *mounts
       volumes:
         - {name: scripts, configMap: {name: __NAME__}}

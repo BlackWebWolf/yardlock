@@ -186,7 +186,7 @@ sandbox-approvers), `staging` and `prod` (7-day minimum release age, protected r
 gateway (`bash -c '. deploy/local/lib.sh && dc restart gateway'`) to apply; changes are audited as `feed.update`.
 The policy is `examples/policy/standard.yaml`: sandbox versions are auto-approved only when every required scanner
 (`required_scanners` by kind: oci needs integrity + vulnerability + eol, npm integrity + vulnerability + malware,
-terraform and raw integrity; docs/checks.md) passed; end-of-life OS or runtime (`eol.*` findings) goes to review, and
+terraform and raw integrity, go integrity + vulnerability; docs/checks.md) passed; end-of-life OS or runtime (`eol.*` findings) goes to review, and
 prod rejects it. Everything else goes to review. Each item's outcome reasons say what ran, e.g. `checked:
 integrity=pass; required: integrity (by integrity), vulnerability, eol; missing: vulnerability, eol; no vulnerability
 scan`.

@@ -136,7 +136,7 @@ func (g *Gateway) build(ctx context.Context, o GatewayOptions) error {
 				r.Use(uiFirst(spa))
 			}
 			r.Use(routes.Auth.Middleware)
-			for _, f := range []core.Format{core.FormatTerraform, core.FormatNPM, core.FormatRaw} {
+			for _, f := range []core.Format{core.FormatTerraform, core.FormatNPM, core.FormatRaw, core.FormatGo} {
 				if ad, ok := g.Adapters[f]; ok {
 					ad.Mount(r)
 				}

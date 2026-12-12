@@ -14,11 +14,12 @@ const (
 	FormatNPM       Format = "npm"
 	FormatOCI       Format = "oci"
 	FormatRaw       Format = "raw"
+	FormatGo        Format = "go"
 )
 
 func (f Format) Valid() bool {
 	switch f {
-	case FormatTerraform, FormatNPM, FormatOCI, FormatRaw:
+	case FormatTerraform, FormatNPM, FormatOCI, FormatRaw, FormatGo:
 		return true
 	}
 	return false
@@ -26,7 +27,7 @@ func (f Format) Valid() bool {
 
 // PackageRef identifies a package independent of version. Name is the format's
 // canonical name: "hashicorp/aws", "lodash", "@scope/pkg", "docker.io/library/alpine",
-// or the normalised URL for raw.
+// the normalised URL for raw, or the module path for go.
 type PackageRef struct {
 	Format Format
 	Name   string

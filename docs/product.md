@@ -69,8 +69,8 @@ history is intact.
 - **Fail closed.** Unknown, unscanned, unsigned or mismatched means not served and not auto-approved.
 - **Approve content, not names.** Approval is bound to a digest. Tags and version strings are aliases that can
   move; the approval does not move with them.
-- **Native clients, no plugins.** npm, Terraform and Docker work with standard configuration. Yardlock speaks
-  their protocols.
+- **Native clients, no plugins.** npm, Terraform, Docker and the go command work with standard configuration.
+  Yardlock speaks their protocols.
 - **Policy decides the routine, people decide the rest.** Patch updates with clean scans should not need a
   meeting; a new major in production should get a human look.
 - **Adopt without breaking builds.** Shadow mode serves everything while recording what enforcement would block,
@@ -109,7 +109,8 @@ Only approved, unexpired, unrevoked versions appear in a feed's metadata or can 
 | Terraform / OpenTofu providers | `provider_installation { network_mirror }` | provider network mirror protocol; SHA256SUMS and GPG verified | available |
 | Docker / OCI images | image name `<host>/<feed>/<image>` | OCI Distribution / Docker Registry v2 with token auth | available |
 | Raw binaries | HTTPS URL with an expected checksum | publisher checksum or signature | available |
-| Go modules, Helm charts, Terraform modules | | | planned |
+| Go modules | `GOPROXY=https://<host>/<feed>/go` | GOPROXY protocol; zip and go.mod hashes verified against the checksum database | available |
+| Helm charts, Terraform modules | | | planned |
 | PyPI, Composer, Maven | | | later |
 
 An optional default OCI feed lets the Docker daemon's `registry-mirrors` setting (and containerd's `hosts.toml`)

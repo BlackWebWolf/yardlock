@@ -11,6 +11,8 @@ Turns dependency manifests into the items of one batch request.
 | `Dockerfile`, `Dockerfile.*`, `*.dockerfile`, `Containerfile` | oci | `FROM` lines; `scratch`, earlier stage names and unresolvable `ARG`s skipped |
 | other `*.yaml` / `*.yml` (compose, Kubernetes, Helm output) | oci | every string `image:` field in all documents |
 | `yardlock-tools.yaml` | raw | see below |
+| `go.sum` | go | every module version, including those with only a `/go.mod` line (the go command reads their go.mod); `h1:` hashes kept in `Hashes` |
+| `go.mod` | go | `require` and versioned `replace` targets only, with a warning; prefer `go.sum` |
 
 Images without a digest become tag items (a missing tag means `latest`) with a warning; the digest is resolved server-side.
 Identical `format/package/version` entries appear once.

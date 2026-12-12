@@ -13,7 +13,7 @@ Every check is described once in a registry (ADR 0012); nothing outside a check'
 | `npm-heuristics` | malware | npm | install scripts, obfuscation heuristics | no |
 | `eol` | eol | oci | os-release from the image layers + image env, pinned table `internal/scan/eol/data.json` | no |
 | `trivy` | vulnerability | npm, oci | `trivy` (also reports distro EOL) | yes |
-| `osv` | vulnerability | npm | `osv-scanner` | yes |
+| `osv` | vulnerability | npm, go | `osv-scanner` | yes |
 | `grype` | vulnerability | npm, oci | `grype` (also reports distro EOL) | yes |
 | `noop` | none | all | nothing; development only, never satisfies a requirement | no |
 
@@ -47,6 +47,7 @@ required_scanners:
   npm: [integrity, {vulnerability: {min: 2}}, malware]
   terraform: [integrity]
   raw: [integrity]
+  go: [integrity, vulnerability]
 feeds:
   prod:
     required_scanners: {oci: [integrity, trivy, eol]}   # an exact name pins the tool

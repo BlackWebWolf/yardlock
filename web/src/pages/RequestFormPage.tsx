@@ -58,6 +58,13 @@ export const FORMAT_HELP: Record<Format, { label: string; pkg: string; pkgHint: 
     version: 'v0.54.0',
     versionHint: 'The release version, e.g. v0.54.0.',
   },
+  go: {
+    label: 'Go module',
+    pkg: 'golang.org/x/text',
+    pkgHint: 'Module path as in go.mod, e.g. golang.org/x/text or github.com/BurntSushi/toml.',
+    version: 'v0.21.0',
+    versionHint: 'Module version with the v prefix: a tag (v0.21.0), v2.0.0+incompatible or a pseudo-version.',
+  },
 }
 
 const fmtDuration = (s: number) => (s >= 86_400 ? `${Math.round(s / 86_400)} d` : s >= 3600 ? `${Math.round(s / 3600)} h` : `${s} s`)
@@ -240,7 +247,7 @@ export function RequestFormPage() {
               <label htmlFor="rq-file">Lock file or manifest (up to 5 MiB)</label>
               <input id="rq-file" type="file" aria-describedby="rq-file-help" onChange={(e) => void upload(e.target.files?.[0])} />
               <p id="rq-file-help" className="hint">
-                package-lock.json, npm-shrinkwrap.json, .terraform.lock.hcl, yardlock-tools.yaml, Dockerfile or an image YAML.
+                package-lock.json, npm-shrinkwrap.json, .terraform.lock.hcl, go.sum, go.mod, yardlock-tools.yaml, Dockerfile or an image YAML.
                 The server reads the file and shows what it found; nothing is requested until you submit.
               </p>
               {parsing && <Skeleton rows={3} label="Reading the file…" />}

@@ -353,7 +353,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Parses a dependency manifest (package-lock.json, npm-shrinkwrap.json, .terraform.lock.hcl, yardlock-tools.yaml, Dockerfile or image YAML) with the same parser as the CLI and returns the distinct items and parser warnings. Nothing is created; submit the items with createRequest (at most 500 per request). The file is at most 5 MiB (413 above). Send multipart/form-data with a `file` part (its filename selects the format), or the raw bytes with `filename` in the query. */
+        /** @description Parses a dependency manifest (package-lock.json, npm-shrinkwrap.json, .terraform.lock.hcl, go.sum, go.mod, yardlock-tools.yaml, Dockerfile or image YAML) with the same parser as the CLI and returns the distinct items and parser warnings. Nothing is created; submit the items with createRequest (at most 500 per request). The file is at most 5 MiB (413 above). Send multipart/form-data with a `file` part (its filename selects the format), or the raw bytes with `filename` in the query. */
         post: operations["parseLockfile"];
         delete?: never;
         options?: never;
@@ -676,7 +676,7 @@ export interface components {
             }[];
         };
         /** @enum {string} */
-        Format: "terraform" | "npm" | "oci" | "raw";
+        Format: "terraform" | "npm" | "oci" | "raw" | "go";
         /** @enum {string} */
         VersionState: "discovered" | "requested" | "quarantined" | "needs_review" | "approved" | "rejected" | "expired" | "revoked";
         /**

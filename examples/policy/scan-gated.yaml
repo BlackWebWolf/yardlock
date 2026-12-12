@@ -7,6 +7,7 @@ required_scanners:
   npm: [integrity, osv, npm-heuristics]
   terraform: [integrity]
   raw: [integrity]
+  go: [integrity, osv]
 
 feeds:
   prod: {eol: fail}

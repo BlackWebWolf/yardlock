@@ -21,6 +21,7 @@ const SLOTS = {
   revoke: { format: 'npm', name: 'kleur', versions: 'catalog' },
   tf: { format: 'terraform', name: 'hashicorp/null', versions: ['3.2.2', '3.2.1', '3.2.0', '3.1.1', '3.1.0', '3.0.0'] },
   oci: { format: 'oci', name: 'docker.io/library/busybox', versions: ['1.37.0', '1.36.1', '1.36.0', '1.35.0', '1.34.1'] },
+  go: { format: 'go', name: 'github.com/google/uuid', versions: ['v1.6.0', 'v1.5.0', 'v1.4.0', 'v1.3.1', 'v1.3.0', 'v1.2.0'], blocked: 'v1.1.0' },
 };
 // End-of-life image, one platform only (linux/arm64 manifest of node:14-alpine) to keep the download small.
 const EOL = { format: 'oci', name: 'docker.io/library/node', version: 'sha256:3380ed827b250d2db2bd38c15f090af2b303b3c9ebb42f5927cb5b9adeea7a6e' };
@@ -28,7 +29,7 @@ const REJECT = { format: 'terraform', name: 'hashicorp/time', version: '0.12.1' 
 const PREASSIGN = 'e2e-preassign@yardlock.test';
 const ALL_FEEDS = ['sandbox', 'staging', 'prod'];
 // The deployed policy's required_scanners (check kinds or names), as in examples/policy/standard.yaml.
-const REQUIRED = { oci: ['integrity', 'vulnerability', 'eol'], npm: ['integrity', 'vulnerability', 'malware'], terraform: ['integrity'] };
+const REQUIRED = { oci: ['integrity', 'vulnerability', 'eol'], npm: ['integrity', 'vulnerability', 'malware'], terraform: ['integrity'], go: ['integrity', 'vulnerability'] };
 
 const readKV = (f, sep) => Object.fromEntries(fs.readFileSync(path.join(CREDS, f), 'utf8').split('\n').filter(Boolean)
   .map((l) => { const i = l.indexOf(sep); return [l.slice(0, i).replace(/_TOKEN$/, '').toLowerCase(), l.slice(i + 1).trim()]; }));
@@ -386,6 +387,10 @@ async function packages() {
   SLOTS.oci.tag = oci.version;
   ctx.oci = { ...oci, ...(await sandboxFlow('oci', SLOTS.oci, oci.version, oci.pre)) };
   await promoteFlow('oci', SLOTS.oci, oci.version, ctx.oci);
+
+  const gomod = await pick(SLOTS.go);
+  ctx.go = { ...gomod, ...(await sandboxFlow('go', SLOTS.go, gomod.version, gomod.pre)) };
+  await promoteFlow('go', SLOTS.go, gomod.version, ctx.go);
 }
 
 async function eolImage() {
@@ -452,6 +457,8 @@ async function clients() {
     TF_PKG: SLOTS.tf.name, TF_VER: ctx.tf.version, TF_FEEDS: 'sandbox prod',
     OCI_REPO: SLOTS.oci.name.replace(/^docker\.io\//, ''), OCI_TAG: SLOTS.oci.tag, OCI_DIGEST: ctx.oci.digest, OCI_FEEDS: 'sandbox prod',
     OCI_BLOCKED: `library/node@${EOL.version}`,
+    // An empty GO_MOD (go flow did not finish) makes clients/go.sh report nothing.
+    GO_MOD: ctx.go ? SLOTS.go.name : '', GO_PKG: SLOTS.go.name, GO_VER: ctx.go?.version || '', GO_BLOCKED_VER: SLOTS.go.blocked, GO_FEEDS: 'sandbox prod',
   };
   runHook(['clients'], env, 'clients');
 }

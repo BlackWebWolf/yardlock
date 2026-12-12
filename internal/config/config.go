@@ -116,6 +116,9 @@ type Config struct {
 	// OCIDefaultFeed serves OCI names whose first element is not a feed (Docker registry-mirror use).
 	OCIDefaultFeed   string
 	RawArtifactsFile string
+	GoUpstream       string
+	// GoSumDB is the checksum database every Go module version is verified against: "<verifier key> [<url>]".
+	GoSumDB string
 	// FeedModes sets blocked.Shadow or blocked.Enforce per feed; feeds not listed enforce.
 	FeedModes map[string]blocked.Mode
 	// AllowShadowProtected lets ProtectedRefFeeds run in shadow mode.
@@ -195,7 +198,7 @@ const (
 
 var roleNameRe = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
 
-var AllFormats = []string{"terraform", "npm", "oci", "raw"}
+var AllFormats = []string{"terraform", "npm", "oci", "raw", "go"}
 
 // Registry is the check registry: built-in checks plus CHECKS_FILE.
 func (c Config) Registry() *check.Registry {
@@ -379,6 +382,8 @@ func load(l *loader) (Config, error) {
 		OCIPresignTTL:          l.optDur("OCI_PRESIGN_TTL"),
 		OCIDefaultFeed:         l.str("OCI_DEFAULT_FEED", ""),
 		RawArtifactsFile:       l.str("RAW_ARTIFACTS_FILE", ""),
+		GoUpstream:             l.str("GO_UPSTREAM", "https://proxy.golang.org"),
+		GoSumDB:                l.str("GO_SUMDB", "sum.golang.org+033de0ae+Ac4zctda0e5eza+HJyk9SxEdh+s3Ux18htTTAD8OuAn8 https://sum.golang.org"),
 		AllowShadowProtected:   l.boolean("ALLOW_SHADOW_PROTECTED"),
 		ScanKey:                l.secret("SCAN_KEY"),
 		ScanKeyFromFile:        strings.TrimSpace(l.getenv(prefix+"SCAN_KEY_FILE")) != "",

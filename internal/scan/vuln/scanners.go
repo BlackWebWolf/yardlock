@@ -43,10 +43,10 @@ var TrivyCheck = check.Descriptor{
 var OSVCheck = check.Descriptor{
 	Name:     "osv",
 	Kinds:    []check.Kind{check.KindVulnerability},
-	Formats:  []core.Format{core.FormatNPM},
+	Formats:  []core.Format{core.FormatNPM, core.FormatGo},
 	Settings: Settings("OSV", "osv-scanner"),
 	Binaries: []string{"OSV_BINARY"},
-	Doc:      "OSV-Scanner offline scan of the npm package itself",
+	Doc:      "OSV-Scanner offline scan of the npm package or Go module version itself",
 	New: func(d check.Deps) (core.Scanner, error) {
 		c, err := ConfigFrom(d, "OSV")
 		if err != nil {
@@ -199,7 +199,7 @@ func NewOSV(cfg Config) (*OSV, error) {
 
 func (*OSV) Name() string { return "osv" }
 
-func (*OSV) Applies(f core.Format) bool { return f == core.FormatNPM }
+func (*OSV) Applies(f core.Format) bool { return f == core.FormatNPM || f == core.FormatGo }
 
 func (o *OSV) Scan(ctx context.Context, a core.Artifact) (core.ScanVerdict, error) {
 	start := time.Now()
@@ -210,13 +210,21 @@ func (o *OSV) Scan(ctx context.Context, a core.Artifact) (core.ScanVerdict, erro
 		return core.ScanVerdict{}, err
 	}
 	defer func() { _ = os.RemoveAll(wd) }()
-	if a.Version.Ref.Format != core.FormatNPM {
-		return core.ScanVerdict{}, fmt.Errorf("%w: osv does not scan %s", core.ErrInvalid, a.Version.Ref.Format)
+	args := osvScanArgs(wd)
+	switch a.Version.Ref.Format {
+	case core.FormatNPM:
+		err = StageNPM(ctx, a, wd, o.cfg.MaxUnpackBytes)
+	case core.FormatGo:
+		// Call analysis would judge vulnerabilities by the stub's (absent) code and hide them as uncalled.
+		args = append([]string{args[0], args[1], "--no-call-analysis=go"}, args[2:]...)
+		err = WriteSelfGoMod(filepath.Join(wd, "self"), a.Version.Ref.Name, a.Version.Name)
+	default:
+		err = fmt.Errorf("%w: osv does not scan %s", core.ErrInvalid, a.Version.Ref.Format)
 	}
-	if err := StageNPM(ctx, a, wd, o.cfg.MaxUnpackBytes); err != nil {
+	if err != nil {
 		return core.ScanVerdict{}, err
 	}
-	r, err := Run(ctx, o.cfg.Binary, osvScanArgs(wd), CleanEnv(wd, osvCacheEnv+"="+o.cfg.CacheDir), wd, o.cfg.MaxOutput)
+	r, err := Run(ctx, o.cfg.Binary, args, CleanEnv(wd, osvCacheEnv+"="+o.cfg.CacheDir), wd, o.cfg.MaxOutput)
 	if err != nil {
 		return core.ScanVerdict{}, err
 	}
@@ -247,6 +255,9 @@ func (o *OSV) UpdateDB(ctx context.Context) error {
 	}
 	defer func() { _ = os.RemoveAll(wd) }()
 	if err := WriteSelfLock(wd, "yardlock-db-refresh", "0.0.0"); err != nil {
+		return err
+	}
+	if err := WriteSelfGoMod(filepath.Join(wd, "go"), "example.com/yardlock-db-refresh", "v0.0.0"); err != nil {
 		return err
 	}
 	r, err := Run(ctx, o.cfg.Binary, osvDownloadArgs(wd),

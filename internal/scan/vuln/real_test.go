@@ -58,4 +58,10 @@ func TestRealOSVOffline(t *testing.T) {
 	if v.Status != core.VerdictFail {
 		t.Fatalf("verdict %+v", v)
 	}
+	if v, err = s.Scan(t.Context(), goArtifact()); err != nil {
+		t.Fatal(err)
+	}
+	if v.Status == core.VerdictPass || len(v.Findings) == 0 {
+		t.Fatalf("go verdict %+v", v)
+	}
 }

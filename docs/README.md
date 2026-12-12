@@ -3,7 +3,7 @@
 - [product.md](product.md), [decisions.md](decisions.md), [adr/](adr/): what we build and why.
 - [Configuration reference](configuration.md): every environment variable, its default and who reads it.
 - Deployment: [Kubernetes](deploy/kubernetes.md), [EKS](deploy/eks.md), [ECS Fargate (planned)](deploy/ecs-fargate.md).
-- Client setup: [Terraform](clients/terraform.md), [npm](clients/npm.md), [Docker/OCI](clients/docker.md), [raw downloads](clients/raw.md), [AI coding agents (MCP)](clients/ai-agents.md).
+- Client setup: [Terraform](clients/terraform.md), [npm](clients/npm.md), [Docker/OCI](clients/docker.md), [raw downloads](clients/raw.md), [Go modules](clients/go.md), [AI coding agents (MCP)](clients/ai-agents.md).
 - [Notifications](notifications.md): Slack and signed webhooks, which events to route where.
 - Runbooks: [break-glass](runbooks/break-glass.md), [digest mismatch](runbooks/digest-mismatch.md), [restore](runbooks/restore.md), [upgrade](runbooks/upgrade.md), [key rotation](runbooks/key-rotation.md), [signing key changed](runbooks/signing-key-changed.md), [local stack](runbooks/local.md), [tool provenance](runbooks/tool-provenance.md).
 

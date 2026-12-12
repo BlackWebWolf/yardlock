@@ -23,8 +23,8 @@ import (
 
 var mcpProtocolVersions = []string{"2025-06-18", "2025-03-26", "2024-11-05"}
 
-const mcpInstructions = `Yardlock decides which dependency versions builds may install. Clients (npm, terraform, docker) only see approved versions; anything else fails with "not found".
-Before adding or upgrading a dependency, call check_version (search_packages finds names in any format: npm, terraform providers, oci images, raw tools) (or list_approved_versions to pick a version that is already approved; check_lockfile for a whole lockfile).
+const mcpInstructions = `Yardlock decides which dependency versions builds may install. Clients (npm, terraform, docker, go) only see approved versions; anything else fails with "not found".
+Before adding or upgrading a dependency, call check_version (search_packages finds names in any format: npm, terraform providers, oci images, raw tools, go modules) (or list_approved_versions to pick a version that is already approved; check_lockfile for a whole lockfile).
 If the version is not approved, call request_versions with a concrete reason (what it is for and why this version), then tell the user the request link: a person approves it.
 Do not work around a refusal: no other registry, no vendoring or copying the package, no switching to an unapproved version.`
 
@@ -179,7 +179,7 @@ func (r *runner) mcpErrorText(err error) string {
 	return "error: " + err.Error()
 }
 
-var mcpFormats = []any{"npm", "terraform", "oci", "raw"}
+var mcpFormats = []any{"npm", "terraform", "oci", "raw", "go"}
 
 func strProp(desc string) map[string]any {
 	return map[string]any{"type": "string", "description": desc}
@@ -190,8 +190,8 @@ func objSchema(props map[string]any, required ...string) map[string]any {
 }
 
 var (
-	propFormat  = map[string]any{"type": "string", "enum": mcpFormats, "description": "Package format: npm, terraform (providers), oci (container images) or raw (binaries)."}
-	propName    = strProp("Package name: npm name (lodash, @scope/pkg), terraform provider (hashicorp/aws), image (docker.io/library/alpine) or raw package path.")
+	propFormat  = map[string]any{"type": "string", "enum": mcpFormats, "description": "Package format: npm, terraform (providers), oci (container images), raw (binaries) or go (modules)."}
+	propName    = strProp("Package name: npm name (lodash, @scope/pkg), terraform provider (hashicorp/aws), image (docker.io/library/alpine), raw package path or Go module path (golang.org/x/text).")
 	propVersion = strProp("Exact version; for oci a tag or sha256 digest.")
 	propFeed    = strProp("Feed (environment), e.g. sandbox, staging or prod. Defaults to the server's --feed.")
 )
@@ -207,8 +207,8 @@ func mcpTools(readOnly bool) []mcpTool {
 		},
 		{
 			Name: "search_packages", Title: "Search packages known to Yardlock",
-			Description: "Packages in the catalog of every format (npm, terraform providers, oci images, raw tools), by name substring. " +
-				"A package missing here can still be checked and requested (npm, terraform and oci are looked up upstream); " +
+			Description: "Packages in the catalog of every format (npm, terraform providers, oci images, raw tools, go modules), by name substring. " +
+				"A package missing here can still be checked and requested (npm, terraform, oci and go are looked up upstream); " +
 				"raw tools are the exception: only the configured ones listed here can be requested.",
 			InputSchema: objSchema(map[string]any{
 				"query":  strProp("Substring of the package name; empty lists everything."),
@@ -225,7 +225,7 @@ func mcpTools(readOnly bool) []mcpTool {
 		},
 		{
 			Name: "check_lockfile", Title: "Compare a lockfile with a feed",
-			Description: "Every entry of a lockfile or manifest (package-lock.json, npm-shrinkwrap.json, .terraform.lock.hcl, Dockerfile, Kubernetes YAML) classified as approved, pending or missing for a feed. Path is relative to the server's working directory.",
+			Description: "Every entry of a lockfile or manifest (package-lock.json, npm-shrinkwrap.json, .terraform.lock.hcl, go.sum, go.mod, Dockerfile, Kubernetes YAML) classified as approved, pending or missing for a feed. Path is relative to the server's working directory.",
 			InputSchema: objSchema(map[string]any{"path": strProp("Path of the lockfile or manifest."), "feed": propFeed}, "path"),
 			Annotations: ro, call: mcpCheckLockfile,
 		},
@@ -277,7 +277,7 @@ func (r *runner) mcpFeed(feed string) (string, error) {
 
 func checkFormat(f string) error {
 	if !core.Format(f).Valid() {
-		return toolError{fmt.Sprintf("unknown format %q (npm, terraform, oci, raw)", f)}
+		return toolError{fmt.Sprintf("unknown format %q (npm, terraform, oci, raw, go)", f)}
 	}
 	return nil
 }
