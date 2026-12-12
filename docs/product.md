@@ -1,40 +1,147 @@
-# Yardlock — product summary
+# Yardlock: product description
 
-## Problem
-Builds pull dependencies straight from public registries. A compromised upstream release (e.g. HashiCorp
-HCSEC-2026-64, CI/signing compromise detected 2026-12-05) reaches production automatically. Approval/age-gating
-exists only in paid tiers (Artifactory Curation, Nexus Firewall). Yardlock is that layer, open source.
+## In one sentence
+
+Yardlock is a self-hosted gateway between your builds and public package registries that serves only the
+dependency versions someone approved for that environment, pinned by content digest, with every decision
+audited.
+
+## The problem
+
+Modern builds trust public registries implicitly. `npm install`, `terraform init` and `docker pull` fetch whatever
+the registry says is the current version. When an upstream release is compromised (a hijacked maintainer account,
+a leaked signing key, a poisoned release pipeline, or a tag moved to new content), the bad version reaches every
+build that asks for it, usually within hours and before an advisory exists.
+
+Lockfiles help, but only partly:
+- they pin what you already have, not what the next `npm install` or `terraform init -upgrade` picks
+- they are per repository, with nothing that says what the organisation allows
+- they say nothing about who decided a version was acceptable, or why
+
+What teams need is one place that answers *"may this exact artifact be used in production?"* before the build
+gets it. The answer should come from people where it matters, and from policy where it doesn't.
+
+## Who it is for
+
+- **Platform and security engineers** who own the path from public registries into CI and production and want a
+  policy gate there.
+- **Engineering teams** that need a fast, self-service way to get a new dependency approved without a ticket queue.
+- **Auditors and compliance owners** who need evidence of who approved what, when and on which scan results, in a
+  form that cannot be quietly rewritten.
+
+It suits organisations from a few dozen to a few hundred engineers who run their own infrastructure (Kubernetes,
+PostgreSQL, S3) and prefer an open-source, self-hosted component they can read.
+
+## What Yardlock does
+
+### 1. Serves only approved versions
+Clients point at a **feed** (`sandbox`, `staging`, `prod`, or your own) as if it were the registry. The feed's
+metadata lists only approved versions, so semver ranges, `latest` and tags can only resolve to approved
+content. Anything else gets the client's native "not found", plus a link to request it.
+
+### 2. Pins every artifact by content
+The first fetch of a version records its digest and keeps the bytes in content-addressed storage. Afterwards
+Yardlock serves only those bytes. If upstream later serves something different for the same version, it is
+refused and raised as an alert. Upstream signatures are verified where the ecosystem has them (npm registry
+signatures, Terraform provider GPG signatures).
+
+### 3. Turns "can I use this?" into a fast, auditable request
+Anyone can request a version, or a whole lockfile, Dockerfile or Kubernetes manifest at once, from the web UI,
+the CLI or a CI job. Each request is:
+1. fetched and pinned,
+2. checked in an isolated scan worker (integrity, vulnerabilities, malware heuristics, end-of-life software, plus
+   any command-line check you add),
+3. evaluated by policy, which auto-approves, holds until the release is old enough, sends to review or rejects,
+4. decided by a human where the policy says so. The requester can never approve their own request.
+
+### 4. Moves versions through environments
+A version approved in `staging` can be **promoted** to `prod` in one action, manually or automatically after a
+minimum time in the source feed. The target feed's own rules are checked again. Approvals **expire**, and a
+version can be **revoked** at any time, which removes it from every feed at once.
+
+### 5. Keeps evidence
+Every request, scan verdict, decision, promotion, revocation and admin change is written to an append-only,
+hash-chained audit log. Its head can be anchored to write-once object storage. `yardlock audit verify` proves the
+history is intact.
+
+## Principles
+
+- **Fail closed.** Unknown, unscanned, unsigned or mismatched means not served and not auto-approved.
+- **Approve content, not names.** Approval is bound to a digest. Tags and version strings are aliases that can
+  move; the approval does not move with them.
+- **Native clients, no plugins.** npm, Terraform and Docker work with standard configuration. Yardlock speaks
+  their protocols.
+- **Policy decides the routine, people decide the rest.** Patch updates with clean scans should not need a
+  meeting; a new major in production should get a human look.
+- **Adopt without breaking builds.** Shadow mode serves everything while recording what enforcement would block,
+  so teams can seed approvals before they switch.
+- **Small, readable footprint.** One Go binary, PostgreSQL and S3. No proprietary services.
 
 ## Core concepts
-- Upstream: public source (registry.terraform.io, registry.npmjs.org, Docker Hub, ghcr.io, proxy.golang.org, HTTPS URL).
-- Package: named artifact in one format (`hashicorp/aws`, `npm:lodash`, `docker.io/alpine/terragrunt`).
-- Version: one immutable release, pinned by content digest at first fetch.
-- Feed: named view (`prod`, `staging`, `sandbox`) with its own policy; clients point at a feed.
-- Request: ask to approve one version (or a batch) into feeds; carries requester, reason, scan result, decision.
-- Scan: integrity/signature, vulnerabilities (Trivy, OSV), npm heuristics, release age, licence.
-- Policy: rules deciding auto-approve / needs review / reject / hold, and approval expiry.
+
+| Concept | Meaning |
+|---|---|
+| Upstream | Where artifacts come from: registry.npmjs.org, registry.terraform.io, Docker Hub, ghcr.io and other allow-listed OCI registries, HTTPS release URLs. |
+| Package | A named artifact in one format: `hashicorp/aws`, `lodash`, `docker.io/library/alpine`. |
+| Version | One immutable release, pinned by content digest at first fetch. For images, the digest is the version and tags are aliases. |
+| Feed | A named view with its own approvers, release-age gate, default expiry and mode (enforce or shadow). Clients point at a feed. |
+| Request | Asks to approve one or more versions into one or more feeds. Carries requester, reason, scan results and per-item decisions. Kinds: normal, seed, break-glass. |
+| Check | A scanner that produces a signed verdict for one digest: integrity, vulnerability (Trivy, Grype, OSV-Scanner), malware (npm heuristics), end-of-life, or an external command. |
+| Policy | YAML rules that map feed, version bump, release age and scan results to auto-approve, hold, review or reject, plus which checks each format requires. |
+| Promotion | Moving an approved version from one feed to the next along `promotes_from`. |
 
 ## Version lifecycle
-Discovered -> Requested -> Quarantined(scanning) -> Approved (served) | NeedsReview | Rejected.
-NeedsReview -> Approved | Rejected. Approved -> Expired (expiry date) | Revoked (advisory).
-Only Approved versions appear in a feed's metadata or blobs.
 
-## Formats (MVP)
-| Format | Client config | Protocol |
-|---|---|---|
-| Terraform providers | `provider_installation { network_mirror }` | network mirror protocol; verify SHA256SUMS + GPG |
-| npm | `registry=` in .npmrc | npm registry metadata JSON + tarballs |
-| Docker / OCI images | registry-mirrors / image rewrite | Docker Registry HTTP API v2 / OCI Distribution |
-| Raw binaries | HTTPS URL / `yardlock fetch` | publisher checksum or signature |
-Phase 2: Go modules (GOPROXY), Helm, Terraform modules. Phase 3: PyPI, Composer, Maven.
+```
+discovered → requested → quarantined (fetching, scanning) → approved | needs_review | rejected
+needs_review → approved | rejected
+approved → expired | revoked
+rejected, expired → requested (a new request starts a fresh scan and review)
+```
 
-## Behaviour that matters
-- Metadata endpoints are rewritten per feed so clients only see approved versions.
-- Blobs are content-addressed in S3 under `quarantine/` and `approved/`.
-- First fetch pins the digest; different upstream bytes for the same version are never served and raise an alert.
-- Unapproved version -> the format's native not-found error plus `X-Yardlock-Request-URL` header.
-- Audit log is append-only and hash-chained. Requester cannot approve own request.
+Only approved, unexpired, unrevoked versions appear in a feed's metadata or can be downloaded from it.
+
+## Formats
+
+| Format | Client configuration | Protocol | Status |
+|---|---|---|---|
+| npm | `registry=` in `.npmrc` (or per scope) | npm registry metadata and tarballs; registry signatures verified | available |
+| Terraform / OpenTofu providers | `provider_installation { network_mirror }` | provider network mirror protocol; SHA256SUMS and GPG verified | available |
+| Docker / OCI images | image name `<host>/<feed>/<image>` | OCI Distribution / Docker Registry v2 with token auth | available |
+| Raw binaries | HTTPS URL with an expected checksum | publisher checksum or signature | available |
+| Go modules, Helm charts, Terraform modules | | | planned |
+| PyPI, Composer, Maven | | | later |
+
+Planned client conveniences: a default feed so the Docker daemon's `registry-mirrors` setting works without
+rewriting image names, and shadow mode for images.
+
+## Non-goals
+
+- **Hosting private packages.** Yardlock does not accept `npm publish` or `docker push`. Keep internal packages in
+  your existing registry and route public scopes and images through Yardlock.
+- **Being a vulnerability database.** It runs established open-source scanners offline and uses their verdicts as
+  evidence for a decision.
+- **Speed caching as a goal.** Artifacts are served from its own storage, but the purpose is control and evidence.
 
 ## Architecture
-Stateless Go gateway (format adapters, metadata filter + policy engine, web UI + REST API), PostgreSQL
-(catalog, requests, audit, River job queue), S3 blob store, isolated scan workers, policy rules from Git.
+
+```
+clients ──► gateway (stateless, N replicas) ──► PostgreSQL: catalog, requests, audit log, job queue (River)
+              │  format adapters + metadata filter               ▲
+              │  REST API + web UI + auth (OIDC, CI JWT, tokens)  │
+              ▼                                                   │
+           S3-compatible store: quarantine/ and approved/ blobs   │
+              ▲                                                   │
+jobs worker ──┘ fetch, pin, promote, expire, schedule ────────────┤
+scan worker ─── isolated; restricted DB role; signs verdicts ─────┘
+```
+
+- **Gateway:** serves client protocols and the API/UI. It holds no state beyond caches.
+- **Jobs worker:** fetches and pins upstream artifacts, copies approved blobs, runs promotions, expiry and
+  scheduled re-checks.
+- **Scan worker:** runs checks in a sandbox with a database role that can only record verdicts. Verdicts are
+  Ed25519-signed and bound to the digest.
+- **Configuration:** feeds and policy are YAML files (kept in Git, applied idempotently). People sign in with
+  OIDC or Google Workspace; pipelines use GitLab CI job tokens; scripts use API tokens.
+
+Design decisions are recorded in [adr/](adr/); deployment guides are in [deploy/](deploy/).
