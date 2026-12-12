@@ -240,7 +240,7 @@ func (a *Adapter) serveTarball(w http.ResponseWriter, r *http.Request) {
 	}
 	rec := core.PullRecord{At: a.deps.Now(), Feed: feed, VersionID: v.ID}
 	if p, ok := auth.PrincipalFrom(ctx); ok {
-		rec.Client = p.Subject
+		rec.Client, rec.ClientDisplay = p.Subject, p.Display
 	}
 	approved, err := a.deps.Catalog.ApprovedVersions(ctx, feed, v.PackageID, a.deps.Now())
 	if err != nil {
@@ -364,7 +364,7 @@ func (a *Adapter) serveShadow(w http.ResponseWriter, r *http.Request, feed strin
 	defer func() { _ = rc.Close() }()
 	rec := core.PullRecord{At: a.deps.Now(), Feed: feed, VersionID: f.VersionID, Digest: f.Digest, Served: true}
 	if p, ok := auth.PrincipalFrom(ctx); ok {
-		rec.Client = p.Subject
+		rec.Client, rec.ClientDisplay = p.Subject, p.Display
 	}
 	_ = a.deps.Catalog.LogPull(ctx, rec)
 	blocked.Log(ctx, a.deps.Catalog, a.log, a.deps.Now(), feed, k, true)

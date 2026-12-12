@@ -58,7 +58,7 @@ func (e Env) Commands() []Command {
 	}
 	var cmds []Command
 	for _, s := range []spec{requestSpec, statusSpec, approveSpec, rejectSpec, promoteSpec, revokeSpec,
-		diffSpec, exportSpec, seedSpec, whySpec, meSpec, mcpSpec} {
+		diffSpec, exportSpec, sbomSpec, whereUsedSpec, changesSpec, seedSpec, whySpec, meSpec, mcpSpec} {
 		cmds = append(cmds, e.command(s))
 	}
 	return cmds
@@ -82,6 +82,7 @@ type opts struct {
 	pods, tools         string
 	dryRun              bool
 	readOnly            bool
+	rng, since, until   string
 }
 
 type runner struct {

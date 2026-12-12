@@ -26,6 +26,9 @@ Client commands (server from --url or YARDLOCK_URL, token from --token or YARDLO
   revoke                   revoke an approved version in all feeds
   diff                     compare a lockfile with a feed (exit 1 if anything is missing)
   export                   list approved versions of a feed with expiry
+  sbom                     export what a feed allows as a CycloneDX 1.6 SBOM
+  where-used               show which clients (CI projects, tokens) pulled a package, by version and feed
+  changes                  list what was approved, promoted, rejected, revoked or expired in a feed
   seed                     build a catalog seeding plan from repos, cluster pods and tools (dry run by default)
   why                      explain why a version is or is not installable, and how to request it
   me                       show the authenticated principal

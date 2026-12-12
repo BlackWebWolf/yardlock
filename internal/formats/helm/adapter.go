@@ -395,7 +395,7 @@ func (a *Adapter) serveChart(w http.ResponseWriter, r *http.Request) {
 	}
 	rec := core.PullRecord{At: a.deps.Now(), Feed: feed, VersionID: v.ID, Digest: f.Digest}
 	if p, ok := auth.PrincipalFrom(ctx); ok {
-		rec.Client = p.Subject
+		rec.Client, rec.ClientDisplay = p.Subject, p.Display
 	}
 	if err := a.verifyServe(ctx, v.ID, f.Digest); err != nil {
 		_ = a.deps.Catalog.LogPull(ctx, rec)
@@ -511,7 +511,7 @@ func (a *Adapter) serveShadow(w http.ResponseWriter, r *http.Request, feed strin
 	}
 	rec := core.PullRecord{At: a.deps.Now(), Feed: feed, VersionID: f.VersionID, Digest: f.Digest, Served: true}
 	if p, ok := auth.PrincipalFrom(ctx); ok {
-		rec.Client = p.Subject
+		rec.Client, rec.ClientDisplay = p.Subject, p.Display
 	}
 	blocked.Log(ctx, a.deps.Catalog, a.log, a.deps.Now(), feed, k, true)
 	a.stream(w, r, core.ZoneQuarantine, f, rec)

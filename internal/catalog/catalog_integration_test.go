@@ -164,6 +164,9 @@ func TestCatalog(t *testing.T) {
 		"open requests for version":   testOpenRequestsForVersion,
 		"oci structure":               testOCIStructure,
 		"format and kind constraints": testFormatKindConstraints,
+		"feed inventory":              testFeedInventory,
+		"package usage":               testPackageUsage,
+		"feed changes":                testFeedChanges,
 	}
 	for name, fn := range tests {
 		run(t, name, func(t *testing.T) { fn(t, newHarness(t)) })

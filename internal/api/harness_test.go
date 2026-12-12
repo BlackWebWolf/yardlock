@@ -129,6 +129,7 @@ func noErr(t testing.TB, err error, msg ...any) {
 type result struct {
 	status int
 	body   []byte
+	header http.Header
 }
 
 func (r result) json(t *testing.T, v any) {
@@ -188,7 +189,7 @@ func (e *env) send(who caller, method, path, ctype string, raw []byte, invalidIn
 		e.validateNDJSON(out)
 	}
 	noErr(e.t, openapi3filter.ValidateResponse(context.Background(), rin), "response %s %s -> %d: %s", method, path, res.StatusCode, out)
-	return result{res.StatusCode, out}
+	return result{res.StatusCode, out, res.Header}
 }
 
 func (e *env) validateNDJSON(body []byte) {

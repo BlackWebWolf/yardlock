@@ -8,7 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/BlackWebWolf/yardlock/internal/catalog"
 	"github.com/BlackWebWolf/yardlock/internal/core"
 )
 
@@ -78,7 +80,7 @@ func TestMCPHandshakeAndTools(t *testing.T) {
 	for _, x := range res[2]["result"].(map[string]any)["tools"].([]any) {
 		names = append(names, x.(map[string]any)["name"].(string))
 	}
-	if strings.Join(names, ",") != "check_version,search_packages,list_approved_versions,check_lockfile,get_request,request_versions" {
+	if strings.Join(names, ",") != "check_version,search_packages,where_used,list_approved_versions,check_lockfile,get_request,request_versions" {
 		t.Fatalf("tools: %v", names)
 	}
 	for _, n := range names {
@@ -242,5 +244,32 @@ func TestMCPAllFormats(t *testing.T) {
 	}
 	if sc, isErr := toolResult(t, res[8]); isErr || len(sc["items"].([]any)) != 2 {
 		t.Fatalf("mixed request: %v %v", sc, isErr)
+	}
+}
+
+func TestMCPWhereUsed(t *testing.T) {
+	h := newHarness(t)
+	id := h.cat.add(core.FormatNPM, "lodash", "4.17.20", core.StateApproved)
+	h.cat.reports.usage = []catalog.UsageRow{
+		{VersionID: id, Version: "4.17.20", Feed: "prod", Client: "gitlab:project/1", ClientDisplay: "acme/api", FirstAt: t0, LastAt: t0, Pulls: 3},
+		{VersionID: id, Version: "4.17.20", Feed: "prod", FirstAt: t0, LastAt: t0, Pulls: 1},
+	}
+	res := h.mcpSession("alice", []string{"--read-only"},
+		call(1, "where_used", map[string]any{"format": "npm", "name": "lodash", "range": "<4.17.21", "since": "30d"}),
+		call(2, "where_used", map[string]any{"format": "npm", "name": "nope"}),
+		call(3, "where_used", map[string]any{"format": "npm", "name": "lodash", "version": "1", "range": "<2"}),
+	)
+	sc, isErr := toolResult(t, res[1])
+	us, _ := sc["usage"].([]any)
+	if isErr || len(us) != 2 || us[0].(map[string]any)["client"] != "acme/api" || us[1].(map[string]any)["client"] != "anonymous" {
+		t.Fatalf("where_used: %v", sc)
+	}
+	if !h.cat.reports.lastUsage.Since.Equal(t0.Add(-30 * 24 * time.Hour)) {
+		t.Fatalf("since not passed: %+v", h.cat.reports.lastUsage)
+	}
+	for _, i := range []int{2, 3} {
+		if _, isErr := toolResult(t, res[i]); !isErr {
+			t.Fatalf("call %d should fail: %v", i, res[i])
+		}
 	}
 }

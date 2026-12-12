@@ -118,7 +118,7 @@ func (g *Gateway) build(ctx context.Context, o GatewayOptions) error {
 		Catalog: g.Catalog, Flow: g.Catalog, Hooks: multiHooks(append([]api.Hooks{g.Notifier, pipeline.RequestHook{Queue: g.Queue}}, o.Hooks...)),
 		Logger: log, Now: g.Now, VerifyScan: verifier(trusted), Audit: g.Audit, AuditGroups: cfg.AuditGroups, Notifier: g.Notifier,
 		Promoter: g.promotions(g.Policy, trusted), ProtectedRefFeeds: cfg.ProtectedRefFeeds, RevokerGroups: cfg.RevokerGroups,
-		Discover: g.discover,
+		Discover: g.discover, PublicURL: cfg.PublicURL,
 	})
 	var spa http.Handler
 	if cfg.WebDir != "" {

@@ -1,0 +1,308 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "serialNumber": "urn:uuid:c83f1571-7b59-80eb-96b5-a8ded5636fe8",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-12T09:00:00Z",
+    "tools": {
+      "components": [
+        {
+          "type": "application",
+          "name": "yardlock"
+        }
+      ]
+    },
+    "component": {
+      "type": "application",
+      "bom-ref": "feed:prod",
+      "name": "prod",
+      "description": "Versions that may be used from the Yardlock feed prod"
+    },
+    "properties": [
+      {
+        "name": "yardlock:feed",
+        "value": "prod"
+      }
+    ]
+  },
+  "components": [
+    {
+      "type": "library",
+      "bom-ref": "yardlock:version:1",
+      "group": "@types",
+      "name": "node",
+      "version": "22.10.1",
+      "purl": "pkg:npm/%40types/node@22.10.1",
+      "hashes": [
+        {
+          "alg": "SHA-512",
+          "content": "abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab"
+        }
+      ],
+      "properties": [
+        {
+          "name": "yardlock:format",
+          "value": "npm"
+        },
+        {
+          "name": "yardlock:approved_at",
+          "value": "2026-12-01T10:00:00Z"
+        },
+        {
+          "name": "yardlock:approved_by",
+          "value": "policy"
+        },
+        {
+          "name": "yardlock:decision",
+          "value": "approve"
+        },
+        {
+          "name": "yardlock:policy_reason",
+          "value": "patch-minor-clean"
+        },
+        {
+          "name": "yardlock:request_id",
+          "value": "7"
+        },
+        {
+          "name": "yardlock:request",
+          "value": "https://yardlock.example.com/requests/7"
+        },
+        {
+          "name": "yardlock:requested_by",
+          "value": "alice"
+        },
+        {
+          "name": "yardlock:request_reason",
+          "value": "types for the API client"
+        },
+        {
+          "name": "yardlock:expires_at",
+          "value": "2027-12-01T10:00:00Z"
+        },
+        {
+          "name": "yardlock:last_pulled",
+          "value": "2026-12-03T10:00:00Z"
+        }
+      ]
+    },
+    {
+      "type": "container",
+      "bom-ref": "yardlock:version:2",
+      "name": "docker.io/library/alpine",
+      "version": "3.20",
+      "purl": "pkg:oci/alpine@sha256%3A1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f?repository_url=docker.io%2Flibrary%2Falpine\u0026tag=3.20",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f"
+        }
+      ],
+      "properties": [
+        {
+          "name": "yardlock:format",
+          "value": "oci"
+        },
+        {
+          "name": "yardlock:digest",
+          "value": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f"
+        },
+        {
+          "name": "yardlock:tag",
+          "value": "3.20"
+        },
+        {
+          "name": "yardlock:tag",
+          "value": "latest"
+        },
+        {
+          "name": "yardlock:approved_at",
+          "value": "2026-12-01T10:00:00Z"
+        },
+        {
+          "name": "yardlock:approved_by",
+          "value": "Carol"
+        },
+        {
+          "name": "yardlock:decision",
+          "value": "promotion"
+        },
+        {
+          "name": "yardlock:decision_reason",
+          "value": "base image for prod"
+        },
+        {
+          "name": "yardlock:promoted_from",
+          "value": "staging"
+        },
+        {
+          "name": "yardlock:request_id",
+          "value": "9"
+        },
+        {
+          "name": "yardlock:request",
+          "value": "https://yardlock.example.com/requests/9"
+        },
+        {
+          "name": "yardlock:requested_by",
+          "value": "bob"
+        },
+        {
+          "name": "yardlock:expires_at",
+          "value": "2027-12-01T10:00:00Z"
+        }
+      ]
+    },
+    {
+      "type": "application",
+      "bom-ref": "yardlock:version:3",
+      "group": "hashicorp",
+      "name": "random",
+      "version": "3.6.3",
+      "purl": "pkg:generic/hashicorp/random@3.6.3?type=terraform",
+      "properties": [
+        {
+          "name": "yardlock:format",
+          "value": "terraform"
+        },
+        {
+          "name": "yardlock:file",
+          "value": "terraform-provider-random_3.6.3_linux_amd64.zip sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "name": "yardlock:file",
+          "value": "terraform-provider-random_3.6.3_linux_arm64.zip sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        {
+          "name": "yardlock:approved_at",
+          "value": "2026-12-01T10:00:00Z"
+        },
+        {
+          "name": "yardlock:approved_by",
+          "value": "Carol"
+        },
+        {
+          "name": "yardlock:decision",
+          "value": "approve"
+        },
+        {
+          "name": "yardlock:decision_reason",
+          "value": "reviewed"
+        },
+        {
+          "name": "yardlock:request_id",
+          "value": "11"
+        },
+        {
+          "name": "yardlock:request",
+          "value": "https://yardlock.example.com/requests/11"
+        },
+        {
+          "name": "yardlock:requested_by",
+          "value": "alice"
+        },
+        {
+          "name": "yardlock:expires_at",
+          "value": "2027-12-01T10:00:00Z"
+        }
+      ]
+    },
+    {
+      "type": "application",
+      "bom-ref": "yardlock:version:4",
+      "group": "jqlang",
+      "name": "jq",
+      "version": "1.7.1",
+      "purl": "pkg:generic/jqlang/jq@1.7.1?type=raw",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d"
+        }
+      ],
+      "properties": [
+        {
+          "name": "yardlock:format",
+          "value": "raw"
+        },
+        {
+          "name": "yardlock:approved_at",
+          "value": "2026-12-01T10:00:00Z"
+        },
+        {
+          "name": "yardlock:approved_by",
+          "value": "policy"
+        },
+        {
+          "name": "yardlock:decision",
+          "value": "approve"
+        },
+        {
+          "name": "yardlock:request_id",
+          "value": "12"
+        },
+        {
+          "name": "yardlock:request",
+          "value": "https://yardlock.example.com/requests/12"
+        },
+        {
+          "name": "yardlock:requested_by",
+          "value": "alice"
+        },
+        {
+          "name": "yardlock:expires_at",
+          "value": "2027-12-01T10:00:00Z"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "yardlock:version:5",
+      "group": "github.com/google",
+      "name": "uuid",
+      "version": "v1.6.0",
+      "purl": "pkg:golang/github.com/google/uuid@v1.6.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+        }
+      ],
+      "properties": [
+        {
+          "name": "yardlock:format",
+          "value": "go"
+        },
+        {
+          "name": "yardlock:approved_at",
+          "value": "2026-12-01T10:00:00Z"
+        },
+        {
+          "name": "yardlock:approved_by",
+          "value": "policy"
+        },
+        {
+          "name": "yardlock:decision",
+          "value": "approve"
+        },
+        {
+          "name": "yardlock:request_id",
+          "value": "13"
+        },
+        {
+          "name": "yardlock:request",
+          "value": "https://yardlock.example.com/requests/13"
+        },
+        {
+          "name": "yardlock:requested_by",
+          "value": "alice"
+        },
+        {
+          "name": "yardlock:expires_at",
+          "value": "2027-12-01T10:00:00Z"
+        }
+      ]
+    }
+  ]
+}

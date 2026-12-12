@@ -71,6 +71,9 @@ type Options struct {
 	// Discover records a version the catalog does not know yet after checking it exists upstream, so a
 	// request can name it (formats without a metadata crawl); nil = only known versions can be requested.
 	Discover func(ctx context.Context, k core.VersionKey) (core.Version, error)
+	// PublicURL is the UI origin, e.g. https://yardlock.example.com, for request links in reports; empty
+	// leaves them out.
+	PublicURL string
 }
 
 // Promoter is satisfied by *approval.Promotions.
@@ -98,6 +101,8 @@ type API struct {
 	meta              MetaSource
 	scanRuns          ScanRunSource
 	openRequests      OpenRequestSource
+	compliance        ComplianceSource
+	publicURL         string
 }
 
 // MetaSource supplies the OCI structure of versions; *catalog.Catalog implements it.
@@ -122,6 +127,8 @@ func New(o Options) *API {
 	a.meta, _ = o.Catalog.(MetaSource)
 	a.scanRuns, _ = o.Catalog.(ScanRunSource)
 	a.openRequests, _ = o.Catalog.(OpenRequestSource)
+	a.compliance, _ = o.Catalog.(ComplianceSource)
+	a.publicURL = strings.TrimRight(o.PublicURL, "/")
 	if len(a.auditGroups) == 0 {
 		a.auditGroups = DefaultAuditGroups
 	}
@@ -148,8 +155,11 @@ func (a *API) Mount(r chi.Router) {
 		r.Get("/packages/{format}/{name}", a.getPackage)
 		r.Get("/packages/{format}/{name}/versions", a.listPackageVersions)
 		r.Get("/packages/{format}/{name}/versions/resolve", a.resolvePackageVersion)
+		r.Get("/packages/{format}/{name}/usage", a.packageUsage)
 		r.Get("/feeds", a.listFeeds)
 		r.Get("/feeds/{feed}", a.getFeed)
+		r.Get("/feeds/{feed}/sbom", a.feedSBOM)
+		r.Get("/feeds/{feed}/changes", a.feedChanges)
 		r.Post("/versions/{id}/revoke", a.revoke)
 		r.Get("/audit/export", a.exportAudit)
 		r.Get("/audit/verify", a.verifyAudit)

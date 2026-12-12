@@ -1,0 +1,28 @@
+$ yardlock where-used npm lodash --range <4.17.21
+npm lodash <4.17.21: 2 clients since 2026-09-09
+
+VERSION  FEED     CLIENT       PULLS  FIRST       LAST
+4.17.20  prod     acme/api     12     2026-12-05  2026-12-08
+4.17.20  staging  (anonymous)  4      2026-12-08  2026-12-08
+
+$ yardlock where-used npm lodash 4.17.21 --feed prod --since 2w
+npm lodash 4.17.21: 1 client since 2026-11-24
+
+VERSION  FEED  CLIENT    PULLS  FIRST       LAST
+4.17.21  prod  acme/web  1      2026-12-08  2026-12-08
+
+$ yardlock changes --feed prod --since 7d
+Feed prod, 2026-12-01T10:00:00Z to 2026-12-08T10:00:00Z: 1 approved, 1 promoted, 1 revoked
+
+AT                CHANGE    FORMAT  PACKAGE  VERSION  BY      REASON                             REQUEST
+2026-12-08 05:00  approved  npm     lodash   4.17.21  policy  -                                  http://SERVER/requests/7
+2026-12-08 06:00  promoted  npm     lodash   4.17.20  Bob     from staging; soaked               -
+2026-12-08 09:00  revoked   npm     lodash   4.17.20  Bob     CVE-2021-23337: command injection  -
+
+$ yardlock changes --feed prod --format csv
+at,change,format,package,version,digest,by,reason,request,source_feed
+2026-12-08T05:00:00Z,approved,npm,lodash,4.17.21,sha256:c00,policy,,7,
+2026-12-08T06:00:00Z,promoted,npm,lodash,4.17.20,sha256:b00,Bob,soaked,,staging
+2026-12-08T09:00:00Z,revoked,npm,lodash,4.17.20,sha256:b00,Bob,"CVE-2021-23337:
+command injection",,
+
