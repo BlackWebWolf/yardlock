@@ -121,6 +121,8 @@ annotations: {{- toYaml . | nindent 2 }}
 - {name: YARDLOCK_TERRAFORM_UPSTREAM, value: {{ .Values.config.terraform.upstream | quote }}}
 - {name: YARDLOCK_NPM_UPSTREAM, value: {{ .Values.config.npm.upstream | quote }}}
 - {name: YARDLOCK_NPM_ALLOW_UNSIGNED, value: {{ .Values.config.npm.allowUnsigned | quote }}}
+- {name: YARDLOCK_GO_UPSTREAM, value: {{ .Values.config.go.upstream | quote }}}
+- {name: YARDLOCK_GO_SUMDB, value: {{ .Values.config.go.sumdb | quote }}}
 {{- with .Values.config.feedModes }}
 - name: YARDLOCK_FEED_MODES
   value: {{ $e := list }}{{ range $k, $v := . }}{{ $e = append $e (printf "%s=%s" $k $v) }}{{ end }}{{ join "," $e | quote }}

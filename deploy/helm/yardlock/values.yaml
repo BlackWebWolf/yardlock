@@ -34,7 +34,7 @@ config:
   shutdownTimeout: 30s
   publicUrl: ""           # required: external origin, e.g. https://yardlock.example.com
   webDir: /usr/local/share/yardlock/web
-  formats: [terraform, npm, oci, raw]
+  formats: [terraform, npm, oci, raw, go]
   blobBackend: s3         # s3 or fs; fs only for single-replica test installs
   s3:
     bucket: ""            # one bucket holds approved/ and quarantine/; the scan worker's IAM role reads quarantine/ only
@@ -93,6 +93,10 @@ config:
   npm:
     upstream: https://registry.npmjs.org
     allowUnsigned: false
+  go:
+    upstream: https://proxy.golang.org
+    # Checksum database ("<verifier key> [<url>]", GOSUMDB syntax) every module version is verified against.
+    sumdb: "sum.golang.org+033de0ae+Ac4zctda0e5eza+HJyk9SxEdh+s3Ux18htTTAD8OuAn8 https://sum.golang.org"
   oci:
     anonymousPull: false  # true serves pulls without credentials (explicit opt-out of auth)
     endpoints: {}         # logical registry host -> dialled host (mirrors); keys are also the registries allowed besides
@@ -331,7 +335,7 @@ networkPolicy:
     namespaceLabels: {kubernetes.io/metadata.name: monitoring}
   postgresCIDRs: []
   s3CIDRs: []            # VPC endpoint prefix-list ranges or MinIO
-  upstreamRegistryCIDRs: [] # gateway and jobs: npm/OCI/Terraform upstreams (use 0.0.0.0/0 only knowingly)
+  upstreamRegistryCIDRs: [] # gateway and jobs: npm/OCI/Terraform/Go upstreams, incl. the Go checksum database (use 0.0.0.0/0 only knowingly)
   # Excluded from a 0.0.0.0/0 upstream entry, so "the internet" does not include the cluster, the VPC or the
   # metadata endpoint. List an internal mirror's CIDR in upstreamRegistryCIDRs to reach it. IPv6 (::/0) gets no
   # exclusions.

@@ -24,11 +24,15 @@ RUN set -eu; \
 
 FROM gcr.io/go-containerregistry/crane:v0.22.1@sha256:1f968817b95790bed063f71175aa6b8ff879fa17064020415f3e18bb6e6a36e1 AS crane
 
+FROM golang:1.26.12-alpine@sha256:d8fb4fff81351d1107e8cf6e1e542e556dcb78bb55e70631c65813e4a4e685dd AS golang
+
 FROM node:22-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694
 COPY --from=terraform /out/terraform /usr/local/bin/terraform
 COPY --from=crane /ko-app/crane /usr/local/bin/crane
+COPY --from=golang /usr/local/go /usr/local/go
 RUN rm -rf /etc/ssl/certs/* /etc/ssl/cert.pem /usr/share/ca-certificates
-ENV SSL_CERT_FILE=/run/yardlock-ca/ca.crt \
+ENV PATH=/usr/local/go/bin:$PATH \
+    SSL_CERT_FILE=/run/yardlock-ca/ca.crt \
     SSL_CERT_DIR=/run/yardlock-ca \
     NODE_OPTIONS=--use-openssl-ca \
     npm_config_cafile=/run/yardlock-ca/ca.crt \
