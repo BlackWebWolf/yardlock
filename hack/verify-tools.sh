@@ -20,6 +20,9 @@ fi
 clients=${CLIENTS_DOCKERFILE:-$here/../deploy/local/clients.Dockerfile}
 grep -q "^ARG TERRAFORM_VERSION=${TERRAFORM_VERSION}\$" "$clients" || { echo "clients.Dockerfile terraform version differs from tools.env" >&2; exit 1; }
 grep -q "^ARG HASHICORP_GPG_FINGERPRINT=${HASHICORP_GPG_FINGERPRINT}\$" "$clients" || { echo "clients.Dockerfile key fingerprint differs from tools.env" >&2; exit 1; }
+for v in "HELM_VERSION=$HELM_VERSION" "HELM_SHA256_AMD64=$HELM_SHA256_AMD64" "HELM_SHA256_ARM64=$HELM_SHA256_ARM64"; do
+  grep -q "^ARG $v\$" "$clients" || { echo "clients.Dockerfile ${v%%=*} differs from tools.env" >&2; exit 1; }
+done
 
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT

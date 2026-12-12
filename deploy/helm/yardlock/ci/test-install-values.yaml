@@ -7,6 +7,7 @@ image:
   devidp: {repository: ghcr.io/blackwebwolf/yardlock-devidp, digest: "sha256:2222222222222222222222222222222222222222222222222222222222222222"}
 config:
   publicUrl: https://yardlock-test.example.com
+  helm: {repositories: {jetstack: "https://charts.jetstack.io"}}   # e2e helm slot (deploy/e2e/suite.mjs)
   oidc: {issuer: "https://yardlock-test.example.com/idp", clientId: yardlock-test, displayName: Test IdP}
   authProviders:
     - {id: google, name: Google, kind: google, client_id: 123-abc.apps.googleusercontent.com, client_secret_file: /var/run/yardlock/auth/google-client-secret, allow_any_account: true, allowed_emails: [me@example.com]}

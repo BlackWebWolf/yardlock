@@ -14,7 +14,7 @@ CLIENTS_NS=${E2E_CLIENTS_NAMESPACE:-yardlock-e2e}
 USERS_SECRET=${E2E_USERS_SECRET:-yardlock-test-users}
 FULLNAME=${E2E_RELEASE:-yardlock}
 case "$FULLNAME" in *yardlock*) ;; *) FULLNAME="$FULLNAME-yardlock" ;; esac
-CLIENT_ENV=(E2E_HOST ALICE_TOKEN NPM_PKG NPM_VER NPM_BLOCKED_VER NPM_FEEDS TF_PKG TF_VER TF_FEEDS TFMOD_PKG TFMOD_VER TFMOD_BLOCKED_VER TFMOD_FEEDS OCI_REPO OCI_TAG OCI_DIGEST OCI_FEEDS OCI_BLOCKED GO_MOD GO_PKG GO_VER GO_BLOCKED_VER GO_FEEDS)
+CLIENT_ENV=(E2E_HOST ALICE_TOKEN NPM_PKG NPM_VER NPM_BLOCKED_VER NPM_FEEDS TF_PKG TF_VER TF_FEEDS TFMOD_PKG TFMOD_VER TFMOD_BLOCKED_VER TFMOD_FEEDS OCI_REPO OCI_TAG OCI_DIGEST OCI_FEEDS OCI_BLOCKED GO_MOD GO_PKG GO_VER GO_BLOCKED_VER GO_FEEDS HELM_PKG HELM_VER HELM_BLOCKED_VER HELM_FEEDS)
 
 if [ "${E2E_TARGET:-}" = local ]; then
 	# shellcheck source=../local/lib.sh
@@ -43,7 +43,7 @@ creds() {
 clients_local() {
 	local args=() s
 	for v in "${CLIENT_ENV[@]}"; do args+=(-e "$v=${!v}"); done
-	for s in npm terraform crane go; do
+	for s in npm terraform crane go helm; do
 		dc exec -T "${args[@]}" clients sh -s <"$E2E_DIR/clients/$s.sh" || true
 	done
 }
@@ -66,7 +66,7 @@ clients_k8s() {
 	sed "s/__NAME__/$job/g" "$JOB_TEMPLATE" | "${kc[@]}" apply -f - >/dev/null
 	"${kc[@]}" wait --for=condition=complete --timeout=900s "job/$job" >/dev/null 2>&1 ||
 		"${kc[@]}" wait --for=condition=failed --timeout=5s "job/$job" >/dev/null 2>&1 || true
-	for c in npm terraform crane go; do
+	for c in npm terraform crane go helm; do
 		"${kc[@]}" logs "job/$job" -c "$c" 2>&1 || echo "RESULT|FAIL|clients $c|no logs"
 	done
 	"${kc[@]}" delete configmap "$job" "$job-env" >/dev/null 2>&1 || true

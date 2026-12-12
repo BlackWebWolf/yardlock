@@ -23,6 +23,8 @@ const SLOTS = {
   oci: { format: 'oci', name: 'docker.io/library/busybox', versions: ['1.37.0', '1.36.1', '1.36.0', '1.35.0', '1.34.1'] },
   go: { format: 'go', name: 'github.com/google/uuid', versions: ['v1.6.0', 'v1.5.0', 'v1.4.0', 'v1.3.1', 'v1.3.0', 'v1.2.0'], blocked: 'v1.1.0' },
   // A module with no providers, so terraform init downloads only the module (GitHub source, codeload tarball).
+  // Chart repository alias jetstack (the local stack's YARDLOCK_HELM_REPOSITORIES; config.helm.repositories in k8s).
+  helm: { format: 'helm', name: 'jetstack/cert-manager', versions: ['v1.19.6', 'v1.19.5', 'v1.19.4', 'v1.19.3', 'v1.19.2', 'v1.19.1'], blocked: 'v1.18.6' },
   tfmod: { format: 'terraform-module', name: 'cloudposse/label/null', versions: ['0.25.0', '0.24.1', '0.24.0', '0.23.0', '0.22.1', '0.22.0'], blocked: '0.21.0' },
 };
 // End-of-life image, one platform only (linux/arm64 manifest of node:14-alpine) to keep the download small.
@@ -398,6 +400,10 @@ async function packages() {
   const gomod = await pick(SLOTS.go);
   ctx.go = { ...gomod, ...(await sandboxFlow('go', SLOTS.go, gomod.version, gomod.pre)) };
   await promoteFlow('go', SLOTS.go, gomod.version, ctx.go);
+
+  const chart = await pick(SLOTS.helm);
+  ctx.helm = { ...chart, ...(await sandboxFlow('helm', SLOTS.helm, chart.version, chart.pre)) };
+  await promoteFlow('helm', SLOTS.helm, chart.version, ctx.helm);
 }
 
 async function eolImage() {
@@ -467,6 +473,7 @@ async function clients() {
     OCI_BLOCKED: `library/node@${EOL.version}`,
     // An empty GO_MOD (go flow did not finish) makes clients/go.sh report nothing.
     GO_MOD: ctx.go ? SLOTS.go.name : '', GO_PKG: SLOTS.go.name, GO_VER: ctx.go?.version || '', GO_BLOCKED_VER: SLOTS.go.blocked, GO_FEEDS: 'sandbox prod',
+    HELM_PKG: ctx.helm ? SLOTS.helm.name : '', HELM_VER: ctx.helm?.version || '', HELM_BLOCKED_VER: SLOTS.helm.blocked, HELM_FEEDS: 'sandbox prod',
   };
   runHook(['clients'], env, 'clients');
 }

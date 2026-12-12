@@ -17,12 +17,14 @@ is installed on the host).
 | grype | 0.122.1 | sha256 pin + `cosign verify-blob --bundle` of `grype_<v>_checksums.txt`, identity `https://github.com/anchore/grype/.github/workflows/release.yaml@refs/heads/main`, issuer `https://token.actions.githubusercontent.com`; the tarball line must be in the signed file; `LICENSE` must be Apache-2.0 | `grype_<v>_checksums.txt.sigstore.json` (only the checksums file is signed) |
 | Grype DB | not shipped | upstream listing checksum only | downloaded by `vuln-db update` (`grype db update`); not part of the signed vuln-db artifact |
 | terraform | 1.14.6 | `SHA256SUMS` GPG-verified against fingerprint `C874 011F 0AB4 0511 0D02 1055 3436 5D94 72D7 468F`, zip hashed against it | `SHA256SUMS`, `SHA256SUMS.sig` on releases.hashicorp.com |
+| helm (client image only) | 4.3.3 | sha256 pin, also compared with the release's published `.sha256sum` | `helm-v<v>-linux-<arch>.tar.gz` on get.helm.sh |
 | Trivy DB (`trivy-db:2`) | by digest | none available | upstream publishes no signature or referrers; digest recorded in the vuln-db artifact |
 | Trivy Java DB | not shipped | none available | unsigned, same as above |
 
 Used by: `Dockerfile` (scanner stage, both arches), `.github/workflows/linux-ci.yml` and `vuln-db.yml` (amd64),
 `deploy/local/clients.Dockerfile` (terraform; inline copy of `fetch-terraform.sh` because its build context is
-`deploy/local`, `make verify-tools` checks version and fingerprint match `tools.env`). Terraform is one version
+`deploy/local`, `make verify-tools` checks version and fingerprint match `tools.env`; the same for helm's version and
+sha256 pins). Terraform is one version
 everywhere.
 
 ## Failure handling

@@ -1,6 +1,6 @@
 # Client Job of the e2e suite (deploy/e2e/hook.sh clients). __NAME__ is replaced per run; the ConfigMap
 # __NAME__ holds clients/*.sh (+ ca.crt), __NAME__-env the client settings, Secret __NAME__ the API token.
-# Images pinned by digest: node and golang as in the Dockerfile, terraform as in hack/tools.env.
+# Images pinned by digest: node and golang as in the Dockerfile, terraform and helm as in hack/tools.env.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -48,6 +48,13 @@ spec:
           envFrom: *env
           securityContext: *sc
           resources: {requests: {cpu: 250m, memory: 256Mi, ephemeral-storage: 256Mi}, limits: {memory: 1Gi, ephemeral-storage: 1Gi}}
+          volumeMounts: *mounts
+        - name: helm
+          image: alpine/helm:4.3.3@sha256:7a67b35df96f2ebc295072d4748a82853224c8ea70eed5aaddc107482d0589ba
+          command: ["sh", "/scripts/helm.sh"]
+          envFrom: *env
+          securityContext: *sc
+          resources: *res
           volumeMounts: *mounts
       volumes:
         - {name: scripts, configMap: {name: __NAME__}}
