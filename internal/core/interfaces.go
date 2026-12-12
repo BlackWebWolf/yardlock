@@ -144,6 +144,8 @@ type AuditFilter struct {
 	RequestID ID // events whose subject is this request
 	From, To  time.Time
 	Page      Page
+	// Oldest lists in ascending seq order (the cursor continues after the last event); default newest first.
+	Oldest bool
 }
 
 // TransitionInput carries the expected current state so concurrent

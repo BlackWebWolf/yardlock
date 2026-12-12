@@ -652,7 +652,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Audit events newest first, filtered; same group restriction as /audit/export. */
+        /**
+         * @description Audit events newest first, filtered; same group restriction as /audit/export. With `format=csv` every
+         *     matching event is returned as CSV, oldest first (limit and cursor are ignored), with columns seq, at,
+         *     actor, action, subject, data (JSON), prev_hash and hash, for evidence packs.
+         */
         get: operations["listAuditEvents"];
         put?: never;
         post?: never;
@@ -2577,6 +2581,7 @@ export interface operations {
                 to?: string;
                 limit?: components["parameters"]["Limit"];
                 cursor?: components["parameters"]["Cursor"];
+                format?: "json" | "csv";
             };
             header?: never;
             path?: never;
@@ -2594,6 +2599,7 @@ export interface operations {
                         items: components["schemas"]["AuditEvent"][];
                         next_cursor?: string;
                     };
+                    "text/csv": string;
                 };
             };
             400: components["responses"]["Error"];

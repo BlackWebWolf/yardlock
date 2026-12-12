@@ -94,12 +94,16 @@ func (c *Catalog) ListAuditEvents(ctx context.Context, f core.AuditFilter) ([]co
 	if !f.To.IsZero() {
 		to = &f.To
 	}
+	cmp, order := "seq <", "DESC"
+	if f.Oldest {
+		cmp, order = "seq >", "ASC"
+	}
 	rows, err := c.pool.Query(ctx, `SELECT seq, at, actor, action, subject, data, prev_hash, hash FROM audit_events
 		WHERE ($1 = '' OR action = $1) AND ($2 = '' OR actor = $2)
 		  AND (cardinality($3::text[]) = 0 OR subject = ALL($3))
 		  AND ($4::timestamptz IS NULL OR at >= $4) AND ($5::timestamptz IS NULL OR at < $5)
-		  AND (NOT $6 OR seq < $7)
-		ORDER BY seq DESC LIMIT $8`, f.Action, f.Actor, orEmptyStrings(subjects), from, to, hasBefore, before, limit+1)
+		  AND (NOT $6 OR `+cmp+` $7)
+		ORDER BY seq `+order+` LIMIT $8`, f.Action, f.Actor, orEmptyStrings(subjects), from, to, hasBefore, before, limit+1)
 	if err != nil {
 		return nil, "", mapErr(err)
 	}

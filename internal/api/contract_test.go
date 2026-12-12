@@ -1,9 +1,12 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"encoding/csv"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -233,5 +236,54 @@ func TestStatsEndpoints(t *testing.T) {
 	}
 	if res := e.do(nil, "GET", "/stats/scans", nil); res.status != 401 {
 		t.Fatalf("anonymous %d", res.status)
+	}
+}
+
+func TestAuditEventsCSV(t *testing.T) {
+	cat := newFakeCatalog()
+	e := newEnv(t, cat, nil)
+	const n = 1203 // more than two pages of maxLimit
+	for i := int64(1); i <= n; i++ {
+		action := "request.create"
+		if i%100 == 0 {
+			action = "request.break_glass"
+		}
+		cat.stats.events = append(cat.stats.events, core.AuditEvent{Seq: i, At: t0.Add(time.Duration(i) * time.Second), Actor: "oidc:alice",
+			Action: action, Subject: "request:" + itoa(i), Data: map[string]any{"reason": "=SUM(A1)", "n": i},
+			PrevHash: make([]byte, 32), Hash: []byte{byte(i), 31: 0}})
+	}
+	if res := e.do(asUser(bob), "GET", "/audit/events?format=csv", nil); res.status != 403 {
+		t.Fatalf("non-auditor %d", res.status)
+	}
+	res := e.do(asUser(auditor), "GET", "/audit/events?format=csv&limit=2", nil)
+	if res.status != 200 || !strings.HasPrefix(res.header.Get("Content-Type"), "text/csv") {
+		t.Fatalf("%d %s", res.status, res.header)
+	}
+	rows, err := csv.NewReader(bytes.NewReader(res.body)).ReadAll()
+	noErr(t, err)
+	if len(rows) != n+1 || strings.Join(rows[0], ",") != "seq,at,actor,action,subject,data,prev_hash,hash" {
+		t.Fatalf("%d rows, header %v", len(rows), rows[0])
+	}
+	if rows[1][0] != "1" || rows[n][0] != itoa(n) || rows[1][1] != "2026-12-08T10:00:01Z" {
+		t.Fatalf("not oldest first, or not every page: first %v last %v", rows[1], rows[n])
+	}
+	if rows[1][5] != `{"n":1,"reason":"=SUM(A1)"}` {
+		t.Fatalf("data %q", rows[1][5])
+	}
+	if len(rows[1][7]) != 64 || rows[1][6] != strings.Repeat("0", 64) {
+		t.Fatalf("hashes %v", rows[1][6:])
+	}
+
+	res = e.do(asUser(auditor), "GET", "/audit/events?format=csv&type=request.break_glass&from=2026-12-01T00:00:00Z", nil)
+	rows, err = csv.NewReader(bytes.NewReader(res.body)).ReadAll()
+	noErr(t, err)
+	if len(rows) != 13 || rows[1][0] != "100" || !cat.stats.lastAudit.Oldest {
+		t.Fatalf("filtered: %d rows, first %v", len(rows), rows[1])
+	}
+	if cd := res.header.Get("Content-Disposition"); !strings.Contains(cd, "yardlock-audit-from-20261201.csv") {
+		t.Fatalf("filename %q", cd)
+	}
+	if res := e.do(asUser(auditor), "GET", "/audit/events?format=xml", nil, true); res.status != 400 {
+		t.Fatalf("bad format %d", res.status)
 	}
 }

@@ -39,4 +39,34 @@ describe('AuditPage', () => {
     expect(alert).toHaveTextContent('audit events are restricted to auditor groups')
     expect(alert).toHaveTextContent('Request ID mock-403-forbidden')
   })
+
+  it('shows revocations under Revocations (decision.revoke)', async () => {
+    renderAs('sec')
+    const user = userEvent.setup()
+    await screen.findByRole('table', { name: 'Audit events' })
+    await user.click(screen.getByRole('tab', { name: 'Revocations' }))
+    const table = await screen.findByRole('table', { name: 'Audit events' })
+    await within(table).findByText('decision.revoke')
+    expect(within(table).getAllByRole('row')).toHaveLength(2)
+    expect(within(table).getByText('Advisory GHSA-xxxx')).toBeInTheDocument()
+  })
+
+  it('exports the current tab and period as CSV, with the end day included', async () => {
+    renderAs('sec')
+    const user = userEvent.setup()
+    await screen.findByRole('table', { name: 'Audit events' })
+    expect(screen.getByRole('link', { name: 'Export all events as CSV' })).toHaveAttribute('href', '/api/v1/audit/events?format=csv')
+    await user.click(screen.getByRole('tab', { name: 'Revocations' }))
+    await user.type(screen.getByLabelText('From (UTC)'), '2026-09-01')
+    await user.type(screen.getByLabelText('To (UTC, inclusive)'), '2026-09-30')
+    expect(screen.getByRole('link', { name: 'Export revocations as CSV' })).toHaveAttribute(
+      'href',
+      '/api/v1/audit/events?format=csv&type=decision.revoke&from=2026-09-01T00%3A00%3A00Z&to=2026-10-01T00%3A00%3A00Z',
+    )
+    await user.clear(screen.getByLabelText('From (UTC)'))
+    await user.type(screen.getByLabelText('From (UTC)'), '2026-10-05')
+    expect(screen.getByRole('alert')).toHaveTextContent('From must not be after To.')
+    expect(screen.queryByRole('link', { name: /as CSV/ })).not.toBeInTheDocument()
+  })
 })
+

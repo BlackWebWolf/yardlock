@@ -7,6 +7,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Audit log export to CSV for evidence: `GET /audit/events?format=csv` with the usual filters, and an
+  "Export as CSV" button on the Audit page with a period. Rows are oldest first and keep each event's hash and
+  previous hash. The Audit page has a Rejections tab.
+
+### Fixed
+
+- The Audit page's Revocations tab was always empty: it filtered on `version.revoked`, a notification name,
+  instead of the audit action `decision.revoke`. Approvals now filter on `decision.approve` (one row per
+  decision, not one per feed). A test keeps the tabs on actions the server writes.
+
 ## [0.2.0] - 2026-12-12
 
 ### Added

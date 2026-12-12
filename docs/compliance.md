@@ -10,6 +10,7 @@ every dependency version, and how to get it out:
 | Where is this package used? Are we affected by a bad version? | The pull log: `yardlock where-used` |
 | What changed in production since the last review? | The changes report: `yardlock changes` |
 | Can we prove the history was not rewritten? | `yardlock audit verify` |
+| Evidence for a period, in a spreadsheet | Audit page → Export as CSV |
 
 All reports are read-only and available to every signed-in user, because they show the same data the package
 pages already do. The audit log export needs an auditor or admin group.
@@ -105,7 +106,22 @@ yardlock audit verify                      # checks the whole chain
 curl -H "Authorization: Bearer $TOKEN" https://yardlock.example.com/api/v1/audit/export > audit.ndjson
 ```
 
-The export is JSON lines with each event's hash, so it can be verified offline. Reading the audit log needs the
+The export is JSON lines with each event's hash, so it can be verified offline.
+
+For evidence packs and spreadsheets, export as CSV. In the web UI: **Audit**, choose a tab (all events,
+break-glass, approvals, rejections, promotions, revocations) and a period, then **Export as CSV**. Over the API:
+
+```sh
+curl -H "Authorization: Bearer $TOKEN" \
+  "https://yardlock.example.com/api/v1/audit/events?format=csv&type=decision.revoke&from=2026-10-01T00:00:00Z&to=2027-01-01T00:00:00Z" \
+  > q4-revocations.csv
+```
+
+The CSV is oldest first with the columns `seq, at, actor, action, subject, data, prev_hash, hash`. It takes the
+same filters as the Audit page (`type`, `actor`, `version_id`, `request_id`, `from`, `to`). Each row keeps its
+hash and the previous event's hash, so an auditor can match any row to the verified chain. A filtered CSV is a
+selection: prove completeness with `yardlock audit verify` or the full JSON export. Cells that a spreadsheet
+would read as a formula are prefixed with `'`. Reading the audit log needs the
 `auditor` or `admin` group (`YARDLOCK_AUDIT_GROUPS`).
 
 ## Retention

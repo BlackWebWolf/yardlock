@@ -56,6 +56,9 @@ func (f *fakeCatalog) ListAuditEvents(_ context.Context, fl core.AuditFilter) ([
 		}
 		all = append(all, e)
 	}
+	if fl.Oldest {
+		slices.Reverse(all)
+	}
 	return page(all, fl.Page)
 }
 
