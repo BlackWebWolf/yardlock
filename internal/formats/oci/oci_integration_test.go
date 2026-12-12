@@ -24,6 +24,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/BlackWebWolf/yardlock/internal/auth"
+	"github.com/BlackWebWolf/yardlock/internal/blob"
 	blobfs "github.com/BlackWebWolf/yardlock/internal/blob/fs"
 	"github.com/BlackWebWolf/yardlock/internal/catalog"
 	"github.com/BlackWebWolf/yardlock/internal/core"
@@ -59,6 +60,26 @@ type env struct {
 	// authSrv serves the same catalog behind the Docker token handshake; token is a valid ylk_ API token.
 	authSrv *httptest.Server
 	token   string
+	// presignSrv redirects blob GETs through presignStore.
+	presignSrv *httptest.Server
+}
+
+// presignStore hands out URLs for approved blobs only, as the S3 store does.
+type presignStore struct{ core.BlobStore }
+
+func (p presignStore) PresignGet(ctx context.Context, d core.Digest, ttl time.Duration) (string, error) {
+	info, err := p.Stat(ctx, d)
+	if err != nil {
+		return "", err
+	}
+	if info.Zone != core.ZoneApproved {
+		return "", core.ErrNotFound
+	}
+	key, err := blob.Key(core.ZoneApproved, d)
+	if err != nil {
+		return "", err
+	}
+	return "https://s3.test/blobs/" + key + "?X-Amz-Expires=" + itoa(int(ttl.Seconds())), nil
 }
 
 func must[T any](v T, err error) T {
@@ -108,18 +129,25 @@ func newEnv(t *testing.T) *env {
 		},
 	}
 	serve := func(opts ...oci.Option) *httptest.Server {
-		mux := http.NewServeMux()
-		oci.New(deps, nil, opts...).Mount(mux)
-		srv := httptest.NewServer(mux)
-		t.Cleanup(srv.Close)
-		return srv
+		return e.serveWith(deps, opts...)
 	}
 	e.srv = serve()
+	pdeps := deps
+	pdeps.Blobs = presignStore{e.blobs}
+	e.presignSrv = e.serveWith(pdeps, oci.WithPresign(time.Minute))
 	tokens := auth.NewMemTokenStore()
 	e.token = must(auth.GenerateToken())
 	ok(t, tokens.Put(ctx, auth.TokenRecord{Hash: auth.HashToken(e.token), Principal: core.Principal{Subject: "token:ci"}}))
 	e.authSrv = serve(oci.WithAuth(oci.AuthConfig{Verifier: &auth.Authenticator{Tokens: tokens}, Key: []byte(strings.Repeat("k", 32))}))
 	return e
+}
+
+func (e *env) serveWith(deps core.AdapterDeps, opts ...oci.Option) *httptest.Server {
+	mux := http.NewServeMux()
+	oci.New(deps, nil, opts...).Mount(mux)
+	srv := httptest.NewServer(mux)
+	e.t.Cleanup(srv.Close)
+	return srv
 }
 
 type seeded struct {
@@ -348,6 +376,43 @@ func TestOCIRead(t *testing.T) {
 		e.wantErr("HEAD", "/v2/prod/library/tiny/blobs/"+bad.layers[0], 404, "BLOB_UNKNOWN", true)
 		e.wantErr("GET", "/v2/prod/library/other/blobs/"+layer, 404, "NAME_UNKNOWN", true)
 		e.wantErr("GET", "/v2/prod/library/multi/blobs/"+layer, 404, "BLOB_UNKNOWN", true)
+	})
+
+	run(t, "blob range", func(t *testing.T) {
+		layer := good.layers[0]
+		want := must(io.ReadAll(must(must(v1img.LayerByDigest(must(v1.NewHash(layer)))).Compressed())))
+		req := must(http.NewRequest("GET", e.srv.URL+"/v2/prod/library/tiny/blobs/"+layer, nil))
+		req.Header.Set("Range", "bytes=10-19")
+		resp := must(http.DefaultClient.Do(req))
+		body := must(io.ReadAll(resp.Body))
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusPartialContent || string(body) != string(want[10:20]) ||
+			resp.Header.Get("Content-Range") != "bytes 10-19/"+itoa(len(want)) {
+			t.Fatalf("range = %d %q %v", resp.StatusCode, body, resp.Header)
+		}
+	})
+
+	run(t, "blob presign", func(t *testing.T) {
+		layer := good.layers[0]
+		noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		get := func(method, digest string) *http.Response {
+			req := must(http.NewRequest(method, e.presignSrv.URL+"/v2/prod/library/tiny/blobs/"+digest, nil))
+			resp := must(noFollow.Do(req))
+			_ = resp.Body.Close()
+			return resp
+		}
+		resp := get("GET", layer)
+		loc := resp.Header.Get("Location")
+		if resp.StatusCode != http.StatusTemporaryRedirect || !strings.HasPrefix(loc, "https://s3.test/blobs/approved/sha256/"+strings.TrimPrefix(layer, "sha256:")) ||
+			resp.Header.Get("Docker-Content-Digest") != layer {
+			t.Fatalf("presign = %d %q", resp.StatusCode, loc)
+		}
+		if resp = get("HEAD", layer); resp.StatusCode != 200 {
+			t.Fatalf("HEAD under presign = %d", resp.StatusCode)
+		}
+		if resp = get("GET", bad.layers[0]); resp.StatusCode != 404 {
+			t.Fatalf("unapproved under presign = %d", resp.StatusCode)
+		}
 	})
 
 	run(t, "index serves its children", func(t *testing.T) {

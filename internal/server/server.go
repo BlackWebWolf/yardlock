@@ -22,14 +22,16 @@ import (
 
 	"github.com/BlackWebWolf/yardlock/internal/auth"
 	"github.com/BlackWebWolf/yardlock/internal/core"
+	"github.com/BlackWebWolf/yardlock/internal/server/deadline"
 )
 
 // ReadinessCheck returns an error when a dependency is not ready.
 type ReadinessCheck func(ctx context.Context) error
 
 type Options struct {
-	Addr            string
-	MetricsAddr     string
+	Addr        string
+	MetricsAddr string
+	// RequestTimeout bounds a request; blob downloads (deadline.Stream) instead fail after this long without progress.
 	RequestTimeout  time.Duration
 	ShutdownTimeout time.Duration
 	Logger          *slog.Logger
@@ -85,7 +87,7 @@ func New(opts Options) *Server {
 	r.Use(middleware.RequestID)
 	r.Use(func(next http.Handler) http.Handler { return otelhttp.NewHandler(next, "yardlock") })
 	r.Use(s.metrics, s.accessLog, s.recoverer, securityHeaders)
-	r.Use(middleware.Timeout(opts.RequestTimeout))
+	r.Use(deadline.Middleware(opts.RequestTimeout))
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("ok\n"))
 	})

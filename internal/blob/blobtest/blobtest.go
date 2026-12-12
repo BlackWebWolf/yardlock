@@ -8,10 +8,12 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/BlackWebWolf/yardlock/internal/blob"
 	"github.com/BlackWebWolf/yardlock/internal/core"
 )
 
@@ -163,6 +165,30 @@ func Run(t *testing.T, newStore Factory) {
 		}
 	})
 
+	t.Run("serve range", func(t *testing.T) {
+		s := newStore(t)
+		if _, err := s.Put(ctx, d, bytes.NewReader(data)); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct{ rng, want, contentRange string }{
+			{"bytes=6-12", "yardloc", "bytes 6-12/14"},
+			{"bytes=-4", "lock", "bytes 10-13/14"},
+		} {
+			rc, info, err := s.Get(ctx, core.ZoneQuarantine, d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/blob", nil)
+			req.Header.Set("Range", tc.rng)
+			rec := httptest.NewRecorder()
+			blob.Serve(rec, req, rc, info.Size)
+			_ = rc.Close()
+			if rec.Code != http.StatusPartialContent || rec.Body.String() != tc.want || rec.Header().Get("Content-Range") != tc.contentRange {
+				t.Fatalf("%s: %d %q %q", tc.rng, rec.Code, rec.Body.String(), rec.Header().Get("Content-Range"))
+			}
+		}
+	})
+
 	t.Run("presign", func(t *testing.T) {
 		s := newStore(t)
 		if _, err := s.Put(ctx, d, bytes.NewReader(data)); err != nil {
@@ -181,7 +207,7 @@ func Run(t *testing.T, newStore Factory) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.HasPrefix(u, "http") {
+		if !strings.HasPrefix(u, "http") || !strings.Contains(u, "/approved/sha256/") {
 			t.Fatalf("url = %q", u)
 		}
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)

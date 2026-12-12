@@ -122,6 +122,9 @@ func (d *Deps) buildAdapterSet(reg prometheus.Registerer, ociAuth *oci.AuthConfi
 		if ociAuth != nil {
 			opts = append(opts, oci.WithAuth(*ociAuth))
 		}
+		if cfg.OCIPresignTTL > 0 {
+			opts = append(opts, oci.WithPresign(cfg.OCIPresignTTL))
+		}
 		out[core.FormatOCI] = oci.New(deps, d.Catalog, opts...)
 	}
 	if cfg.HasFormat("raw") {

@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -13,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/BlackWebWolf/yardlock/internal/auth"
+	"github.com/BlackWebWolf/yardlock/internal/blob"
 	"github.com/BlackWebWolf/yardlock/internal/core"
 	"github.com/BlackWebWolf/yardlock/internal/formats/blocked"
 	"github.com/BlackWebWolf/yardlock/internal/pinning"
@@ -199,12 +199,8 @@ func (a *Adapter) serve(w http.ResponseWriter, r *http.Request, rec core.PullRec
 	defer func() { _ = rc.Close() }()
 	_ = a.deps.Catalog.LogPull(ctx, rec)
 	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Length", fmt.Sprint(info.Size))
 	w.Header().Set("X-Yardlock-Digest", string(f.Digest))
-	if r.Method == http.MethodHead {
-		return
-	}
-	_, _ = io.Copy(w, rc)
+	blob.Serve(w, r, rc, info.Size)
 }
 
 func (a *Adapter) requestURL(feed string, k core.VersionKey) string {
@@ -267,12 +263,8 @@ func (a *Adapter) serveShadow(w http.ResponseWriter, r *http.Request, feed strin
 	_ = a.deps.Catalog.LogPull(ctx, rec)
 	blocked.Log(ctx, a.deps.Catalog, nil, a.deps.Now(), feed, k, true)
 	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Length", fmt.Sprint(info.Size))
 	w.Header().Set("X-Yardlock-Digest", string(f.Digest))
-	if r.Method == http.MethodHead {
-		return
-	}
-	_, _ = io.Copy(w, rc)
+	blob.Serve(w, r, rc, info.Size)
 }
 
 // NotFound answers 404 in plain text with the request hint.

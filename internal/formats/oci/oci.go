@@ -32,6 +32,7 @@ import (
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/types"
 
+	"github.com/BlackWebWolf/yardlock/internal/blob"
 	"github.com/BlackWebWolf/yardlock/internal/core"
 	"github.com/BlackWebWolf/yardlock/internal/formats/blocked"
 )
@@ -675,15 +676,7 @@ func (a *Adapter) blob(w http.ResponseWriter, r *http.Request, feed core.Feed, n
 	h := w.Header()
 	h.Set("Content-Type", "application/octet-stream")
 	h.Set("Docker-Content-Digest", string(d))
-	if rs, seekable := rc.(io.ReadSeeker); seekable {
-		http.ServeContent(w, r, "", time.Time{}, rs)
-		return
-	}
-	h.Set("Content-Length", strconv.FormatInt(info.Size, 10))
-	w.WriteHeader(http.StatusOK)
-	if r.Method == http.MethodGet {
-		_, _ = io.Copy(w, rc)
-	}
+	blob.Serve(w, r, rc, info.Size)
 }
 
 // shadowEnsure pins an unapproved image through FetchUpstream when it is not in the catalog yet and

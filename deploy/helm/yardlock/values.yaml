@@ -96,6 +96,7 @@ config:
     endpoints: {}         # logical registry host -> dialled host (mirrors); keys are also the registries allowed besides
                           # docker.io, ghcr.io, quay.io, registry.k8s.io, gcr.io, public.ecr.aws, mcr.microsoft.com ("host=host" admits one)
     platforms: []         # os/arch[/variant] allow-list for image indexes
+    presignTTL: ""        # e.g. 5m: redirect blob GETs (307) to presigned S3 URLs; clients must reach S3. Needs blobBackend s3
   scan:
     # Checks the scan worker runs (docs/checks.md): must satisfy the policy's required_scanners (names or kinds, F11),
     # or nothing of that format auto-approves. grype can replace or join trivy (its DB adds ~3.5 GB under vulnDbUpdate).

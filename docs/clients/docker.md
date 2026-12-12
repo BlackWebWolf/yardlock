@@ -44,4 +44,6 @@ The registry uses the Docker token flow:
 
 Status: mounted by `yardlock serve` at `/v2/`. The server refuses to start without `YARDLOCK_OCI_TOKEN_KEY` (base64, at least 32 bytes) unless `YARDLOCK_OCI_ANONYMOUS_PULL=true`. Upstream mirrors: `YARDLOCK_OCI_ENDPOINTS=docker.io=mirror.internal:5000`; credentials: `YARDLOCK_OCI_<HOST>_USERNAME`/`_PASSWORD`.
 
+Layers stream through the gateway by default, with `Range` support. `YARDLOCK_REQUEST_TIMEOUT` (default 60s) bounds API and manifest requests; a blob download is cut only when no bytes flow for that long, so large layers on slow links complete. With `YARDLOCK_OCI_PRESIGN_TTL` set (e.g. `5m`, Helm `config.oci.presignTTL`; needs `YARDLOCK_BLOB_BACKEND=s3`) blob GETs answer `307` to a presigned URL of the approved object instead; off by default because every client then needs network access to the S3 endpoint.
+
 A feed in shadow mode serves unapproved versions and only records them; see [shadow mode](../runbooks/shadow-mode.md).

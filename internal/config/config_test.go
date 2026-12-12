@@ -68,6 +68,18 @@ func TestLoad(t *testing.T) {
 					t.Fatalf("unexpected: %v", c.MemberGroups)
 				}
 			}},
+		{name: "oci presign off by default", check: func(t *testing.T, c Config) {
+			if c.OCIPresignTTL != 0 {
+				t.Fatal(c.OCIPresignTTL)
+			}
+		}},
+		{name: "oci presign s3", env: map[string]string{"YARDLOCK_OCI_PRESIGN_TTL": "5m", "YARDLOCK_BLOB_BACKEND": "s3", "YARDLOCK_S3_BUCKET": "b"},
+			check: func(t *testing.T, c Config) {
+				if c.OCIPresignTTL != 5*time.Minute {
+					t.Fatal(c.OCIPresignTTL)
+				}
+			}},
+		{name: "oci presign needs s3", env: map[string]string{"YARDLOCK_OCI_PRESIGN_TTL": "5m", "YARDLOCK_BLOB_BACKEND": "fs", "YARDLOCK_BLOB_FS_ROOT": "/b"}, wantErr: true},
 		{name: "bad level", env: map[string]string{"YARDLOCK_LOG_LEVEL": "loud"}, wantErr: true},
 		{name: "bad addr", env: map[string]string{"YARDLOCK_LISTEN_ADDR": "nope"}, wantErr: true},
 		{name: "same addr", env: map[string]string{"YARDLOCK_LISTEN_ADDR": ":1", "YARDLOCK_METRICS_ADDR": ":1"}, wantErr: true},

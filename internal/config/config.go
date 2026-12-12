@@ -109,6 +109,8 @@ type Config struct {
 	OCIAnonymousPull bool
 	OCIEndpoints     map[string]string
 	OCIPlatforms     []string
+	// OCIPresignTTL > 0 redirects OCI blob GETs to presigned S3 URLs valid this long; clients must reach S3.
+	OCIPresignTTL    time.Duration
 	RawArtifactsFile string
 	// FeedModes sets blocked.Shadow or blocked.Enforce per feed; feeds not listed enforce.
 	FeedModes map[string]blocked.Mode
@@ -349,6 +351,7 @@ func load(l *loader) (Config, error) {
 		NPMAllowUnsigned:       l.boolean("NPM_ALLOW_UNSIGNED"),
 		OCIAnonymousPull:       l.boolean("OCI_ANONYMOUS_PULL"),
 		OCIPlatforms:           list(l.str("OCI_PLATFORMS", "")),
+		OCIPresignTTL:          l.optDur("OCI_PRESIGN_TTL"),
 		RawArtifactsFile:       l.str("RAW_ARTIFACTS_FILE", ""),
 		AllowShadowProtected:   l.boolean("ALLOW_SHADOW_PROTECTED"),
 		ScanKeyFile:            l.str("SCAN_KEY_FILE", ""),
@@ -608,6 +611,9 @@ func (c Config) validate() []error {
 		}
 	default:
 		add("%sBLOB_BACKEND: must be s3 or fs, got %q", prefix, c.BlobBackend)
+	}
+	if c.OCIPresignTTL > 0 && c.BlobBackend != "s3" {
+		add("%sOCI_PRESIGN_TTL needs the s3 blob backend", prefix)
 	}
 	for _, f := range c.Formats {
 		if !slices.Contains(AllFormats, f) {

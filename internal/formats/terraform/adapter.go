@@ -5,8 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -16,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/BlackWebWolf/yardlock/internal/auth"
+	"github.com/BlackWebWolf/yardlock/internal/blob"
 	"github.com/BlackWebWolf/yardlock/internal/core"
 	"github.com/BlackWebWolf/yardlock/internal/formats/blocked"
 	"github.com/BlackWebWolf/yardlock/internal/formats/terraform/upstream"
@@ -263,11 +262,7 @@ func (a *Adapter) serve(w http.ResponseWriter, r *http.Request, t target, v core
 	defer func() { _ = rc.Close() }()
 	_ = a.deps.Catalog.LogPull(ctx, rec)
 	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Length", fmt.Sprint(info.Size))
-	if r.Method == http.MethodHead {
-		return
-	}
-	_, _ = io.Copy(w, rc)
+	blob.Serve(w, r, rc, info.Size)
 }
 
 func (a *Adapter) requestURL(t target, version string) string {
