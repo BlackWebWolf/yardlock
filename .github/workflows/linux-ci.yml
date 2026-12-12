@@ -3,7 +3,9 @@ name: linux-ci
 on:
   push:
     branches: [main]
+    paths-ignore: ['docs/**', '**/*.md']
   pull_request:
+    paths-ignore: ['docs/**', '**/*.md']
   schedule:
     - cron: '17 3 * * *' # nightly: e2e + govulncheck only
   workflow_dispatch:
@@ -12,8 +14,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: linux-ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: linux-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
 env:
   GOVULNCHECK_VERSION: v1.10.0
