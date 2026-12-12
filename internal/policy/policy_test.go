@@ -105,6 +105,16 @@ func run(t *testing.T, file string, cases []tc) {
 	}
 }
 
+func TestTryPolicy(t *testing.T) {
+	npm := func(c tc) tc { c.format, c.pkg = core.FormatNPM, "is-number"; return c }
+	run(t, "try.yaml", []tc{
+		npm(tc{name: "sandbox auto without a vulnerability check", feed: "sandbox", version: "7.0.0", age: 30 * day, bare: true,
+			scans: []core.ScanVerdict{pass("integrity"), pass("npm-heuristics")}, want: core.OutcomeAutoApprove, rule: "sandbox-open"}),
+		npm(tc{name: "prod new package goes to review", feed: "prod", version: "7.0.0", age: 30 * day,
+			want: core.OutcomeNeedsReview, rule: "default"}),
+	})
+}
+
 func TestStandardPolicy(t *testing.T) {
 	npm := func(c tc) tc { c.format, c.pkg = core.FormatNPM, "lodash"; return c }
 	run(t, "standard.yaml", []tc{

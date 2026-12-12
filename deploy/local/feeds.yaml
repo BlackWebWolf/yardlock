@@ -1,5 +1,5 @@
 # YARDLOCK_FEEDS_FILE of the local stack; groups match deploy/local/users.json.
-# The policy (examples/policy/standard.yaml) auto-approves sandbox versions with a clean scan.
+# The policy (examples/policy/standard.yaml, or try.yaml for `make try`) auto-approves sandbox versions with a clean scan.
 feeds:
   sandbox:
     approver_groups: [sandbox-approvers]

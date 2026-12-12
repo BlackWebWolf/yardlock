@@ -101,15 +101,20 @@ ci-local: lint licenses test
 	go test -tags "integration e2e scanners" ./internal/formats/... ./internal/scan/...
 	$(MAKE) govulncheck
 
-.PHONY: local-up local-shell local-down local-reset local-smoke local-logs local-anchor
+.PHONY: try try-shell local-up local-shell local-down local-reset local-smoke local-logs local-anchor
 
-# Local stack in Docker (colima): docs/runbooks/local.md.
+# Local stack in Docker: docs/runbooks/local.md.
 LOCAL_DC = deploy/local/lib.sh
 
-local-up:
-	deploy/local/up.sh
+# Quickest look: released images (nothing is built) and the lite check set (no vulnerability databases).
+try:
+	YARDLOCK_LOCAL_IMAGES=release YARDLOCK_LOCAL_PROFILE=try deploy/local/up.sh
 
-local-shell:
+# Full stack built from this checkout, every check (downloads about 2.2 GB of vulnerability databases once).
+local-up:
+	YARDLOCK_LOCAL_IMAGES=build YARDLOCK_LOCAL_PROFILE=$${YARDLOCK_LOCAL_PROFILE:-full} deploy/local/up.sh
+
+try-shell local-shell:
 	bash -c '. $(LOCAL_DC) && dc exec clients sh'
 
 local-down:

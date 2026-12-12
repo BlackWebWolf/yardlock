@@ -12,10 +12,7 @@
 </p>
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/approvals-dark.png">
-    <img alt="Approvals queue: each pending version with its policy outcome, scan result and requester" src="docs/images/approvals-light.png" width="860">
-  </picture>
+  <img alt="Demo: npm install of an unapproved version is refused with a request link; alice requests it from the CLI; carol approves it in the web UI; the install then succeeds" src="docs/images/demo.gif" width="860">
 </p>
 
 ---
@@ -93,6 +90,13 @@ flowchart LR
 - Web UI with an approval queue, package pages, dashboards of blocked pulls, audit search and keyboard
   shortcuts.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/approvals-dark.png">
+    <img alt="Approvals queue: each pending version with its policy outcome, scan result and requester" src="docs/images/approvals-light.png" width="860">
+  </picture>
+</p>
+
 ## Supported formats
 
 | Format | Client setup | Status |
@@ -104,20 +108,28 @@ flowchart LR
 | Go modules, Helm charts, Terraform modules | | planned |
 | PyPI, Maven, Composer | | later |
 
-## Quick start (local)
+## Try it in five minutes
 
-You need Docker with Compose v2 (colima, Docker Desktop or Linux Docker), `make`, and about **8 GB of free disk**:
-the first start downloads offline vulnerability databases.
+You need Docker with Compose v2 (colima, Docker Desktop or Linux Docker), `make` and about 3 GB of free disk.
+Nothing is built: `make try` pulls the released images.
 
 ```sh
 git clone https://github.com/BlackWebWolf/yardlock.git && cd yardlock
-make local-up       # builds the images, generates secrets, starts everything, waits until ready
-make local-smoke    # runs a full request → scan → approve → install round trip
+make try          # pull images, generate secrets, start everything, wait until ready
+make try-shell    # a shell with npm, terraform, crane and the yardlock CLI, set up as alice
 ```
 
-Open **https://yardlock.localhost:8443**. TLS comes from a local CA; accept the browser warning or import
-`deploy/local/.state/ca.crt`. Sign in as one of the test users; their passwords are in
-`deploy/local/.state/passwords`:
+The shell can reach the internet only through Yardlock, and prints this walkthrough:
+
+```sh
+npm install is-number@7.0.0      # refused: nothing is approved yet; the error links to a request form
+yardlock request pkg npm is-number 7.0.0 --feed sandbox --reason "trying Yardlock"
+yardlock status 1                # fetched, pinned by digest, checked, auto-approved by the sandbox policy
+npm install is-number@7.0.0      # installs
+```
+
+The same works for `terraform init` and `crane`. For the human side, open **https://yardlock.localhost:8443**
+(local CA: accept the browser warning) and sign in with a test user. Passwords are in `deploy/local/.state/passwords`.
 
 | User | Role |
 |---|---|
@@ -126,20 +138,14 @@ Open **https://yardlock.localhost:8443**. TLS comes from a local CA; accept the 
 | `carol` | approves `prod` |
 | `eve` | admin and auditor |
 
-Then walk through the loop yourself:
+Request something for `prod` as alice (from the shell with `--feed prod`, or in the UI under *Requests → New*), then
+approve it as carol under *Approvals*. A requester can never approve their own request.
 
-1. As **alice**, open *Requests → New*, ask for `npm` · `is-number` · `7.0.0` in feed `prod`, and give a reason.
-2. Watch the request: the version is fetched, pinned and scanned. The example policy sends new prod packages to
-   review.
-3. Sign in as **carol** (prod approver) in another browser profile and approve it from *Approvals*. A requester can
-   never approve their own request, even if they are an approver.
-4. The version now appears in the `prod` feed's npm metadata. Any client pointed at that feed can install it; the
-   smoke test does exactly this with real `npm`, `terraform` and `crane` (`deploy/local/smoke/client.mjs`).
-
-The stack has Postgres, S3 (SeaweedFS), a test identity provider, both workers and Caddy for TLS, plus a `clients`
-container (`make local-shell`) with terraform, npm and crane that can only reach the internet through Yardlock. See
-[docs/runbooks/local.md](docs/runbooks/local.md) for details; it was developed on colima (macOS, arm64). Stop the
-stack with `make local-down`; `make local-reset` wipes it.
+`make try` runs the lite check set (integrity, npm malware heuristics, end of life) with
+[`examples/policy/try.yaml`](examples/policy/try.yaml), so it downloads no vulnerability databases. For every
+check, including Trivy and OSV-Scanner (about 2.2 GB of databases), build from source with `make local-up`.
+`make local-smoke` runs the whole request → check → approve → install round trip automatically. Stop with
+`make local-down`; `make local-reset` wipes everything. Details: [docs/runbooks/local.md](docs/runbooks/local.md).
 
 ## Point your clients at a feed
 
