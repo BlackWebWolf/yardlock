@@ -27,6 +27,7 @@ import (
 	"github.com/BlackWebWolf/yardlock/internal/notify"
 	"github.com/BlackWebWolf/yardlock/internal/queue"
 	"github.com/BlackWebWolf/yardlock/internal/scan/integrity"
+	"github.com/BlackWebWolf/yardlock/internal/scan/npmheur"
 	"github.com/BlackWebWolf/yardlock/internal/schedule"
 )
 
@@ -115,12 +116,15 @@ func NewWorker(ctx context.Context, cfg config.Config, log *slog.Logger, role co
 }
 
 // buildScanners constructs the configured checks from the registry.
-func buildScanners(cfg config.Config, src integrity.Source) ([]core.Scanner, error) {
-	var prov any
+func buildScanners(cfg config.Config, src integrity.Source, prev npmheur.PreviousLoader) ([]core.Scanner, error) {
+	d := check.Deps{Setting: cfg.Setting, Getenv: os.Getenv}
 	if src != nil {
-		prov = src
+		d.Provenance = src
 	}
-	return cfg.Registry().Build(cfg.Scanners, check.Deps{Setting: cfg.Setting, Provenance: prov, Getenv: os.Getenv})
+	if prev != nil {
+		d.Previous = prev
+	}
+	return cfg.Registry().Build(cfg.Scanners, d)
 }
 
 func (w *Worker) buildJobs(workers *river.Workers, o WorkerOptions) error {

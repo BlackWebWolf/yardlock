@@ -75,8 +75,10 @@ func (c *squatChecker) check(name string) []squat {
 		return nil
 	}
 	var out []squat
-	if scope, base, ok := strings.Cut(name, "/"); ok && strings.HasPrefix(scope, "@") && c.known[base] {
-		out = append(out, squat{Target: base, Kind: "scope confusion", Strong: true})
+	// @types/<x> is DefinitelyTyped's typing of <x>; other scopes routinely ship @scope/<popular> integrations
+	// (@testing-library/react), so scope confusion alone is only a near match.
+	if scope, base, ok := strings.Cut(name, "/"); ok && strings.HasPrefix(scope, "@") && scope != "@types" && c.known[base] {
+		out = append(out, squat{Target: base, Kind: "scope confusion"})
 	}
 	for _, t := range c.top {
 		if len(t) < minSquatLen || strings.HasPrefix(t, "@") != strings.HasPrefix(name, "@") {

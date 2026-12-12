@@ -25,8 +25,11 @@ var Check = check.Descriptor{
 	Name:    Name,
 	Kinds:   []check.Kind{check.KindMalware},
 	Formats: []core.Format{core.FormatNPM},
-	Doc:     "static supply-chain heuristics on the npm tarball (install scripts, obfuscation, typosquats); never runs package code",
-	New:     func(check.Deps) (core.Scanner, error) { return New(Config{}), nil },
+	Doc:     "static supply-chain heuristics on the npm tarball (install scripts, code, typosquats), compared with the previous approved version; never runs package code",
+	New: func(d check.Deps) (core.Scanner, error) {
+		prev, _ := d.Previous.(PreviousLoader)
+		return New(Config{Previous: prev}), nil
+	},
 }
 
 // PreviousArtifact is the previously approved version of the same package.
@@ -63,6 +66,9 @@ const (
 	RuleRecentPublish         = "recent-publish"
 	RuleVersionJump           = "version-jump"
 	RuleUnsafePath            = "unsafe-path"
+
+	// A code-rule hit the previous version already had is reported under the rule id plus this suffix.
+	ExistingSuffix = "-existing"
 )
 
 var defaultSeverity = map[string]core.Severity{
@@ -82,6 +88,14 @@ var defaultSeverity = map[string]core.Severity{
 	RuleRecentPublish:         core.SeverityMedium,
 	RuleVersionJump:           core.SeverityMedium,
 	RuleUnsafePath:            core.SeverityCritical,
+
+	RuleChildProcess + ExistingSuffix:  core.SeverityInfo,
+	RuleEval + ExistingSuffix:          core.SeverityInfo,
+	RuleNetwork + ExistingSuffix:       core.SeverityInfo,
+	RuleEnvBulk + ExistingSuffix:       core.SeverityInfo,
+	RuleSensitiveFile + ExistingSuffix: core.SeverityLow,
+	RuleBase64Exec + ExistingSuffix:    core.SeverityLow,
+	RuleObfuscated + ExistingSuffix:    core.SeverityInfo,
 }
 
 type Config struct {
@@ -171,41 +185,50 @@ func openTarball(ctx context.Context, a core.Artifact) (io.ReadCloser, error) {
 	return nil, fmt.Errorf("%w: no npm tarball in artifact", core.ErrInvalid)
 }
 
-func analyzeFrom(open func() (io.ReadCloser, error), lim Limits) (*analysis, error) {
+func analyzeFrom(open func() (io.ReadCloser, error), lim Limits, base *analysis, record bool) (*analysis, error) {
 	rc, err := open()
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rc.Close() }()
-	return analyze(rc, lim)
+	return analyze(rc, lim, base, record)
 }
 
 func (s *Scanner) run(ctx context.Context, a core.Artifact) ([]core.Finding, error) {
-	cur, err := analyzeFrom(func() (io.ReadCloser, error) { return openTarball(ctx, a) }, s.cfg.Limits)
-	if err != nil {
-		return nil, err
-	}
 	var prev *analysis
 	var prevInfo *PreviousArtifact
+	var err error
 	if s.cfg.Previous != nil {
 		prevInfo, err = s.cfg.Previous.Previous(ctx, a)
 		if err != nil {
 			return nil, fmt.Errorf("previous version: %w", err)
 		}
 		if prevInfo != nil {
-			prev, err = analyzeFrom(func() (io.ReadCloser, error) { return prevInfo.Open(ctx) }, s.cfg.Limits)
+			prev, err = analyzeFrom(func() (io.ReadCloser, error) { return prevInfo.Open(ctx) }, s.cfg.Limits, nil, true)
+			// A collected baseline blob only loses the downgrade; everything is then reported as new.
+			if errors.Is(err, core.ErrNotFound) {
+				prev, err = nil, nil
+			}
 			if err != nil {
-				return nil, fmt.Errorf("previous version: %w", err)
+				return nil, fmt.Errorf("previous version %s: %w", prevInfo.Version.Name, err)
 			}
 		}
+	}
+	cur, err := analyzeFrom(func() (io.ReadCloser, error) { return openTarball(ctx, a) }, s.cfg.Limits, prev, false)
+	if err != nil {
+		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	prevName := ""
+	if prevInfo != nil {
+		prevName = prevInfo.Version.Name
+	}
 	var fs []core.Finding
 	fs = append(fs, s.unsafeFindings(cur)...)
-	fs = append(fs, s.scriptFindings(cur, prev)...)
-	fs = append(fs, s.capabilityFindings(cur, prev)...)
+	fs = append(fs, s.scriptFindings(cur, prev, prevName)...)
+	fs = append(fs, s.capabilityFindings(cur, prev != nil, prevName)...)
 	fs = append(fs, s.squatFindings(a.Version.Ref.Name)...)
 	meta, err := s.metaFindings(ctx, a, prevInfo)
 	if err != nil {
@@ -225,7 +248,7 @@ func (s *Scanner) unsafeFindings(cur *analysis) []core.Finding {
 	return fs
 }
 
-func (s *Scanner) scriptFindings(cur, prev *analysis) []core.Finding {
+func (s *Scanner) scriptFindings(cur, prev *analysis, prevName string) []core.Finding {
 	var fs []core.Finding
 	for _, k := range scriptKeys {
 		cmd, ok := cur.scripts[k]
@@ -236,11 +259,11 @@ func (s *Scanner) scriptFindings(cur, prev *analysis) []core.Finding {
 		if prev != nil {
 			switch old, had := prev.scripts[k]; {
 			case !had:
-				rule, desc = RuleInstallScriptNew, fmt.Sprintf("new %s script not in the previous version: %s", k, clip(cmd))
+				rule, desc = RuleInstallScriptNew, fmt.Sprintf("new in this version, not in %s: %s script: %s", prevName, k, clip(cmd))
 			case old != cmd:
-				rule, desc = RuleInstallScriptNew, fmt.Sprintf("%s script changed from the previous version: %s", k, clip(cmd))
+				rule, desc = RuleInstallScriptNew, fmt.Sprintf("new in this version, changed since %s: %s script: %s", prevName, k, clip(cmd))
 			default:
-				rule = RuleInstallScriptExisting
+				rule, desc = RuleInstallScriptExisting, fmt.Sprintf("present in %s: %s script: %s", prevName, k, clip(cmd))
 			}
 		}
 		fs = append(fs, core.Finding{
@@ -261,20 +284,19 @@ var capabilityTitle = []struct{ rule, title string }{
 	{RuleObfuscated, "Large high-entropy line outside dist"},
 }
 
-func (s *Scanner) capabilityFindings(cur, prev *analysis) []core.Finding {
+func (s *Scanner) capabilityFindings(cur *analysis, compared bool, prevName string) []core.Finding {
 	var fs []core.Finding
 	for _, c := range capabilityTitle {
-		hits := cur.signals[c.rule]
-		if len(hits) == 0 || (prev != nil && len(prev.signals[c.rule]) > 0) {
-			continue
-		}
-		desc := "present in this version"
-		if prev != nil {
-			desc = "newly added since the previous version"
-		}
-		for _, h := range hits {
+		for _, h := range cur.signals[c.rule] {
+			rule, desc := c.rule, "no previous approved version to compare against"
+			switch {
+			case h.Prior:
+				rule, desc = c.rule+ExistingSuffix, "present in "+prevName
+			case compared:
+				desc = "new in this version, not in " + prevName
+			}
 			fs = append(fs, core.Finding{
-				ID: "npm-" + c.rule, Severity: s.sev(c.rule), Title: c.title,
+				ID: "npm-" + rule, Severity: s.sev(rule), Title: c.title,
 				Description: desc, Location: fmt.Sprintf("%s:%d", h.File, h.Line),
 			})
 		}

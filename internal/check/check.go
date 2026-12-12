@@ -42,6 +42,9 @@ type Deps struct {
 	Setting func(key string) string
 	// Provenance is the integrity.Source of the scan worker; nil when not available.
 	Provenance any
+	// Previous is the scan worker's lookup of a package's previous approved version (npmheur.PreviousLoader);
+	// nil when not available.
+	Previous any
 	// Getenv reads the worker's own environment (external checks' env allow-list).
 	Getenv func(string) string
 }
