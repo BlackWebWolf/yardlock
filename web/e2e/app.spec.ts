@@ -11,6 +11,7 @@ test('log in, search, open a package page, log out', async ({ page }) => {
     'Packages',
     'Dashboards',
     'Audit',
+    'Reports',
     'Account',
   ])
   await expect(page.getByRole('link', { name: 'Approvals' })).toHaveAccessibleName(/^Approvals\s+\d+ waiting$/)
