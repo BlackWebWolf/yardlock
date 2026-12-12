@@ -128,7 +128,8 @@ history is intact.
 discovered → requested → quarantined (fetching, scanning) → approved | needs_review | rejected
 needs_review → approved | rejected
 approved → expired | revoked
-rejected, expired → requested (a new request starts a fresh scan and review)
+rejected, expired → requested (a new request starts a fresh scan and review; a rejected version whose verdicts are
+under 24 hours old, trusted and error-free is re-evaluated on those verdicts without a rescan)
 ```
 
 Only approved, unexpired, unrevoked versions appear in a feed's metadata or can be downloaded from it.

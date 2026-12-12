@@ -30,6 +30,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `command` binary exists (macOS) and failed with 401 elsewhere.
 - The vuln-db release artifact now includes the OSV Go database (only npm before), so the `osv` check can scan Go
   modules with the published database.
+- Scanning a multi-arch image whose platforms share a layer or config blob failed with `open
+  .../image/blobs/sha256/...: file exists` (`trivy`/`grype` = error, the version waited for a human). The index lists
+  the blobs of every child; staging now writes each blob once, through a temporary file and a rename.
+- A `400 invalid` API answer said only `invalid request`; the reason was in the gateway log alone. The body's
+  `message` now carries the validation reason (`invalid request: invalid repository name "node"`), and the CLI
+  prints it. Other errors keep their fixed messages.
+- `yardlock request Dockerfile` refused a `FROM <yardlock host>/<feed>/<image>@sha256:...` (the Yardlock host was
+  taken for an upstream registry), and `yardlock request pkg oci node 22-alpine` refused the short name. OCI names in
+  requests and parsed files are now mapped to the upstream name like a pull (`node` -> `docker.io/library/node`,
+  `<yardlock host>/<feed>/` dropped; the host is the public URL host, the request's host or the CLI's `--url` host).
+- A new request for a rejected version waited in the scan queue again: re-entering `requested` made its verdicts
+  stale. When the version's newest verdicts are trusted, error-free and under 24 hours old (`VerdictReuseWindow`),
+  policy now runs on them at once: a version rejected for a failing scan is rejected again immediately, a
+  human-rejected clean one goes straight back to review. Error or older verdicts are scanned again. Revoked versions
+  were already refused at once; approved versions were never rescanned.
+- A pull without credentials (a node pulling `docker.io/library/nginx` through a mirror, no default feed) got a bare
+  `401 authentication required`. The 401 and `WWW-Authenticate` challenge stay; `errors[0].message` of the
+  resource and of the token endpoint now names the `<host>/<feed>/<repository>` convention and that a token is needed
+  (`docker login`, `imagePullSecret`).
 
 ### Added
 

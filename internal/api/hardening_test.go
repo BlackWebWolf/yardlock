@@ -57,6 +57,30 @@ func TestErrorBodiesHideInternals(t *testing.T) {
 	}
 }
 
+func TestInvalidErrorsCarryTheReason(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err  error
+		want string
+	}{
+		"direct":  {fmt.Errorf("%w: invalid repository name %q", core.ErrInvalid, "node"), `invalid request: invalid repository name "node"`},
+		"wrapped": {fmt.Errorf("discover at db.internal: %w", fmt.Errorf("%w: invalid reference %q", core.ErrInvalid, "x y")), `invalid request: invalid reference "x y"`},
+		"bare":    {fmt.Errorf("upstream.internal: %w", core.ErrInvalid), "invalid request"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnvWith(t, Options{Catalog: brokenCatalog{newFakeCatalog(), tc.err}})
+			res := e.do(asUser(bob), "GET", "/requests/1", nil)
+			var out struct{ Code, Message string }
+			noErr(t, json.Unmarshal(res.body, &out), string(res.body))
+			if res.status != http.StatusBadRequest || out.Code != "invalid" || out.Message != tc.want {
+				t.Fatalf("%d %s", res.status, res.body)
+			}
+			if strings.Contains(string(res.body), ".internal") {
+				t.Fatalf("body leaks wrapper context: %s", res.body)
+			}
+		})
+	}
+}
+
 func TestDecideExpiryBounds(t *testing.T) {
 	f := newFixture(t)
 	r := f.create(t, []string{"prod"}, "1.0.0", "1.1.0")

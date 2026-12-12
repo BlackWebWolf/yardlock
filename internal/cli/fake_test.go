@@ -107,6 +107,10 @@ func (f *fakeCatalog) GetPackage(_ context.Context, ref core.PackageRef) (core.P
 	return core.Package{}, core.ErrNotFound
 }
 
+func (f *fakeCatalog) ResolveAlias(context.Context, core.ID, string) (core.Version, error) {
+	return core.Version{}, core.ErrNotFound
+}
+
 func (f *fakeCatalog) SearchPackages(_ context.Context, flt core.PackageFilter) ([]core.Package, string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

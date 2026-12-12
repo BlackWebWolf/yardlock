@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/BlackWebWolf/yardlock/internal/approval"
 	"github.com/BlackWebWolf/yardlock/internal/core"
+	"github.com/BlackWebWolf/yardlock/internal/lockfile"
 )
 
 type createBody struct {
@@ -88,6 +90,9 @@ func (a *API) createRequest(w http.ResponseWriter, r *http.Request) {
 			a.fail(w, r, badRequest(fmt.Sprintf("items[%d]: format, package and version are required", i)))
 			return
 		}
+		if it.Format == core.FormatOCI {
+			it.Package = lockfile.UpstreamImage(it.Package, a.ownHosts(r), feedSet(feeds))
+		}
 		v, err := a.resolve(r, core.VersionKey{Ref: core.PackageRef{Format: it.Format, Name: it.Package}, Version: it.Version})
 		if err != nil {
 			a.fail(w, r, err)
@@ -125,6 +130,22 @@ func (a *API) createRequest(w http.ResponseWriter, r *http.Request) {
 		a.notifyBreakGlass(r, created)
 	}
 	a.respondRequest(w, r, http.StatusCreated, created, false)
+}
+
+// ownHosts are the names under which clients reach this registry: the public URL host and the
+// request's Host, so an image already rewritten to Yardlock maps back to its upstream name.
+func (a *API) ownHosts(r *http.Request) []string {
+	hosts := []string{r.Host}
+	if u, err := url.Parse(a.publicURL); err == nil && u.Host != "" {
+		hosts = append(hosts, u.Host)
+	}
+	return hosts
+}
+
+func feedSet(feeds []core.Feed) func(string) bool {
+	return func(name string) bool {
+		return slices.ContainsFunc(feeds, func(f core.Feed) bool { return f.Name == name })
+	}
 }
 
 func utcPtr(t *time.Time) *time.Time {

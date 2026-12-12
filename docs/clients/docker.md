@@ -83,6 +83,13 @@ for the mirror host come from the CRI registry auth config, or use anonymous pul
 FROM yardlock.example.com/prod/golang:1.26-alpine@sha256:<digest> AS build
 ```
 
+Request the images of a Dockerfile with `yardlock request Dockerfile --feed prod --reason ...`. A `FROM` that already
+names Yardlock (`FROM ${REGISTRY}/${FEED}/node@sha256:...` with `REGISTRY` the Yardlock host) is mapped back to the
+upstream name with the rules above: the Yardlock host and the feed are dropped. The Yardlock host is the server's
+public URL host or the host the request was sent to (the CLI's `--url` host). A single image is requested with
+`yardlock request pkg oci node 22-alpine ...`: the name is mapped the same way (`docker.io/library/node`) and a tag is
+resolved to the digest it points to upstream; the approval is for that digest.
+
 Always pin by digest. Approval is per digest; tags are only aliases. When a tag is moved upstream to a new digest, the old approval does not follow it: resolving the tag in a feed only succeeds if the digest it points to is approved there, otherwise the manifest request returns 404 `MANIFEST_UNKNOWN` ("manifest not approved in this feed") with the request URL appended to `errors[0].message` (so `docker pull` and `crane` print it), in `errors[0].detail.request_url` and in `X-Yardlock-Request-URL`. Request the new digest, or keep pulling by the old digest. Tag listing (`/tags/list`) shows only tags whose digest is approved in the feed.
 
 ## Authentication
@@ -92,6 +99,12 @@ The registry uses the Docker token flow:
 1. An unauthenticated `GET /v2/` or resource request answers `401` with `WWW-Authenticate: Bearer realm="https://<host>/v2/token",service="yardlock"` (plus `scope="repository:<feed>/<repo>:pull"` on resources).
 2. The client calls `GET /v2/token` with HTTP Basic. The password is a `ylk_` API token or a CI job JWT; the username is ignored.
 3. Yardlock returns a signed bearer token valid for 5 minutes, scoped to pull on the requested repositories. The client sends it as `Authorization: Bearer ...`.
+
+A pull without credentials (a node or a Docker Hub mirror with no login for the Yardlock host, e.g.
+`docker.io/library/nginx` through a containerd mirror without a default feed) keeps the `401` and the challenge, and
+the body's `errors[0].message` names the convention: images are `<host>/<feed>/<repository>` and need a token
+(`docker login <host>`, or an `imagePullSecret` in Kubernetes). The token endpoint answers a request without
+credentials the same way (`anonymous pull is disabled`); wrong credentials still answer `invalid credentials`.
 
 `docker login` does this transparently; in CI pass the job JWT as the password (`docker login -u ci --password-stdin yardlock.example.com`). Push scopes are always refused (the registry is read-only). Anonymous pull is off by default and can be enabled in the server config.
 

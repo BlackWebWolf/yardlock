@@ -94,6 +94,40 @@ func TestDockerfile(t *testing.T) {
 	}
 }
 
+func TestUpstreamImage(t *testing.T) {
+	feeds := func(n string) bool { return n == "staging" || n == "prod" }
+	own := []string{"yardlock.localhost:8443", ""}
+	for in, want := range map[string]string{
+		"node":                                 "docker.io/library/node",
+		"bitnami/redis":                        "docker.io/bitnami/redis",
+		"docker.io/library/node":               "docker.io/library/node",
+		"ghcr.io/kyverno/kyverno":              "ghcr.io/kyverno/kyverno",
+		"yardlock.localhost:8443/staging/node": "docker.io/library/node",
+		"Yardlock.Localhost:8443/prod/ghcr.io/org/app": "ghcr.io/org/app",
+		"yardlock.localhost:8443/staging/library/node": "docker.io/library/node",
+		"yardlock.localhost:8443/bitnami/redis":        "docker.io/bitnami/redis",
+		"yardlock.localhost/staging/node":              "yardlock.localhost/staging/node",
+		"bad name":                                     "bad name",
+	} {
+		if got := UpstreamImage(in, own, feeds); got != want {
+			t.Errorf("UpstreamImage(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := UpstreamImage("yardlock.localhost:8443/bitnami/redis", own, nil); got != "docker.io/library/redis" {
+		t.Errorf("nil isFeed strips the first element: %q", got)
+	}
+
+	df := "ARG REGISTRY=yardlock.localhost:8443\nARG FEED=staging\n" +
+		"FROM ${REGISTRY}/${FEED}/node@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef AS build\n" +
+		"FROM ${REGISTRY}/${FEED}/docker.io/library/node@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n"
+	items, _, err := Parse("Dockerfile", strings.NewReader(df))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkKeys(t, StripOwnRegistry(items, own, feeds),
+		"oci:docker.io/library/node@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+}
+
 func TestCompose(t *testing.T) {
 	items, warns := parseFixture(t, "docker-compose.yml")
 	checkKeys(t, items,

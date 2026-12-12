@@ -94,6 +94,40 @@ func canonicalImage(name string) (string, bool) {
 	return host + "/" + strings.Join(parts, "/"), true
 }
 
+// UpstreamImage maps an image name to its upstream catalog name. Docker Hub short names are expanded
+// ("node" -> "docker.io/library/node"), and a name pulled through Yardlock itself loses the Yardlock host
+// and, when isFeed accepts the next element (nil accepts any), the feed: "<own host>/<feed>/<repository>".
+// A name that does not parse is returned unchanged for the server to refuse.
+func UpstreamImage(name string, ownHosts []string, isFeed func(string) bool) string {
+	n := strings.ToLower(strings.TrimSpace(name))
+	for _, h := range ownHosts {
+		h = strings.ToLower(h)
+		rest, ok := strings.CutPrefix(n, h+"/")
+		if h == "" || !ok {
+			continue
+		}
+		if feed, repo, ok := strings.Cut(rest, "/"); ok && (isFeed == nil || isFeed(feed)) {
+			rest = repo
+		}
+		n = rest
+		break
+	}
+	if canon, ok := canonicalImage(n); ok {
+		return canon
+	}
+	return name
+}
+
+// StripOwnRegistry applies UpstreamImage to the OCI items.
+func StripOwnRegistry(items []Item, ownHosts []string, isFeed func(string) bool) []Item {
+	for i := range items {
+		if items[i].Format == core.FormatOCI {
+			items[i].Package = UpstreamImage(items[i].Package, ownHosts, isFeed)
+		}
+	}
+	return dedupe(items)
+}
+
 func logicalLines(data []byte) []string {
 	var out []string
 	var cur strings.Builder

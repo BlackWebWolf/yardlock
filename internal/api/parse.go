@@ -7,7 +7,9 @@ import (
 	"mime"
 	"mime/multipart"
 	"net/http"
+	"slices"
 
+	"github.com/BlackWebWolf/yardlock/internal/core"
 	"github.com/BlackWebWolf/yardlock/internal/lockfile"
 )
 
@@ -53,6 +55,14 @@ func (a *API) parseLockfile(w http.ResponseWriter, r *http.Request) {
 		}
 		a.fail(w, r, err)
 		return
+	}
+	if slices.ContainsFunc(items, func(it lockfile.Item) bool { return it.Format == core.FormatOCI }) {
+		feeds, err := a.cat.ListFeeds(r.Context())
+		if err != nil {
+			a.fail(w, r, err)
+			return
+		}
+		items = lockfile.StripOwnRegistry(items, a.ownHosts(r), feedSet(feeds))
 	}
 	out := make([]map[string]any, 0, len(items))
 	for _, it := range items {

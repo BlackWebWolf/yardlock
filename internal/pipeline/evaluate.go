@@ -61,8 +61,12 @@ func (p *Pipeline) HandleEvaluate(ctx context.Context, j core.Job) error {
 	} else {
 		verdicts = core.LatestVerdicts(scans)
 	}
-	verdicts = core.TrustedVerdicts(verdicts, v, p.cfg.VerifyScan)
+	return p.evaluate(ctx, req, item, v, core.TrustedVerdicts(verdicts, v, p.cfg.VerifyScan))
+}
 
+// evaluate runs policy over trusted verdicts for every feed of the request and applies the outcome.
+func (p *Pipeline) evaluate(ctx context.Context, req core.Request, item core.RequestItem, v core.Version, verdicts []core.ScanVerdict) error {
+	st := p.cfg.Store
 	now := p.now()
 	feeds := make([]core.Feed, 0, len(req.Feeds))
 	approved := make(map[string][]core.Version, len(req.Feeds))

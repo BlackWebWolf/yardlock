@@ -6,7 +6,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -53,6 +55,10 @@ func runRequest(ctx context.Context, r *runner, pos []string) error {
 		}
 	default:
 		return usagef("expected <file> or pkg <format> <name> <version>")
+	}
+	items, err := r.upstreamImages(ctx, items)
+	if err != nil {
+		return err
 	}
 	var created []request
 	var raws []any
@@ -129,6 +135,34 @@ func (r *runner) waitRequests(ctx context.Context, created []request, raws []any
 		}
 	}
 	return nil
+}
+
+// upstreamImages maps OCI names to their upstream names: Docker Hub short names are expanded, and a
+// name already rewritten to this server (<--url host>/<feed>/<repository>) loses the host and the feed.
+func (r *runner) upstreamImages(ctx context.Context, items []lockfile.Item) ([]lockfile.Item, error) {
+	var hosts []string
+	if u, err := url.Parse(r.o.url); err == nil && u.Host != "" {
+		hosts = []string{u.Host}
+	}
+	var isFeed func(string) bool
+	if len(hosts) > 0 && slices.ContainsFunc(items, func(it lockfile.Item) bool {
+		return it.Format == core.FormatOCI && strings.HasPrefix(strings.ToLower(it.Package), strings.ToLower(hosts[0])+"/")
+	}) {
+		feeds, _, err := fetch[struct {
+			Items []struct {
+				Name string `json:"name"`
+			} `json:"items"`
+		}](ctx, r, "GET", "/feeds", nil, nil)
+		if err != nil {
+			return nil, err
+		}
+		names := map[string]bool{}
+		for _, f := range feeds.Items {
+			names[f.Name] = true
+		}
+		isFeed = func(name string) bool { return names[name] }
+	}
+	return lockfile.StripOwnRegistry(items, hosts, isFeed), nil
 }
 
 var statusSpec = spec{
