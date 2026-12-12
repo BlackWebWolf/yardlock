@@ -65,6 +65,7 @@ Create these in the release namespace before `helm install` (names are the defau
 | Secret `yardlock-audit-db` | `dsn` | DSN of `yardlock_audit` |
 | Secret `yardlock-session` | `key` (+ optional `previous`) | base64, at least 32 random bytes |
 | Secret `yardlock-oci` | `token-key` | base64, at least 32 random bytes |
+| Secret `yardlock-terraform-module` | `url-key` | base64, at least 32 random bytes (signs module archive URLs; format `terraform-module`) |
 | Secret `yardlock-scan-signing-key` | `key` | Ed25519 seed, hex (public key in `config.scan.trustedKeys`) |
 | Secret `yardlock-audit-anchor-key` | `key` | Ed25519 seed, hex (public key in `config.auditAnchor.trustedKeys`) |
 | Secret `yardlock-oidc` | `client-secret` | OIDC client secret of the default provider |
@@ -95,7 +96,7 @@ origin. Options:
 - a cloud load balancer that ends TLS (AWS ALB with an ACM certificate, [eks.md](eks.md)); leave `tls: []`;
 - a private-only entry: an internal load balancer reached over VPN, the Tailscale Kubernetes operator, or a
   tunnel (Cloudflare Tunnel + Access). Package clients (npm, terraform, docker) cannot pass an interactive
-  login, so exempt the package paths (`/v2/*`, `/<feed>/npm/*`, `/<feed>/terraform/*`, `/<feed>/raw/*`) from
+  login, so exempt the package paths (`/v2/*`, `/<feed>/npm/*`, `/<feed>/terraform/*`, `/<feed>/terraform-module/*`, `/<feed>/raw/*`) from
   any SSO-in-front layer; they authenticate with Yardlock tokens.
 
 Set `config.trustedProxies` to the addresses of the proxy/load balancer whose `X-Forwarded-For` is trusted.

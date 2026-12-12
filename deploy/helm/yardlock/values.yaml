@@ -34,7 +34,7 @@ config:
   shutdownTimeout: 30s
   publicUrl: ""           # required: external origin, e.g. https://yardlock.example.com
   webDir: /usr/local/share/yardlock/web
-  formats: [terraform, npm, oci, raw]
+  formats: [terraform, npm, oci, raw, terraform-module]
   blobBackend: s3         # s3 or fs; fs only for single-replica test installs
   s3:
     bucket: ""            # one bucket holds approved/ and quarantine/; the scan worker's IAM role reads quarantine/ only
@@ -90,6 +90,11 @@ config:
   terraform:
     hostname: registry.terraform.io
     upstream: https://registry.terraform.io
+  terraformModule:
+    # Module registry (or https://registry.opentofu.org). Archives come from where it points: GitHub sources from
+    # codeload.github.com, others from their https archive hosts; networkPolicy.upstreamRegistryCIDRs must reach them.
+    upstream: https://registry.terraform.io
+    defaultFeed: ""       # feed advertised at /.well-known/terraform.json for sources naming the gateway host
   npm:
     upstream: https://registry.npmjs.org
     allowUnsigned: false
@@ -166,6 +171,7 @@ secrets:
   sessionKey:          {name: yardlock-session, key: key}          # base64, >= 32 bytes
   sessionKeysPrevious: {name: yardlock-session, key: previous}     # optional, comma-separated
   ociTokenKey:         {name: yardlock-oci, key: token-key}        # base64, >= 32 bytes; required unless config.oci.anonymousPull
+  terraformModuleUrlKey: {name: yardlock-terraform-module, key: url-key} # base64, >= 32 bytes; signs module archive URLs (terraform-module format)
   apiTokens:           {name: "", key: tokens.json}                # optional: hashed static API tokens
   notifySinks:         {name: "", key: sinks.json}                 # optional: Slack/webhook sinks incl. secrets
   scanSigningKey:      {name: yardlock-scan-signing-key, key: key} # hex Ed25519 seed, an env var on the scan worker only
@@ -331,7 +337,7 @@ networkPolicy:
     namespaceLabels: {kubernetes.io/metadata.name: monitoring}
   postgresCIDRs: []
   s3CIDRs: []            # VPC endpoint prefix-list ranges or MinIO
-  upstreamRegistryCIDRs: [] # gateway and jobs: npm/OCI/Terraform upstreams (use 0.0.0.0/0 only knowingly)
+  upstreamRegistryCIDRs: [] # gateway and jobs: npm/OCI/Terraform upstreams, module archive hosts incl. codeload.github.com (use 0.0.0.0/0 only knowingly)
   # Excluded from a 0.0.0.0/0 upstream entry, so "the internet" does not include the cluster, the VPC or the
   # metadata endpoint. List an internal mirror's CIDR in upstreamRegistryCIDRs to reach it. IPv6 (::/0) gets no
   # exclusions.

@@ -19,9 +19,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   the web form or an agent. Before, such a request failed with a 404.
 - Configured raw tools are listed in the catalog at gateway start, so search, the UI and agents find them before
   the first download.
+- Terraform/OpenTofu modules (format `terraform-module`) over the module registry protocol: only approved
+  versions are listed, archives are pinned and served from Yardlock, GitHub sources are fetched as codeload tarballs
+  with the commit recorded, and a re-tagged upstream source is reported but never served. See
+  `docs/clients/terraform.md`. Migration 0019.
 
 ### Changed
 
+- Policies must list `terraform-module` in `required_scanners` (e.g. `terraform-module: [integrity]`); a policy
+  without it fails to load. Remove `terraform-module` from `YARDLOCK_FORMATS` to not serve modules.
+- Helm: `config.formats` includes `terraform-module` by default, and the gateway then reads the Secret
+  `secrets.terraformModuleUrlKey` (default `yardlock-terraform-module`, key `url-key`). Create it before upgrading, or
+  drop the format from `config.formats`.
 - The local stack configures `jq` as an example raw tool, and the tools file is now documented in
   `docs/clients/raw.md`.
 
