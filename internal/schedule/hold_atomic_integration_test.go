@@ -14,7 +14,7 @@ import (
 
 func (e *env) promote(v core.Version) {
 	e.t.Helper()
-	p := &approval.Promoter{Store: e.cat}
+	p := &approval.Promoter{Store: e.cat, Blobs: e.blobs}
 	e.check(p.Handle(ctx, core.Job{Kind: core.JobPromote, VersionID: v.ID}))
 }
 
@@ -22,8 +22,7 @@ func (e *env) held(feed string) (core.Version, core.RequestItem, core.Job) {
 	e.t.Helper()
 	v, item := e.quarantined(t0, feed)
 	hold := t0.Add(7 * 24 * time.Hour)
-	e.check(e.cat.SaveScan(ctx, v.ID, core.ScanVerdict{VersionID: v.ID, Scanner: "osv", Status: core.VerdictPass,
-		StartedAt: e.now, FinishedAt: e.now}))
+	e.saveSigned(v, core.ScanVerdict{Scanner: "osv", Status: core.VerdictPass, StartedAt: e.now, FinishedAt: e.now})
 	e.check(e.cat.SetItemOutcome(ctx, item.ID, core.Outcome{Kind: core.OutcomeHold, Until: &hold}))
 	e.now = hold
 	return v, item, core.Job{Kind: core.JobRecheckHold, RequestItemID: item.ID, VersionID: v.ID}

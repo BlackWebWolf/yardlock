@@ -42,7 +42,7 @@ func (s *Scheduler) HandleHold(ctx context.Context, j core.Job) error {
 	if err != nil {
 		return err
 	}
-	latest := core.FreshVerdicts(scans, v)
+	latest := core.TrustedVerdicts(core.FreshVerdicts(scans, v), v, s.VerifyScan)
 	feeds := make([]core.Feed, 0, len(req.Feeds))
 	approved := make(map[string][]core.Version, len(req.Feeds))
 	for _, name := range req.Feeds {

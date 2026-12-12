@@ -2,6 +2,7 @@ package schedule
 
 import (
 	"context"
+	"crypto/ed25519"
 	"fmt"
 	"testing"
 	"time"
@@ -10,9 +11,26 @@ import (
 
 	"github.com/BlackWebWolf/yardlock/internal/core"
 	"github.com/BlackWebWolf/yardlock/internal/queue"
+	"github.com/BlackWebWolf/yardlock/internal/scan"
 )
 
-var t0 = time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+var (
+	t0      = time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	scanKey = ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+)
+
+func verifyScan(v core.ScanVerdict) bool {
+	return scan.VerifyVerdict(scanKey.Public().(ed25519.PublicKey), v) == nil
+}
+
+// signed binds sv to version 1 of holdSetup and signs it with the trusted scan key.
+func signed(sv core.ScanVerdict) core.ScanVerdict {
+	sv, err := scan.SignVerdict(scanKey, 1, "", sv, t0)
+	if err != nil {
+		panic(err)
+	}
+	return sv
+}
 
 type fakeCatalog struct {
 	core.Catalog
@@ -136,7 +154,7 @@ func holdSetup() (*Scheduler, *fakeCatalog, *fakeQueue, *time.Time) {
 		versions: map[core.ID]core.Version{1: {ID: 1, State: core.StateQuarantined, UpstreamPublishedAt: &pub}},
 	}
 	q := &fakeQueue{}
-	s := &Scheduler{Catalog: cat, Policy: ageGate{}, Queue: q, Now: func() time.Time { return now },
+	s := &Scheduler{Catalog: cat, Policy: ageGate{}, Queue: q, Now: func() time.Time { return now }, VerifyScan: verifyScan,
 		Store: fakeStore{req: core.Request{ID: 1, Feeds: []string{"prod"}, Items: []core.RequestItem{{ID: 5, RequestID: 1, VersionID: 1, Status: core.ItemPending}}}}}
 	return s, cat, q, &now
 }
@@ -181,7 +199,7 @@ func TestHoldReschedulesWhileYoung(t *testing.T) {
 
 func TestHoldApprovesWhenOldEnough(t *testing.T) {
 	s, cat, _, now := holdSetup()
-	cat.scans = map[core.ID][]core.ScanVerdict{1: {{Scanner: "osv", Status: core.VerdictPass}}}
+	cat.scans = map[core.ID][]core.ScanVerdict{1: {signed(core.ScanVerdict{Scanner: "osv", Status: core.VerdictPass})}}
 	*now = t0.Add(7 * 24 * time.Hour)
 	job := core.Job{Kind: core.JobRecheckHold, RequestItemID: 5}
 	if err := s.HandleHold(context.Background(), job); err != nil {
@@ -216,8 +234,8 @@ func TestHoldUsesLatestVerdictPerScanner(t *testing.T) {
 	s, cat, _, now := holdSetup()
 	s.Policy = rejectOnFail{}
 	cat.scans = map[core.ID][]core.ScanVerdict{1: {
-		{Scanner: "osv", Status: core.VerdictFail, FinishedAt: t0.Add(time.Hour)},
-		{Scanner: "osv", Status: core.VerdictPass, FinishedAt: t0.Add(2 * time.Hour)},
+		signed(core.ScanVerdict{Scanner: "osv", Status: core.VerdictFail, FinishedAt: t0.Add(time.Hour)}),
+		signed(core.ScanVerdict{Scanner: "osv", Status: core.VerdictPass, FinishedAt: t0.Add(2 * time.Hour)}),
 	}}
 	*now = t0.Add(7 * 24 * time.Hour)
 	if err := s.HandleHold(context.Background(), core.Job{Kind: core.JobRecheckHold, RequestItemID: 5}); err != nil {
@@ -225,6 +243,43 @@ func TestHoldUsesLatestVerdictPerScanner(t *testing.T) {
 	}
 	if len(cat.decided) != 1 || cat.decided[0].Kind != core.DecisionApprove {
 		t.Fatalf("decided = %+v", cat.decided)
+	}
+}
+
+func TestHoldIgnoresUnsignedVerdicts(t *testing.T) {
+	forged := signed(core.ScanVerdict{Scanner: "osv", Status: core.VerdictPass, FinishedAt: t0.Add(2 * time.Hour)})
+	forged.Signature[0] ^= 0xff
+	other := signed(core.ScanVerdict{Scanner: "osv", Status: core.VerdictPass, FinishedAt: t0.Add(2 * time.Hour)})
+	other.VersionID = 2
+	for _, tc := range []struct {
+		name    string
+		newer   core.ScanVerdict
+		approve bool
+	}{
+		{"unsigned", core.ScanVerdict{Scanner: "osv", Status: core.VerdictPass, VersionID: 1, FinishedAt: t0.Add(2 * time.Hour)}, false},
+		{"forged", forged, false},
+		{"other version", other, false},
+		{"signed", signed(core.ScanVerdict{Scanner: "osv", Status: core.VerdictPass, FinishedAt: t0.Add(2 * time.Hour)}), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, cat, _, now := holdSetup()
+			s.Policy = rejectOnFail{}
+			cat.scans = map[core.ID][]core.ScanVerdict{1: {
+				signed(core.ScanVerdict{Scanner: "osv", Status: core.VerdictWarn, FinishedAt: t0.Add(time.Hour)}),
+				tc.newer,
+			}}
+			*now = t0.Add(7 * 24 * time.Hour)
+			if err := s.HandleHold(context.Background(), core.Job{Kind: core.JobRecheckHold, RequestItemID: 5}); err != nil {
+				t.Fatal(err)
+			}
+			approved := len(cat.decided) == 1 && cat.decided[0].Kind == core.DecisionApprove
+			if approved != tc.approve {
+				t.Fatalf("approved = %v, want %v (decided %+v)", approved, tc.approve, cat.decided)
+			}
+			if !tc.approve && cat.versions[1].State != core.StateNeedsReview {
+				t.Fatalf("state = %s, want needs_review", cat.versions[1].State)
+			}
+		})
 	}
 }
 

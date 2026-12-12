@@ -14,21 +14,6 @@ import (
 
 const minHold = time.Minute
 
-// checked downgrades verdicts that are unsigned, badly signed, or bound to another digest to error (ADR 0006).
-func (p *Pipeline) checked(scans []core.ScanVerdict, v core.Version) []core.ScanVerdict {
-	out := make([]core.ScanVerdict, len(scans))
-	for i, s := range scans {
-		out[i] = s
-		switch {
-		case p.cfg.VerifyScan == nil || !p.cfg.VerifyScan(s):
-			out[i].Status, out[i].Summary = core.VerdictError, "verdict signature not verified"
-		case s.Digest != v.Digest || s.VersionID != v.ID:
-			out[i].Status, out[i].Summary = core.VerdictError, "verdict is bound to another digest"
-		}
-	}
-	return out
-}
-
 // HandleEvaluate runs policy for one request item and applies the outcome.
 func (p *Pipeline) HandleEvaluate(ctx context.Context, j core.Job) error {
 	if j.Kind != core.JobEvaluate {
@@ -76,7 +61,7 @@ func (p *Pipeline) HandleEvaluate(ctx context.Context, j core.Job) error {
 	} else {
 		verdicts = core.LatestVerdicts(scans)
 	}
-	verdicts = p.checked(verdicts, v)
+	verdicts = core.TrustedVerdicts(verdicts, v, p.cfg.VerifyScan)
 
 	now := p.now()
 	feeds := make([]core.Feed, 0, len(req.Feeds))
