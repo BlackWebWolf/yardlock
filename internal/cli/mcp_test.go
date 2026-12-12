@@ -78,7 +78,7 @@ func TestMCPHandshakeAndTools(t *testing.T) {
 	for _, x := range res[2]["result"].(map[string]any)["tools"].([]any) {
 		names = append(names, x.(map[string]any)["name"].(string))
 	}
-	if strings.Join(names, ",") != "check_version,list_approved_versions,check_lockfile,get_request,request_versions" {
+	if strings.Join(names, ",") != "check_version,search_packages,list_approved_versions,check_lockfile,get_request,request_versions" {
 		t.Fatalf("tools: %v", names)
 	}
 	for _, n := range names {
@@ -196,4 +196,51 @@ func TestMCPNeedsToken(t *testing.T) {
 		}
 	}
 	t.Fatal("no mcp command")
+}
+
+func TestMCPAllFormats(t *testing.T) {
+	h := newHarness(t)
+	for _, p := range []struct {
+		f    core.Format
+		name string
+	}{{core.FormatNPM, "lodash"}, {core.FormatTerraform, "hashicorp/aws"}, {core.FormatOCI, "docker.io/library/alpine"}, {core.FormatRaw, "kubernetes/kubectl"}} {
+		id := h.cat.add(p.f, p.name, "1.0.0", core.StateApproved)
+		h.cat.approvals[id] = []core.FeedApproval{{FeedID: 3, FeedName: "prod", VersionID: id, ApprovedAt: t0}}
+	}
+	res := h.mcpSession("alice", []string{"--feed", "prod"},
+		call(1, "search_packages", map[string]any{}),
+		call(2, "search_packages", map[string]any{"query": "kube", "format": "raw"}),
+		call(3, "search_packages", map[string]any{"format": "pypi"}),
+		call(4, "check_version", map[string]any{"format": "terraform", "name": "hashicorp/aws", "version": "1.0.0"}),
+		call(5, "check_version", map[string]any{"format": "oci", "name": "docker.io/library/alpine", "version": "1.0.0"}),
+		call(6, "check_version", map[string]any{"format": "raw", "name": "kubernetes/kubectl", "version": "1.0.0"}),
+		call(7, "list_approved_versions", map[string]any{"format": "raw", "name": "kubernetes/kubectl"}),
+		call(8, "request_versions", map[string]any{"items": []any{
+			map[string]any{"format": "terraform", "name": "hashicorp/aws", "version": "1.0.0"},
+			map[string]any{"format": "raw", "name": "kubernetes/kubectl", "version": "1.0.0"},
+		}, "reason": "provider and kubectl for the deploy pipeline", "feeds": []any{"staging"}}),
+	)
+	sc, _ := toolResult(t, res[1])
+	if n := len(sc["packages"].([]any)); n != 4 {
+		t.Fatalf("all formats: %v", sc)
+	}
+	sc, _ = toolResult(t, res[2])
+	if ps := sc["packages"].([]any); len(ps) != 1 || ps[0].(map[string]any)["name"] != "kubernetes/kubectl" {
+		t.Fatalf("raw search: %v", sc)
+	}
+	if _, isErr := toolResult(t, res[3]); !isErr {
+		t.Fatal("unknown format accepted")
+	}
+	for _, id := range []int{4, 5, 6} {
+		if sc, isErr := toolResult(t, res[id]); isErr || sc["installable"] != true {
+			t.Fatalf("check %d: %v", id, sc)
+		}
+	}
+	sc, _ = toolResult(t, res[7])
+	if len(sc["approved_versions"].([]any)) != 1 {
+		t.Fatalf("raw approved: %v", sc)
+	}
+	if sc, isErr := toolResult(t, res[8]); isErr || len(sc["items"].([]any)) != 2 {
+		t.Fatalf("mixed request: %v %v", sc, isErr)
+	}
 }

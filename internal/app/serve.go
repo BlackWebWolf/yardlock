@@ -104,6 +104,9 @@ func (g *Gateway) build(ctx context.Context, o GatewayOptions) error {
 	if g.Adapters, err = g.buildAdapters(reg, ociAuth); err != nil {
 		return err
 	}
+	if err := g.registerPackages(ctx); err != nil {
+		return err
+	}
 	trusted, err := trustedKeys(cfg.ScanTrustedKeys)
 	if err != nil {
 		return err
@@ -212,6 +215,26 @@ func (g *Gateway) approverGroups(ctx context.Context) (map[string][]string, erro
 		}
 	}
 	return out, nil
+}
+
+type registerer interface {
+	Register(ctx context.Context) error
+}
+
+// registerPackages lets adapters with a configured package list (raw tools) record it, so the catalog lists
+// them before any version is downloaded.
+func (g *Gateway) registerPackages(ctx context.Context) error {
+	for _, ad := range g.Adapters {
+		if fm, ok := ad.(*feedModeAdapter); ok {
+			ad = fm.FormatAdapter
+		}
+		if r, ok := ad.(registerer); ok {
+			if err := r.Register(ctx); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 type discoverer interface {

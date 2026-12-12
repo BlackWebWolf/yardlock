@@ -25,6 +25,7 @@ x-app-env: &app-env
   YARDLOCK_POLICY_FILE: /etc/yardlock/policy.yaml
   YARDLOCK_FEEDS_FILE: /etc/yardlock/feeds.yaml
   YARDLOCK_NPM_KEYS_FILE: /etc/yardlock/npm-keys.json
+  YARDLOCK_RAW_ARTIFACTS_FILE: /etc/yardlock/raw-artifacts.json
   YARDLOCK_REVOKER_GROUPS: revokers
 
 services:
@@ -148,6 +149,7 @@ services:
       - {type: bind, source: "${YARDLOCK_LOCAL_POLICY:-../../examples/policy/standard.yaml}", target: /etc/yardlock/policy.yaml, read_only: true}
       - {type: bind, source: ./feeds.yaml, target: /etc/yardlock/feeds.yaml, read_only: true}
       - {type: bind, source: ./npm-keys.json, target: /etc/yardlock/npm-keys.json, read_only: true}
+      - {type: bind, source: ./raw-artifacts.json, target: /etc/yardlock/raw-artifacts.json, read_only: true}
       - {type: bind, source: "${YARDLOCK_LOCAL_STATE_DIR:-./.state}/auth", target: /etc/yardlock/auth, read_only: true, bind: {create_host_path: true}}
       - {type: volume, source: secrets, target: /run/yardlock-ca, read_only: true, volume: {subpath: ca}}
       - {type: volume, source: secrets, target: /run/secrets/yardlock, read_only: true, volume: {subpath: gateway}}
@@ -174,6 +176,7 @@ services:
       - {type: bind, source: "${YARDLOCK_LOCAL_POLICY:-../../examples/policy/standard.yaml}", target: /etc/yardlock/policy.yaml, read_only: true}
       - {type: bind, source: ./feeds.yaml, target: /etc/yardlock/feeds.yaml, read_only: true}
       - {type: bind, source: ./npm-keys.json, target: /etc/yardlock/npm-keys.json, read_only: true}
+      - {type: bind, source: ./raw-artifacts.json, target: /etc/yardlock/raw-artifacts.json, read_only: true}
       - {type: volume, source: secrets, target: /run/yardlock-ca, read_only: true, volume: {subpath: ca}}
       - {type: volume, source: secrets, target: /run/secrets/yardlock, read_only: true, volume: {subpath: jobs}}
       - {type: volume, source: jobs_tmp, target: /tmp}

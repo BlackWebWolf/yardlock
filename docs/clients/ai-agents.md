@@ -19,11 +19,17 @@ requests show you as the requester, and everything is in the audit log.
 
 | Tool | What it does | Writes |
 |---|---|---|
+| `search_packages` | Packages in the catalog of every format by name: npm, Terraform providers, OCI images, raw tools | no |
 | `check_version` | Whether a version may be installed from a feed: approved, pending (with the request link), requestable, rejected, expired or revoked | no |
 | `list_approved_versions` | Versions of a package installable from a feed now | no |
 | `check_lockfile` | Every entry of a lockfile or manifest (`package-lock.json`, `.terraform.lock.hcl`, Dockerfile, Kubernetes YAML) as approved, pending or missing | no |
 | `get_request` | Status of a request, per item, with the reasons | no |
 | `request_versions` | Files one request (up to 500 versions, one or more feeds) with a reason | yes |
+
+All four formats work the same way. A version no client has fetched yet can still be checked and requested:
+Yardlock confirms it exists upstream (npm packument, Terraform registry, OCI manifest, raw publisher checksum)
+and only then files it. Raw tools are the one limit: only the tools the operator configured can be requested,
+and `search_packages` with format `raw` lists them.
 
 There is no tool to approve, reject, promote or revoke, and there will not be one: agents are requesters.
 A person, or the policy, decides. Even an agent running with an approver's token could not approve its own

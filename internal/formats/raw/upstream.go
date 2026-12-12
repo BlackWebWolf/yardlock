@@ -183,3 +183,74 @@ func (a *Adapter) small(ctx context.Context, u string) ([]byte, error) {
 func (a *Adapter) FilterMetadata(_ context.Context, _ string, _ core.PackageRef, raw []byte, _ []core.Version) ([]byte, error) {
 	return raw, nil
 }
+
+// Register records every configured tool as a package, so the catalog (search, the web UI, agents) lists what
+// can be requested before anyone has downloaded a version. It records no version and approves nothing.
+func (a *Adapter) Register(ctx context.Context) error {
+	for _, art := range a.artifacts {
+		ref := core.PackageRef{Format: core.FormatRaw, Name: art.Package}
+		if _, err := a.deps.Catalog.UpsertPackage(ctx, ref, art.URL); err != nil {
+			return fmt.Errorf("register raw %s: %w", art.Package, err)
+		}
+	}
+	return nil
+}
+
+// Discover records k in the catalog when the publisher has it, so a version nobody has downloaded can be
+// requested. Raw tools have no version list: the checksum file (or, without one, the artifact URL) of the
+// primary platform must answer 200. Nothing is pinned here; the fetch job does that with the publisher checks.
+func (a *Adapter) Discover(ctx context.Context, k core.VersionKey) (core.Version, error) {
+	if !versionRe.MatchString(k.Version) {
+		return core.Version{}, fmt.Errorf("%w: raw version %q", core.ErrInvalid, k.Version)
+	}
+	art, ok := a.artifacts[k.Ref.Name]
+	if !ok {
+		return core.Version{}, fmt.Errorf("%w: raw package %s is not configured", core.ErrNotFound, k.Ref.Name)
+	}
+	p, err := primaryPlatform(art, k.Version)
+	if err != nil {
+		return core.Version{}, err
+	}
+	if err := a.exists(ctx, art, k.Version, p); err != nil {
+		return core.Version{}, err
+	}
+	if _, err := a.deps.Catalog.UpsertPackage(ctx, k.Ref, art.URL); err != nil {
+		return core.Version{}, err
+	}
+	if _, err := a.deps.Catalog.DiscoverVersion(ctx, core.Version{Ref: k.Ref, Name: k.Version}); err != nil {
+		return core.Version{}, err
+	}
+	return a.deps.Catalog.GetVersion(ctx, k)
+}
+
+// exists answers ErrNotFound when the publisher does not serve version; a checksum file must also list the file.
+func (a *Adapter) exists(ctx context.Context, art *Artifact, version string, p Platform) error {
+	u := expand(art.URL, version, p)
+	if art.Checksum != "" {
+		sums, err := a.small(ctx, expand(art.Checksum, version, p))
+		if err != nil {
+			return fmt.Errorf("%w: %s %s is not published (%v)", core.ErrNotFound, art.Package, version, err)
+		}
+		name, err := fileName(u)
+		if err != nil {
+			return err
+		}
+		if _, err := ChecksumFor(sums, name); err != nil {
+			return fmt.Errorf("%w: %s %s: %v", core.ErrNotFound, art.Package, version, err)
+		}
+		return nil
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, u, nil)
+	if err != nil {
+		return fmt.Errorf("%w: %v", core.ErrInvalid, err)
+	}
+	resp, err := a.cfg.HTTP.Do(req)
+	if err != nil {
+		return fmt.Errorf("%w: %v", core.ErrUpstream, err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("%w: %s %s is not published (HEAD %s: %s)", core.ErrNotFound, art.Package, version, u, resp.Status)
+	}
+	return nil
+}
