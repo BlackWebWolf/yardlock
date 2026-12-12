@@ -27,9 +27,10 @@ jobs:
       contents: read
       packages: write
       id-token: write
-    env:
-      IMAGE: ${{ format('ghcr.io/{0}-vuln-db', github.repository) }}
     steps:
+      # OCI repository names must be lowercase; github.repository keeps the owner's case.
+      - name: Image name
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}-vuln-db" >> "$GITHUB_ENV"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
@@ -54,7 +55,8 @@ jobs:
           [[ "$tdb" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "bad trivy-db digest: $tdb" >&2; exit 1; }
           trivy image --download-db-only --quiet --disable-telemetry --cache-dir "$root/trivy" \
             --db-repository "ghcr.io/aquasecurity/trivy-db@${tdb}"
-          printf '{"name":"yardlock-db-refresh","version":"0.0.0","lockfileVersion":3,"requires":true,"packages":{"":{"name":"yardlock-db-refresh","version":"0.0.0"}}}\n' > "$RUNNER_TEMP/stub/package-lock.json"
+          # One npm package, as in `yardlock vuln-db update`: with none, osv-scanner exits 128 and downloads nothing.
+          printf '{"name":"yardlock-self","lockfileVersion":3,"requires":true,"packages":{"":{"name":"yardlock-self","dependencies":{"yardlock-db-refresh":"0.0.0"}},"node_modules/yardlock-db-refresh":{"version":"0.0.0"}}}\n' > "$RUNNER_TEMP/stub/package-lock.json"
           rc=0
           OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY="$root/osv" osv-scanner scan source --format json --verbosity error \
             --offline-vulnerabilities --download-offline-databases -r "$RUNNER_TEMP/stub" >/dev/null || rc=$?
