@@ -268,6 +268,7 @@ decisions are recorded as ADRs in [docs/adr/](docs/adr/), and the threat model a
 | Deployment | [Kubernetes](docs/deploy/kubernetes.md) · [EKS](docs/deploy/eks.md) |
 | Checks and policy | [docs/checks.md](docs/checks.md) · [examples/policy](examples/policy/) |
 | Operations | [runbooks](docs/runbooks/): break-glass, restore, upgrade, key rotation, digest mismatch, shadow mode |
+| Notifications | [Slack and signed webhooks](docs/notifications.md): who gets which event |
 | Architecture | [ADRs](docs/adr/) · [REST API (OpenAPI)](api/openapi.yaml) |
 
 ## Contributing

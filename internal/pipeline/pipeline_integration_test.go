@@ -73,6 +73,44 @@ func (a *adapter) FetchUpstream(ctx context.Context, k core.VersionKey) (core.Up
 	return core.UpstreamVersion{Name: k.Version}, a.cat.PinDigest(ctx, v.ID, core.Digest(fmt.Sprintf("sha256:%064x", v.ID)), 1)
 }
 
+// hooks records the decision and completion hooks the pipeline calls.
+type hooks struct {
+	mu        sync.Mutex
+	decisions int
+	completed []core.Request
+}
+
+func (h *hooks) OnDecision(context.Context, core.DecisionEvent) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.decisions++
+	return nil
+}
+
+func (h *hooks) OnRequestCompleted(_ context.Context, r core.Request) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.completed = append(h.completed, r)
+	return nil
+}
+
+// completedOnce asserts the last completion hook was request r, decided, and no other call named r.
+func (h *hooks) completedOnce(t *testing.T, r core.Request) {
+	t.Helper()
+	n := 0
+	for _, c := range h.completed {
+		if c.ID == r.ID {
+			n++
+			if c.Status != core.RequestDecided {
+				t.Fatalf("completed with status %s", c.Status)
+			}
+		}
+	}
+	if n != 1 {
+		t.Fatalf("request %d completed %d times", r.ID, n)
+	}
+}
+
 type policyFn func(core.PolicyInput) core.Outcome
 
 func (f policyFn) Evaluate(_ context.Context, in core.PolicyInput) (core.Outcome, error) {
@@ -84,6 +122,7 @@ type env struct {
 	cat *catalog.Catalog
 	q   *recQueue
 	n   *notes
+	h   *hooks
 	ad  *adapter
 	pol core.Outcome
 	p   *pipeline.Pipeline
@@ -100,12 +139,12 @@ func setup(t *testing.T) *env {
 	if err := catalog.Migrate(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
-	e := &env{t: t, cat: catalog.New(pool), q: &recQueue{}, n: &notes{}}
+	e := &env{t: t, cat: catalog.New(pool), q: &recQueue{}, n: &notes{}, h: &hooks{}}
 	e.ad = &adapter{cat: e.cat}
 	e.p = pipeline.New(pipeline.Config{
 		Store: e.cat, Adapters: map[core.Format]core.FormatAdapter{core.FormatRaw: e.ad},
 		Policy: policyFn(func(core.PolicyInput) core.Outcome { return e.pol }),
-		Queue:  e.q, Notifier: e.n, VerifyScan: func(core.ScanVerdict) bool { return true },
+		Queue:  e.q, Notifier: e.n, Hooks: e.h, VerifyScan: func(core.ScanVerdict) bool { return true },
 		Permanent: func(err error) bool { return errors.Is(err, errBadSig) },
 	})
 	return e
@@ -215,6 +254,7 @@ func TestPipeline(t *testing.T) {
 			t.Fatalf("decisions = %+v", ds)
 		}
 		e.evaluate(r)
+		e.h.completedOnce(t, r)
 	})
 
 	t.Run("auto-approve is refused past an error verdict", func(t *testing.T) {
@@ -251,6 +291,9 @@ func TestPipeline(t *testing.T) {
 		if e.state(v) != core.StateNeedsReview || got.Status != core.RequestReview || got.Items[0].Outcome.RuleIDs[0] != "default" {
 			t.Fatalf("state %s request %+v", e.state(v), got)
 		}
+		if slices.ContainsFunc(e.h.completed, func(c core.Request) bool { return c.ID == r.ID }) {
+			t.Fatal("request waiting for review reported as completed")
+		}
 		last := e.n.got[len(e.n.got)-1]
 		if last.Kind != core.NotifyNeedsReview {
 			t.Fatalf("notification = %+v", last)
@@ -266,6 +309,7 @@ func TestPipeline(t *testing.T) {
 		if it := e.item(r); e.state(v) != core.StateRejected || it.Status != core.ItemRejected {
 			t.Fatalf("state %s item %+v", e.state(v), it)
 		}
+		e.h.completedOnce(t, r)
 	})
 
 	t.Run("hold schedules a recheck", func(t *testing.T) {
@@ -313,6 +357,7 @@ func TestPipeline(t *testing.T) {
 			if last := e.n.got[len(e.n.got)-1]; last.Kind != core.NotifyFetchRejected || last.VersionID != v.ID {
 				t.Fatalf("notification = %+v", last)
 			}
+			e.h.completedOnce(t, r)
 		}
 	})
 

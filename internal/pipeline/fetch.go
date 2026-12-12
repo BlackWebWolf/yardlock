@@ -112,5 +112,20 @@ func (p *Pipeline) rejectItem(ctx context.Context, item core.RequestItem, rule, 
 		return err
 	}
 	p.notify(ctx, n)
+	if req, err := p.cfg.Store.GetRequestByItem(ctx, item.ID); err != nil {
+		p.cfg.Log.ErrorContext(ctx, "request after refusal", "item", item.ID, "err", err)
+	} else {
+		p.completed(ctx, req)
+	}
 	return nil
+}
+
+// completed tells the hooks about a request the pipeline settled; a request still pending is ignored.
+func (p *Pipeline) completed(ctx context.Context, req core.Request) {
+	if p.cfg.Hooks == nil || req.Status != core.RequestDecided {
+		return
+	}
+	if err := p.cfg.Hooks.OnRequestCompleted(ctx, req); err != nil {
+		p.cfg.Log.ErrorContext(ctx, "request completed hook", "request", req.ID, "err", err)
+	}
 }

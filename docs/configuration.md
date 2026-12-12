@@ -122,7 +122,7 @@ non-alphanumeric character replaced by `_` (Docker Hub is `DOCKER_IO`). Read by 
 | `YARDLOCK_FEED_MODES` | (all `enforce`) | | serve, jobs | `feed=shadow\|enforce,...`; a shadow feed serves unapproved bytes and records what it would have blocked. |
 | `YARDLOCK_ALLOW_SHADOW_PROTECTED` | `false` | | serve, jobs | Allow shadow mode on protected-ref feeds. |
 | `YARDLOCK_REQUIRE_PROTECTED_REF_FEEDS` | `staging,prod` | | serve, jobs | Feeds a pipeline may only promote into, or file seed/break-glass requests for, from a protected ref; `none` for no feed. |
-| `YARDLOCK_NOTIFY_SINKS_FILE` | | notifications | serve, jobs | File declaring notification sinks (e.g. Slack, webhooks). |
+| `YARDLOCK_NOTIFY_SINKS_FILE` | | notifications | serve, jobs | JSON list of notification sinks (Slack incoming webhooks, signed webhooks); see [notifications.md](notifications.md). |
 | `YARDLOCK_FEED_WATCH_INTERVAL` | `5s` | | serve | How often the gateway polls for feed changes. |
 
 ## Scanning

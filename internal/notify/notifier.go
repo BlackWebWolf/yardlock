@@ -73,6 +73,8 @@ type Config struct {
 	// BaseURL is the UI origin used for links, e.g. https://yardlock.example.com.
 	BaseURL string
 	Now     func() time.Time
+	// Decisions, when set, names who decided each item of a completed request.
+	Decisions func(ctx context.Context, versionID core.ID) ([]core.Decision, error)
 }
 
 // envelope is the durable job body: one event for one sink. It holds no URL or secret.
@@ -86,13 +88,14 @@ type Notifier struct {
 	sinks []SinkConfig
 	base  string
 	now   func() time.Time
+	decs  func(ctx context.Context, versionID core.ID) ([]core.Decision, error)
 }
 
 func New(c Config) (*Notifier, error) {
 	if err := validateSinks(c.Sinks); err != nil {
 		return nil, err
 	}
-	n := &Notifier{q: c.Queue, sinks: c.Sinks, base: strings.TrimRight(c.BaseURL, "/"), now: c.Now}
+	n := &Notifier{q: c.Queue, sinks: c.Sinks, base: strings.TrimRight(c.BaseURL, "/"), now: c.Now, decs: c.Decisions}
 	if n.now == nil {
 		n.now = time.Now
 	}
@@ -145,7 +148,90 @@ func (n *Notifier) Notify(ctx context.Context, c core.Notification) error {
 		e.Severity = SeverityCritical
 	}
 	e.RequestID, e.VersionID, e.URL, e.Reason = c.RequestID, c.VersionID, c.URL, c.Body
+	if c.Kind == core.NotifyNeedsReview {
+		// The policy may evaluate an item twice in a row; a time-free id lets the queue drop the repeat.
+		e.ID = eventID(c.Kind, fmt.Sprintf("request:%d:version:%d", c.RequestID, c.VersionID), time.Time{}, c.Body)
+	}
+	if e.URL == "" {
+		e.URL = n.SubjectLink(c.RequestID, c.VersionID)
+	}
 	return n.Publish(ctx, e)
+}
+
+// SubjectLink is the request page when there is a request, else the version page.
+func (n *Notifier) SubjectLink(requestID, versionID core.ID) string {
+	if requestID != 0 {
+		return n.link("/requests/", requestID)
+	}
+	return n.link("/versions/", versionID)
+}
+
+// deciderName shows system deciders by role ("policy", "pipeline") and people by subject.
+func deciderName(p core.Principal) string {
+	if p.Kind == core.PrincipalSystem && p.Display != "" {
+		return p.Display
+	}
+	if role, ok := strings.CutPrefix(p.Subject, "system:"); ok {
+		return role // decisions read back from the catalog carry only the subject
+	}
+	return p.Subject
+}
+
+// OnRequestCompleted sends one request.completed summary: counts in the title, every item with who
+// decided it and why. Its id depends only on the request, so a repeated call while the first job is
+// queued enqueues nothing.
+func (n *Notifier) OnRequestCompleted(ctx context.Context, r core.Request) error {
+	id := strconv.FormatInt(int64(r.ID), 10)
+	e := n.newEvent(KindRequestCompleted, SeverityInfo, "", "request:"+id, "")
+	e.ID = eventID(KindRequestCompleted, "request:"+id, time.Time{}, "")
+	e.Feeds, e.Requester, e.RequestID, e.URL = r.Feeds, r.Requester.Subject, r.ID, n.link("/requests/", r.ID)
+	approved, rejected := 0, 0
+	for _, it := range r.Items {
+		item := EventItem{Package: it.Key.Ref.String(), Version: it.Key.Version, Status: string(it.Status)}
+		switch it.Status {
+		case core.ItemApproved:
+			approved++
+		case core.ItemRejected:
+			rejected++
+		}
+		if d, ok := n.itemDecision(ctx, it); ok {
+			item.DecidedBy, item.Reason = deciderName(d.Decider), d.Reason
+		} else if it.Outcome != nil {
+			item.Reason = strings.Join(it.Outcome.Reasons, "; ")
+		}
+		e.Items = append(e.Items, item)
+	}
+	if len(r.Items) == 1 {
+		e.Package, e.Version, e.VersionID = e.Items[0].Package, e.Items[0].Version, r.Items[0].VersionID
+	}
+	switch {
+	case rejected == 0:
+		e.Title = fmt.Sprintf("Request #%s approved", id)
+	case approved == 0:
+		e.Title = fmt.Sprintf("Request #%s rejected", id)
+	default:
+		e.Title = fmt.Sprintf("Request #%s partly approved: %d approved, %d rejected", id, approved, rejected)
+	}
+	return n.Publish(ctx, e)
+}
+
+// itemDecision is the latest approve or reject decision recorded for the item.
+func (n *Notifier) itemDecision(ctx context.Context, it core.RequestItem) (core.Decision, bool) {
+	if n.decs == nil {
+		return core.Decision{}, false
+	}
+	ds, err := n.decs(ctx, it.VersionID)
+	if err != nil {
+		return core.Decision{}, false
+	}
+	var best core.Decision
+	found := false
+	for _, d := range ds {
+		if d.RequestItemID == it.ID && (!found || d.DecidedAt.After(best.DecidedAt)) {
+			best, found = d, true
+		}
+	}
+	return best, found
 }
 
 func (n *Notifier) OnRequestCreated(ctx context.Context, r core.Request) error {
@@ -181,7 +267,7 @@ func (n *Notifier) OnDecision(ctx context.Context, d core.DecisionEvent) error {
 	pkg := d.Version.Ref.String()
 	e := n.newEvent(kind, SeverityInfo, title, "version:"+pkg+"@"+d.Version.Name, strconv.FormatInt(int64(d.Decision.ID), 10))
 	e.Package, e.Version, e.VersionID = pkg, d.Version.Name, d.Version.ID
-	e.Feeds, e.Decider, e.Decision, e.Reason = d.Decision.Feeds, d.Decision.Decider.Subject, string(d.Decision.Kind), d.Decision.Reason
+	e.Feeds, e.Decider, e.Decision, e.Reason = d.Decision.Feeds, deciderName(d.Decision.Decider), string(d.Decision.Kind), d.Decision.Reason
 	e.ExpiresAt = d.Decision.ExpiresAt
 	if d.Decision.SourceFeed != "" {
 		e.Details = map[string]string{"source_feed": d.Decision.SourceFeed}

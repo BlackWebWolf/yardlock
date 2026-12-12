@@ -484,5 +484,10 @@ func (a *API) decide(w http.ResponseWriter, r *http.Request) {
 		cur := res.Request
 		a.fireDecision(r, core.DecisionEvent{Decision: d.Decision, Version: d.Version, Request: &cur, Item: d.Item})
 	}
+	if res.Request.Status == core.RequestDecided {
+		if err := a.hooks.OnRequestCompleted(r.Context(), res.Request); err != nil {
+			a.log.ErrorContext(r.Context(), "OnRequestCompleted hook", "request", res.Request.ID, "err", err)
+		}
+	}
 	a.respondRequest(w, r, http.StatusOK, res.Request, true)
 }

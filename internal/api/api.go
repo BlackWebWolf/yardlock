@@ -34,12 +34,16 @@ const (
 type Hooks interface {
 	OnRequestCreated(ctx context.Context, r core.Request) error
 	OnDecision(ctx context.Context, e core.DecisionEvent) error
+	// OnRequestCompleted runs once a request has no pending item left (status decided), after the
+	// OnDecision calls of the decision that settled it.
+	OnRequestCompleted(ctx context.Context, r core.Request) error
 }
 
 type noHooks struct{}
 
-func (noHooks) OnRequestCreated(context.Context, core.Request) error { return nil }
-func (noHooks) OnDecision(context.Context, core.DecisionEvent) error { return nil }
+func (noHooks) OnRequestCreated(context.Context, core.Request) error   { return nil }
+func (noHooks) OnDecision(context.Context, core.DecisionEvent) error   { return nil }
+func (noHooks) OnRequestCompleted(context.Context, core.Request) error { return nil }
 
 type Options struct {
 	Catalog core.Catalog

@@ -102,6 +102,9 @@ func slackPayload(e Event) ([]byte, error) {
 	if e.Reason != "" {
 		blocks = append(blocks, block{"type": "section", "text": block{"type": "mrkdwn", "text": slackEscape(e.Reason)}})
 	}
+	if len(e.Items) > 0 {
+		blocks = append(blocks, block{"type": "section", "text": block{"type": "mrkdwn", "text": slackItems(e.Items)}})
+	}
 	if len(e.Details) > 0 {
 		var sb strings.Builder
 		for _, k := range slices.Sorted(maps.Keys(e.Details)) {
@@ -119,4 +122,35 @@ func slackPayload(e Event) ([]byte, error) {
 	}}})
 
 	return json.Marshal(block{"text": title, "blocks": blocks})
+}
+
+const (
+	slackMaxItems  = 15
+	slackMaxReason = 140
+)
+
+// slackItems lists a completed request's items, one line each, within Slack's 3000-character section limit.
+func slackItems(items []EventItem) string {
+	var sb strings.Builder
+	for i, it := range items {
+		if i == slackMaxItems {
+			fmt.Fprintf(&sb, "…and %d more: open the request for the full list", len(items)-i)
+			break
+		}
+		mark := ":white_check_mark:"
+		if it.Status != "approved" {
+			mark = ":no_entry:"
+		}
+		line := mark + " `" + strings.ReplaceAll(it.Package+"@"+it.Version, "`", "'") + "` " + it.Status
+		if it.DecidedBy != "" {
+			line += " by " + it.DecidedBy
+		}
+		if r := []rune(it.Reason); len(r) > slackMaxReason {
+			line += ": " + string(r[:slackMaxReason]) + "…"
+		} else if it.Reason != "" {
+			line += ": " + it.Reason
+		}
+		sb.WriteString(slackEscape(line) + "\n")
+	}
+	return strings.TrimRight(sb.String(), "\n")
 }

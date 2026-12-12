@@ -333,6 +333,14 @@ func (m multiHooks) OnRequestCreated(ctx context.Context, r core.Request) error 
 	return errors.Join(errs...)
 }
 
+func (m multiHooks) OnRequestCompleted(ctx context.Context, r core.Request) error {
+	var errs []error
+	for _, h := range m {
+		errs = append(errs, h.OnRequestCompleted(ctx, r))
+	}
+	return errors.Join(errs...)
+}
+
 func (m multiHooks) OnDecision(ctx context.Context, e core.DecisionEvent) error {
 	var errs []error
 	for _, h := range m {

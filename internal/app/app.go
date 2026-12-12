@@ -100,7 +100,7 @@ func open(ctx context.Context, cfg config.Config, role config.Role, log *slog.Lo
 	if d.sinks, err = loadSinks(cfg.NotifySinksFile); err != nil {
 		return fail(err)
 	}
-	if d.Notifier, err = notify.New(notify.Config{Queue: rq, Sinks: d.sinks, BaseURL: cfg.PublicURL, Now: d.Now}); err != nil {
+	if d.Notifier, err = notify.New(notify.Config{Queue: rq, Sinks: d.sinks, BaseURL: cfg.PublicURL, Now: d.Now, Decisions: d.Catalog.ListDecisions}); err != nil {
 		return fail(fmt.Errorf("notify: %w", err))
 	}
 	return d, nil
