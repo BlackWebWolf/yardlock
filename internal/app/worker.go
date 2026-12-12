@@ -131,12 +131,12 @@ func (w *Worker) buildJobs(workers *river.Workers, o WorkerOptions) error {
 	if w.Adapters, err = w.buildAdapters(w.reg, nil); err != nil {
 		return err
 	}
-	s := &schedule.Scheduler{Catalog: w.Catalog, Policy: pol, Queue: w.Queue, Now: w.Now, Logger: w.Log,
-		Renewals: w.Catalog, RenewalWindow: w.Config.RenewalWindow}
 	trusted, err := trustedKeys(w.Config.ScanTrustedKeys)
 	if err != nil {
 		return err
 	}
+	s := &schedule.Scheduler{Catalog: w.Catalog, Policy: pol, Queue: w.Queue, Now: w.Now, Logger: w.Log,
+		VerifyScan: verifier(trusted), Renewals: w.Catalog, RenewalWindow: w.Config.RenewalWindow}
 	ps := *s
 	ps.Catalog = approval.GatedCatalog{Catalog: w.Catalog, Promotions: w.promotions(pol, trusted)}
 	deliver, err := notify.NewDeliverer(w.sinks, notify.DelivererOptions{Logger: w.Log, Now: w.Now})

@@ -43,6 +43,8 @@ type Scheduler struct {
 	Store   Store
 	Now     func() time.Time
 	Logger  *slog.Logger
+	// VerifyScan reports whether a stored verdict carries a valid signature from a trusted key; nil trusts none.
+	VerifyScan func(core.ScanVerdict) bool
 
 	// RecheckBatchSize versions are scanned per RecheckBatchGap during the nightly re-check.
 	RecheckBatchSize int

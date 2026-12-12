@@ -4,8 +4,10 @@ package schedule_test
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -14,17 +16,32 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/BlackWebWolf/yardlock/internal/audit"
+	blobfs "github.com/BlackWebWolf/yardlock/internal/blob/fs"
 	"github.com/BlackWebWolf/yardlock/internal/catalog"
 	"github.com/BlackWebWolf/yardlock/internal/core"
 	"github.com/BlackWebWolf/yardlock/internal/queue"
+	"github.com/BlackWebWolf/yardlock/internal/scan"
 	"github.com/BlackWebWolf/yardlock/internal/schedule"
 	"github.com/BlackWebWolf/yardlock/internal/testutil"
 )
 
 var (
-	ctx = context.Background()
-	t0  = time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	ctx     = context.Background()
+	t0      = time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	scanKey = ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
 )
+
+func verifyScan(v core.ScanVerdict) bool {
+	return scan.VerifyVerdict(scanKey.Public().(ed25519.PublicKey), v) == nil
+}
+
+// saveSigned stores sv for v signed by the trusted scan key.
+func (e *env) saveSigned(v core.Version, sv core.ScanVerdict) {
+	e.t.Helper()
+	sv, err := scan.SignVerdict(scanKey, v.ID, v.Digest, sv, e.now)
+	e.check(err)
+	e.check(e.cat.SaveScan(ctx, v.ID, sv))
+}
 
 type ageGate struct{}
 
@@ -40,6 +57,7 @@ type env struct {
 	t     *testing.T
 	pool  *pgxpool.Pool
 	cat   *catalog.Catalog
+	blobs *blobfs.Store
 	s     *schedule.Scheduler
 	now   time.Time
 	feeds map[string]core.Feed
@@ -62,6 +80,9 @@ func setup(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	e := &env{t: t, pool: pool, now: t0}
+	if e.blobs, err = blobfs.New(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
 	q, err := queue.New(pool)
 	if err != nil {
 		t.Fatal(err)
@@ -74,7 +95,7 @@ func setup(t *testing.T) *env {
 	}
 	e.cat = catalog.New(pool, catalog.WithClock(func() time.Time { return e.now }), catalog.WithAudit(appendAudit), catalog.WithQueue(q))
 	e.s = &schedule.Scheduler{Catalog: e.cat, Policy: ageGate{}, Queue: q, Now: func() time.Time { return e.now },
-		RecheckBatchSize: 2, RecheckBatchGap: time.Minute}
+		VerifyScan: verifyScan, RecheckBatchSize: 2, RecheckBatchGap: time.Minute}
 	e.feeds = map[string]core.Feed{}
 	e.reloadFeeds()
 	return e
@@ -113,6 +134,11 @@ func (e *env) discover(published time.Time) core.Version {
 	v, err := e.cat.DiscoverVersion(ctx, core.Version{Ref: ref, Name: fmt.Sprintf("1.0.%d", e.n)})
 	e.check(err)
 	e.exec(`UPDATE versions SET upstream_published_at = $2 WHERE id = $1`, v.ID, published)
+	b, err := e.blobs.Put(ctx, "", strings.NewReader(v.Name))
+	e.check(err)
+	e.check(e.cat.PinDigest(ctx, v.ID, b.Digest, b.Size))
+	v, err = e.cat.GetVersionByID(ctx, v.ID)
+	e.check(err)
 	return v
 }
 
@@ -183,8 +209,7 @@ func TestSchedule(t *testing.T) {
 	t.Run("hold becomes approved when old enough", func(t *testing.T) {
 		v, item := e.quarantined(t0, "prod")
 		hold := t0.Add(7 * 24 * time.Hour)
-		e.check(e.cat.SaveScan(ctx, v.ID, core.ScanVerdict{VersionID: v.ID, Scanner: "osv", Status: core.VerdictPass,
-			StartedAt: t0, FinishedAt: t0}))
+		e.saveSigned(v, core.ScanVerdict{Scanner: "osv", Status: core.VerdictPass, StartedAt: t0, FinishedAt: t0})
 		e.check(e.cat.SetItemOutcome(ctx, item.ID, core.Outcome{Kind: core.OutcomeHold, Until: &hold}))
 		e.check(schedule.ScheduleHold(ctx, e.s.Queue, item.ID, v.ID, hold))
 		var at time.Time
@@ -272,19 +297,7 @@ func TestSchedule(t *testing.T) {
 	t.Run("recheck enqueues one scan per approved version", func(t *testing.T) {
 		e.now = t0.Add(61 * 24 * time.Hour)
 		want := 0
-		rows, err := e.pool.Query(ctx, `SELECT id FROM versions WHERE state = 'approved'`)
-		e.check(err)
-		var ids []core.ID
-		for rows.Next() {
-			var id core.ID
-			e.check(rows.Scan(&id))
-			ids = append(ids, id)
-		}
-		rows.Close()
-		for _, id := range ids {
-			e.check(e.cat.PinDigest(ctx, id, core.Digest(fmt.Sprintf("sha256:%064d", id)), 1))
-			want++
-		}
+		e.check(e.pool.QueryRow(ctx, `SELECT count(*) FROM versions WHERE state = 'approved' AND digest IS NOT NULL`).Scan(&want))
 		if want < 3 {
 			t.Fatalf("only %d approved versions to re-check", want)
 		}

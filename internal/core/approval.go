@@ -82,6 +82,22 @@ func FreshVerdicts(scans []ScanVerdict, v Version) []ScanVerdict {
 	return slices.DeleteFunc(LatestVerdicts(scans), func(s ScanVerdict) bool { return s.FinishedAt.Before(v.StateChangedAt) })
 }
 
+// TrustedVerdicts downgrades verdicts that are unsigned, badly signed, or bound to another digest to error
+// (ADR 0006); a nil verify trusts none.
+func TrustedVerdicts(scans []ScanVerdict, v Version, verify func(ScanVerdict) bool) []ScanVerdict {
+	out := make([]ScanVerdict, len(scans))
+	for i, s := range scans {
+		out[i] = s
+		switch {
+		case verify == nil || !verify(s):
+			out[i].Status, out[i].Summary = VerdictError, "verdict signature not verified"
+		case s.Digest != v.Digest || s.VersionID != v.ID:
+			out[i].Status, out[i].Summary = VerdictError, "verdict is bound to another digest"
+		}
+	}
+	return out
+}
+
 // AutoApproveAllowed re-asserts the policy guarantee (ADR 0006, F10): only an all-pass set of verdicts auto-approves.
 func AutoApproveAllowed(verdicts []ScanVerdict) bool {
 	return len(verdicts) > 0 && !slices.ContainsFunc(verdicts, func(s ScanVerdict) bool { return s.Status != VerdictPass })
