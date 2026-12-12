@@ -415,6 +415,78 @@ func TestPipeline(t *testing.T) {
 		}
 	})
 
+	rerequest := func(t *testing.T, v core.Version) core.Request {
+		t.Helper()
+		r, err := e.cat.CreateRequest(ctx, core.Request{Requester: core.Principal{Subject: "token:dev"}, Feeds: []string{"sandbox"},
+			Items: []core.RequestItem{{VersionID: v.ID}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	rejected := func(t *testing.T, st core.VerdictStatus) core.Version {
+		t.Helper()
+		e.pol = core.Outcome{Kind: core.OutcomeReject, Reasons: []string{"bad"}, RuleIDs: []string{"r2"}}
+		r, v := e.request("sandbox")
+		e.fetch(r)
+		e.scanned(v, st)
+		e.evaluate(r)
+		if e.state(v) != core.StateRejected {
+			t.Fatalf("state = %s", e.state(v))
+		}
+		return v
+	}
+
+	t.Run("re-request of a rejected version reuses its verdicts", func(t *testing.T) {
+		v := rejected(t, core.VerdictFail)
+		scans := e.q.count(core.JobScan)
+		r := rerequest(t, v)
+		e.fetch(r)
+		got, _ := e.cat.GetRequest(ctx, r.ID)
+		if e.q.count(core.JobScan) != scans || got.Status != core.RequestDecided || got.Items[0].Status != core.ItemRejected {
+			t.Fatalf("scan jobs %d -> %d, request %+v", scans, e.q.count(core.JobScan), got)
+		}
+		if e.state(v) != core.StateRejected {
+			t.Fatalf("state = %s", e.state(v))
+		}
+		e.h.completedOnce(t, r)
+	})
+
+	t.Run("a human-rejected clean version goes back to review without a rescan", func(t *testing.T) {
+		v := rejected(t, core.VerdictPass)
+		e.pol = core.Outcome{Kind: core.OutcomeNeedsReview, Reasons: []string{"human"}, RuleIDs: []string{"default"}}
+		scans := e.q.count(core.JobScan)
+		r := rerequest(t, v)
+		e.fetch(r)
+		if e.q.count(core.JobScan) != scans || e.state(v) != core.StateNeedsReview || e.item(r).Status != core.ItemPending {
+			t.Fatalf("scan jobs %d -> %d, state %s", scans, e.q.count(core.JobScan), e.state(v))
+		}
+	})
+
+	t.Run("error or stale verdicts of a rejected version are scanned again", func(t *testing.T) {
+		later := pipeline.New(pipeline.Config{Store: e.cat, Adapters: map[core.Format]core.FormatAdapter{core.FormatRaw: e.ad},
+			Policy: policyFn(func(core.PolicyInput) core.Outcome { return e.pol }), Queue: e.q, VerifyScan: func(core.ScanVerdict) bool { return true },
+			Now: func() time.Time { return time.Now().Add(pipeline.VerdictReuseWindow + time.Hour) }})
+		for name, tc := range map[string]struct {
+			v core.Version
+			p *pipeline.Pipeline
+		}{
+			"error": {rejected(t, core.VerdictError), e.p},
+			"stale": {rejected(t, core.VerdictFail), later},
+		} {
+			time.Sleep(1100 * time.Millisecond) // scanned() finishes verdicts 1s ahead; let the re-request's quarantine pass them
+			v := tc.v
+			scans := e.q.count(core.JobScan)
+			r := rerequest(t, v)
+			if err := tc.p.HandleFetch(ctx, e.job(core.JobFetch, r)); err != nil {
+				t.Fatal(err)
+			}
+			if e.q.count(core.JobScan) != scans+1 || e.state(v) != core.StateQuarantined || e.item(r).Status != core.ItemPending {
+				t.Fatalf("%s: scan jobs %d -> %d, state %s", name, scans, e.q.count(core.JobScan), e.state(v))
+			}
+		}
+	})
+
 	t.Run("transient fetch errors are returned for retry", func(t *testing.T) {
 		e.ad.err = fmt.Errorf("%w: connection reset", core.ErrUpstream)
 		defer func() { e.ad.err = nil }()

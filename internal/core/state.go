@@ -27,7 +27,7 @@ var allowedTransitions = map[VersionState][]VersionState{
 	StateQuarantined: {StateApproved, StateNeedsReview, StateRejected},
 	StateNeedsReview: {StateApproved, StateRejected},
 	StateApproved:    {StateExpired, StateRevoked},
-	// Re-requesting a rejected or lapsed version starts a fresh scan and review.
+	// Re-requesting a rejected or lapsed version starts a fresh review (and a scan unless the pipeline reuses recent verdicts).
 	StateRejected: {StateRequested},
 	StateExpired:  {StateRequested},
 	StateRevoked:  {},

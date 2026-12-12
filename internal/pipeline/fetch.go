@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"time"
 
 	"github.com/BlackWebWolf/yardlock/internal/core"
 )
@@ -31,8 +33,14 @@ func (p *Pipeline) HandleFetch(ctx context.Context, j core.Job) error {
 			return err
 		}
 	}
+	var reuse []core.ScanVerdict
 	switch v.State {
 	case core.StateDiscovered, core.StateRejected, core.StateExpired:
+		if v.State == core.StateRejected && req.Kind != core.RequestRenewal {
+			if reuse, err = p.reusableVerdicts(ctx, v); err != nil {
+				return err
+			}
+		}
 		if v, err = p.transition(ctx, v, core.StateRequested, fmt.Sprintf("request %d", req.ID)); err != nil {
 			return err
 		}
@@ -44,6 +52,9 @@ func (p *Pipeline) HandleFetch(ctx context.Context, j core.Job) error {
 	}
 	if v.State != core.StateQuarantined {
 		return p.enqueueEvaluate(ctx, item, nil, fmt.Sprintf("evaluate:%d", item.ID))
+	}
+	if trusted := core.TrustedVerdicts(reuse, v, p.cfg.VerifyScan); reusable(trusted) {
+		return p.evaluate(ctx, req, item, v, trusted)
 	}
 	scans, err := st.ListScans(ctx, v.ID)
 	if err != nil {
@@ -60,6 +71,34 @@ func (p *Pipeline) HandleFetch(ctx context.Context, j core.Job) error {
 	// Watchdog: a scan that never reports sends the item to review instead of leaving it quarantined.
 	at := p.now().Add(p.cfg.ScanTimeout)
 	return p.enqueueEvaluate(ctx, item, &at, fmt.Sprintf("evaluate-timeout:%d", item.ID))
+}
+
+// VerdictReuseWindow is how long the verdicts of a rejected version stand for a new request of it. Re-entering
+// requested makes them stale by FreshVerdicts, which would rescan identical bytes; past the window the scanner
+// databases have moved on and the version is scanned again.
+const VerdictReuseWindow = 24 * time.Hour
+
+// reusableVerdicts returns the newest verdict of every scanner of a rejected version when they are all trusted,
+// none is an error, and all finished within VerdictReuseWindow; otherwise nil (scan again).
+func (p *Pipeline) reusableVerdicts(ctx context.Context, v core.Version) ([]core.ScanVerdict, error) {
+	scans, err := p.cfg.Store.ListScans(ctx, v.ID)
+	if err != nil {
+		return nil, err
+	}
+	latest := core.LatestVerdicts(scans)
+	if !reusable(core.TrustedVerdicts(latest, v, p.cfg.VerifyScan)) {
+		return nil, nil
+	}
+	for _, s := range latest {
+		if p.now().Sub(s.FinishedAt) > VerdictReuseWindow {
+			return nil, nil
+		}
+	}
+	return latest, nil
+}
+
+func reusable(verdicts []core.ScanVerdict) bool {
+	return len(verdicts) > 0 && !slices.ContainsFunc(verdicts, func(s core.ScanVerdict) bool { return s.Status == core.VerdictError })
 }
 
 // fetch pulls the version from upstream and quarantines it. It returns the version unchanged

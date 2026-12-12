@@ -30,6 +30,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   taken for an upstream registry), and `yardlock request pkg oci node 22-alpine` refused the short name. OCI names in
   requests and parsed files are now mapped to the upstream name like a pull (`node` -> `docker.io/library/node`,
   `<yardlock host>/<feed>/` dropped; the host is the public URL host, the request's host or the CLI's `--url` host).
+- A new request for a rejected version waited in the scan queue again: re-entering `requested` made its verdicts
+  stale. When the version's newest verdicts are trusted, error-free and under 24 hours old (`VerdictReuseWindow`),
+  policy now runs on them at once: a version rejected for a failing scan is rejected again immediately, a
+  human-rejected clean one goes straight back to review. Error or older verdicts are scanned again. Revoked versions
+  were already refused at once; approved versions were never rescanned.
 
 ### Added
 
