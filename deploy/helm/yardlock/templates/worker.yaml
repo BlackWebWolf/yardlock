@@ -91,6 +91,7 @@ spec:
             - {name: YARDLOCK_VULN_CACHE_DIR, value: /var/cache/yardlock/vuln}
             - {name: TMPDIR, value: /tmp}
             {{- include "yardlock.checksEnv" . | nindent 12 }}
+            {{- include "yardlock.scanWorkerEnv" . | nindent 12 }}
           livenessProbe:
             httpGet: {path: /healthz, port: metrics}
             periodSeconds: 10

@@ -42,6 +42,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `hosts.toml` mirrors work without an imagePullSecret per namespace; `YARDLOCK_OCI_ANONYMOUS_PULL_FEEDS` limits
   anonymous pulls (either kind) to some feeds. The client address honours `X-Forwarded-For` only from
   `YARDLOCK_TRUSTED_PROXIES`; forwarded requests from other peers are never anonymous. Off by default.
+- Chart: `config.scan.settings` sets check settings (e.g. `TRIVY_CONFIG_FAIL_SEVERITY`) on the scan worker, which
+  `config.extraEnv` never reached; keys are checked against the settings the built-in checks declare. `worker.extraEnv`
+  adds other variables to the scan worker only (e.g. `HTTPS_PROXY` for an external check's `env` allow-list) and
+  refuses `YARDLOCK_*` names.
 
 ### Fixed
 

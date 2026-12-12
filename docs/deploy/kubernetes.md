@@ -140,6 +140,12 @@ worker runs; a change restarts them all (`checksum/checks`). Name an external ch
 run it; its binary must exist in the scanner image. Example: `deploy/helm/yardlock/ci/checks-values.yaml`. The
 values are trusted configuration: they choose commands the scan worker executes.
 
+Check settings (severity thresholds, binaries, database age; docs/configuration.md#scanning) go in
+`config.scan.settings`, rendered as `YARDLOCK_<KEY>` on the scan worker only, e.g.
+`{TRIVY_CONFIG_FAIL_SEVERITY: high}`. A key no built-in check declares fails the render. `config.extraEnv` reaches the
+gateway and jobs, never the scan worker; `worker.extraEnv` is the scan worker's own (for example `HTTPS_PROXY` named in
+an external check's `env` allow-list) and refuses `YARDLOCK_*` names, which stay chart-managed.
+
 ### Sizing
 
 Measured on the local stack: one scan peaks at ~590 MiB (`node:14-alpine`), `vuln-db update` at ~900 MiB,

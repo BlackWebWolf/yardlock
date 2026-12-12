@@ -164,6 +164,9 @@ non-alphanumeric character replaced by `_` (Docker Hub is `DOCKER_IO`). Read by 
 
 External checks may not receive any `YARDLOCK_*` variable in their environment.
 
+Helm sets the check settings above (except `YARDLOCK_VULN_CACHE_DIR`) on the scan worker from `config.scan.settings`,
+keyed without the prefix (`{TRIVY_CONFIG_FAIL_SEVERITY: high}`); other worker variables go in `worker.extraEnv`.
+
 ## Jobs
 
 | Variable | Default | Required when | Read by | Description |

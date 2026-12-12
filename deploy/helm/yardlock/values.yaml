@@ -129,6 +129,9 @@ config:
     # and mounted as YARDLOCK_CHECKS_FILE on the gateway, jobs and scan workers and the vuln-db job. Trusted config:
     # it chooses commands the scan worker runs. Name them in `scanners` to run them.
     checks: []
+    # Check settings for the scan worker only (docs/configuration.md#scanning), key without or with the YARDLOCK_
+    # prefix, e.g. {TRIVY_CONFIG_FAIL_SEVERITY: high, GRYPE_DB_MAX_AGE: 72h}. Unknown keys fail the render.
+    settings: {}
     trustedKeys: []       # hex Ed25519 public keys of scan workers the gateway trusts
     timeout: 5m
     # Two lanes (River queues): scans of large versions (largeMinSize, or a format in largeFormats) run in
@@ -166,7 +169,7 @@ config:
     every: 6h
     gracePeriod: 168h
     approvedRetention: ""  # e.g. 2160h: also delete approved/ copies of versions all rejected/expired/revoked that long; empty = keep
-  extraEnv: []            # plain name/value pairs for gateway and jobs (e.g. YARDLOCK_OCI_DOCKER_IO_USERNAME)
+  extraEnv: []            # env entries for gateway and jobs only (e.g. YARDLOCK_OCI_DOCKER_IO_USERNAME); scan worker: worker.extraEnv
 
 # Policy rules (YAML) from a pre-existing ConfigMap; required, hot-reloaded. It must set required_scanners for every
 # format (examples/policy/standard.yaml); the gateway and jobs refuse to start on unknown or inapplicable names.
@@ -241,6 +244,9 @@ worker:
     annotations: {}       # IRSA role with read-only access to quarantine/ only
     labels: {}
   args: ["worker", "--role=scan"]
+  # Env entries for the scan worker only, e.g. HTTPS_PROXY for an external check's env allow-list; YARDLOCK_*
+  # names are refused (check settings go in config.scan.settings).
+  extraEnv: []
   resources:
     requests: {cpu: 500m, memory: 512Mi, ephemeral-storage: 1Gi}
     limits: {cpu: "2", memory: 2Gi, ephemeral-storage: 4Gi}

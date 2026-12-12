@@ -2,6 +2,7 @@
 config:
   scan:
     scanners: [integrity, npm-heuristics, eol, trivy, osv, grype-vex]
+    settings: {TRIVY_CONFIG_FAIL_SEVERITY: high, YARDLOCK_OSV_WARN_SEVERITY: medium}
     checks:
       - name: grype-vex
         kinds: [vulnerability]
@@ -10,9 +11,12 @@ config:
         args: ["-o", "cyclonedx-json", "-q", "{dir}"]
         output: cyclonedx-vex
         timeout: 5m
+        env: [HTTPS_PROXY]
         set_env:
           GRYPE_DB_CACHE_DIR: /var/cache/yardlock/vuln/grype
           GRYPE_DB_AUTO_UPDATE: "false"
           GRYPE_DB_VALIDATE_BY_HASH_ON_START: "false"
           GRYPE_CHECK_FOR_APP_UPDATE: "false"
         thresholds: {fail: critical, warn: high}
+worker:
+  extraEnv: [{name: HTTPS_PROXY, value: "http://proxy.internal:3128"}]
