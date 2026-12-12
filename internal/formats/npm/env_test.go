@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -44,6 +45,20 @@ type signingProxy struct {
 	BadSig  bool
 	Key     npm.RegistryKey
 	keysDoc []byte
+
+	mu     sync.Mutex
+	mutate map[string]func(entry map[string]any) // "name@version" -> edit applied before signing
+	sigs   map[string]npm.Signature
+}
+
+// SetEntry makes the registry serve name@version's packument entry edited by fn.
+func (p *signingProxy) SetEntry(name, version string, fn func(entry map[string]any)) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.mutate == nil {
+		p.mutate = map[string]func(map[string]any){}
+	}
+	p.mutate[name+"@"+version] = fn
 }
 
 func newSigningProxy(t *testing.T, up *fakeupstream.NPM) *signingProxy {
@@ -55,7 +70,7 @@ func newSigningProxy(t *testing.T, up *fakeupstream.NPM) *signingProxy {
 		}
 		return k
 	}
-	p := &signingProxy{priv: gen(), wrong: gen()}
+	p := &signingProxy{priv: gen(), wrong: gen(), sigs: map[string]npm.Signature{}}
 	der, err := x509.MarshalPKIXPublicKey(&p.priv.PublicKey)
 	if err != nil {
 		t.Fatal(err)
@@ -81,6 +96,12 @@ func newSigningProxy(t *testing.T, up *fakeupstream.NPM) *signingProxy {
 		name, _ := doc["name"].(string)
 		versions, _ := doc["versions"].(map[string]any)
 		for v, raw := range versions {
+			p.mu.Lock()
+			fn := p.mutate[name+"@"+v]
+			p.mu.Unlock()
+			if fn != nil {
+				fn(raw.(map[string]any))
+			}
 			d := raw.(map[string]any)["dist"].(map[string]any)
 			d["signatures"] = []npm.Signature{p.sign(name + "@" + v + ":" + d["integrity"].(string))}
 		}
@@ -103,17 +124,27 @@ func newSigningProxy(t *testing.T, up *fakeupstream.NPM) *signingProxy {
 	return p
 }
 
+// sign caches good signatures: ECDSA is randomized and a real registry serves one stable signature per version.
 func (p *signingProxy) sign(msg string) npm.Signature {
 	key := p.priv
 	if p.BadSig {
 		key = p.wrong
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if s, ok := p.sigs[msg]; ok && !p.BadSig {
+		return s
 	}
 	d := sha256.Sum256([]byte(msg))
 	sig, err := ecdsa.SignASN1(rand.Reader, key, d[:])
 	if err != nil {
 		panic(err)
 	}
-	return npm.Signature{KeyID: testKeyID, Sig: base64.StdEncoding.EncodeToString(sig)}
+	s := npm.Signature{KeyID: testKeyID, Sig: base64.StdEncoding.EncodeToString(sig)}
+	if !p.BadSig {
+		p.sigs[msg] = s
+	}
+	return s
 }
 
 type env struct {

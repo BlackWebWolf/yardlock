@@ -38,7 +38,8 @@ func newPinnedStore(l ProvenanceLister, b core.BlobStore) *pinnedStore {
 	return &pinnedStore{lister: l, blobs: b, cache: map[core.Digest][]byte{}, seen: map[string]struct{}{}}
 }
 
-// entry returns the stored version entry, or nil when the version was ingested without one.
+// entry returns the version entry stored when the version was first pinned, or nil when it was ingested
+// without one. The oldest row wins: a later row must never change what an approved version resolves to.
 func (p *pinnedStore) entry(ctx context.Context, versionID core.ID) ([]byte, error) {
 	rows, err := p.lister.ListProvenance(ctx, versionID)
 	if err != nil {
@@ -47,7 +48,8 @@ func (p *pinnedStore) entry(ctx context.Context, versionID core.ID) ([]byte, err
 	var row *core.Provenance
 	for i := range rows {
 		if rows[i].Kind == core.ProvNPMVersion {
-			row = &rows[i] // newest wins
+			row = &rows[i]
+			break
 		}
 	}
 	if row == nil {
@@ -173,7 +175,7 @@ func sameJSON(a, b json.RawMessage) bool {
 	return bytes.Equal(xa, ya)
 }
 
-// reportChange logs and audits (once per distinct live entry) that upstream changed an approved version.
+// reportChange logs and audits (once per distinct live entry) that upstream changed a pinned version.
 func (a *Adapter) reportChange(ctx context.Context, name, version string, stored, live []byte) {
 	fields := changedFields(stored, live)
 	if len(fields) == 0 {
@@ -183,7 +185,7 @@ func (a *Adapter) reportChange(ctx context.Context, name, version string, stored
 	if !a.pinned.firstSeen(name + "@" + version + "|" + hex.EncodeToString(sum[:8])) {
 		return
 	}
-	a.log.Warn("npm: upstream metadata of an approved version changed; serving pinned entry",
+	a.log.Warn("npm: upstream metadata of a pinned version changed; keeping pinned entry",
 		"package", name, "version", version, "fields", fields)
 	if a.deps.Audit == nil {
 		return

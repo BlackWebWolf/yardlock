@@ -164,10 +164,19 @@ func (a *Adapter) FetchUpstream(ctx context.Context, k core.VersionKey) (core.Up
 		if err != nil {
 			return core.UpstreamVersion{}, err
 		}
-		if err := a.cfg.Provenance.RecordProvenance(ctx, v.ID,
-			core.ProvenanceInput{Kind: core.ProvNPMVersion, SourceURL: a.cl.PackumentURL(name), Data: raw},
-			core.ProvenanceInput{Kind: core.ProvNPMRegistryKeys, SourceURL: a.cl.Base + "/-/npm/v1/keys", Data: keys},
-		); err != nil {
+		in := []core.ProvenanceInput{{Kind: core.ProvNPMRegistryKeys, SourceURL: a.cl.Base + "/-/npm/v1/keys", Data: keys}}
+		var stored []byte
+		if a.pinned != nil {
+			if stored, err = a.pinned.entry(ctx, v.ID); err != nil {
+				return core.UpstreamVersion{}, err
+			}
+		}
+		if stored == nil {
+			in = append(in, core.ProvenanceInput{Kind: core.ProvNPMVersion, SourceURL: a.cl.PackumentURL(name), Data: raw})
+		} else {
+			a.reportChange(ctx, name, k.Version, stored, raw)
+		}
+		if err := a.cfg.Provenance.RecordProvenance(ctx, v.ID, in...); err != nil {
 			return core.UpstreamVersion{}, fmt.Errorf("record provenance: %w", err)
 		}
 	}
@@ -308,21 +317,33 @@ func (a *Adapter) serveShadow(w http.ResponseWriter, r *http.Request, feed strin
 		a.fail(w, err)
 		return
 	}
-	if v, err := a.deps.Catalog.GetVersion(ctx, k); err == nil && blocked.Denied(v.State) {
+	v, err := a.deps.Catalog.GetVersion(ctx, k)
+	if err == nil && blocked.Denied(v.State) {
 		a.refuse(w, r, feed, k)
 		return
 	}
-	uv, err := a.FetchUpstream(ctx, k)
-	if errors.Is(err, core.ErrNotFound) {
-		a.NotFound(w, r, k, a.requestURL(feed, k))
-		return
+	var files []core.VersionFile
+	if err == nil {
+		if files, err = a.deps.Catalog.ListFiles(ctx, v.ID); err != nil {
+			a.fail(w, err)
+			return
+		}
 	}
-	if err != nil {
-		a.fail(w, err)
-		return
+	// A pinned version is served from its pinned files: refetching would re-read live upstream metadata.
+	if len(files) == 0 {
+		uv, err := a.FetchUpstream(ctx, k)
+		if errors.Is(err, core.ErrNotFound) {
+			a.NotFound(w, r, k, a.requestURL(feed, k))
+			return
+		}
+		if err != nil {
+			a.fail(w, err)
+			return
+		}
+		files = uv.Files
 	}
 	var f core.VersionFile
-	for _, uf := range uv.Files {
+	for _, uf := range files {
 		if uf.Path == file {
 			f = uf
 		}
@@ -335,7 +356,12 @@ func (a *Adapter) serveShadow(w http.ResponseWriter, r *http.Request, feed strin
 		a.fail(w, err)
 		return
 	}
-	rc, info, err := a.deps.Blobs.Get(ctx, core.ZoneQuarantine, f.Digest)
+	bi, err := a.deps.Blobs.Stat(ctx, f.Digest)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	rc, info, err := a.deps.Blobs.Get(ctx, bi.Zone, f.Digest)
 	if err != nil {
 		a.fail(w, err)
 		return
