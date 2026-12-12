@@ -1,13 +1,15 @@
 # Local stack
 
-A complete Yardlock in Docker on one machine (tested on colima, aarch64): gateway, both workers, Postgres,
+A complete Yardlock in Docker on one machine (developed on colima, aarch64): gateway, both workers, Postgres,
 SeaweedFS (S3), a dev OIDC provider and Caddy for TLS, plus a `clients` container with terraform, npm and crane.
 Upstreams are the real public registries. Everything lives in `deploy/local/`.
 
 ## Start and stop
 
 ```sh
-make local-up      # build native-arch images, generate secrets, start, wait for /readyz
+make try           # released images (nothing built), lite checks: the quickest start
+make try-shell     # clients shell set up as alice (npm, terraform, crane, yardlock CLI) with a walkthrough
+make local-up      # build native-arch images from this checkout, every check, generate secrets, start, wait for /readyz
 make local-smoke   # end-to-end check, prints a table
 make local-logs    # follow all logs
 make local-anchor  # sign the audit chain head, then audit verify --anchors
@@ -15,6 +17,28 @@ make local-shell   # shell in the clients container
 make local-down    # stop; data is kept
 make local-reset   # asks, then deletes containers, volumes and deploy/local/.state
 ```
+
+### Profiles and images
+
+| | `make try` | `make local-up` |
+| --- | --- | --- |
+| Images | pulled: `ghcr.io/blackwebwolf/yardlock{,-scanner,-devidp}:<latest tag>` (`YARDLOCK_LOCAL_VERSION`, `YARDLOCK_LOCAL_REGISTRY` override) | built from this checkout |
+| Checks | `integrity,npm-heuristics,eol` | `integrity,npm-heuristics,eol,trivy,osv` |
+| Policy | `examples/policy/try.yaml` (no vulnerability check required; not for production) | `examples/policy/standard.yaml` |
+| First start | no vulnerability databases | downloads about 2.2 GB of databases |
+
+`YARDLOCK_LOCAL_PROFILE` (`try`/`full`) and `YARDLOCK_LOCAL_IMAGES` (`release`/`build`) choose these by hand; the
+choice is saved in `.state/` like the host name, and `YARDLOCK_LOCAL_SCANNERS` still overrides the check set. The
+`clients` image is always built locally (small). The `yardlock` CLI in the clients container is copied from the
+gateway image on every start, so it always matches the server.
+
+### The try-out shell
+
+`make try-shell` (same as `make local-shell`) opens a shell whose profile (`deploy/local/try/profile.sh`) writes
+`~/.npmrc`, `~/.terraformrc`, a `main.tf` and a crane login for alice and the `sandbox` feed, exports `YARDLOCK_URL`
+and `YARDLOCK_TOKEN` for the CLI, and prints a short walkthrough. `YARDLOCK_TRY_USER` and `YARDLOCK_TRY_FEED`
+choose another user or feed, e.g. `bash -c '. deploy/local/lib.sh && dc exec -e YARDLOCK_TRY_FEED=prod clients sh'`.
+Non-interactive commands (`make local-smoke`) do not read it.
 
 Run compose by hand through the scripts' environment: `bash -c '. deploy/local/lib.sh && dc ps'`. Plain
 `docker compose -f ...` does not know the saved host name.

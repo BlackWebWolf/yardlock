@@ -22,6 +22,23 @@ case "$LOCAL_HOST" in
 *[!a-z0-9.-]* | .* | *. | *..* | "") echo "invalid YARDLOCK_LOCAL_HOST: $LOCAL_HOST (lowercase DNS name expected)" >&2; exit 1 ;;
 esac
 case "$PUBLIC_PORT$LOCAL_PORT" in *[!0-9]*) echo "ports must be numbers" >&2; exit 1 ;; esac
+# Profile `full` runs every check (vulnerability databases, about 2.2 GB) with examples/policy/standard.yaml; `try`
+# (make try) runs the lite check set with examples/policy/try.yaml, so the first start downloads no databases.
+# Images come from a local build (`build`) or the published release (`release`). Both choices are saved like the host.
+PROFILE="${YARDLOCK_LOCAL_PROFILE:-$(saved profile)}"
+PROFILE="${PROFILE:-full}"
+IMAGES="${YARDLOCK_LOCAL_IMAGES:-$(saved images)}"
+IMAGES="${IMAGES:-build}"
+RELEASE_REGISTRY="${YARDLOCK_LOCAL_REGISTRY:-ghcr.io/blackwebwolf}"
+RELEASE_VERSION="${YARDLOCK_LOCAL_VERSION:-$(saved version)}"
+RELEASE_VERSION="${RELEASE_VERSION:-$(git -C "$REPO_DIR" describe --tags --abbrev=0 --match 'v*' 2>/dev/null || echo v0.1.0)}"
+case "$PROFILE" in
+full) DEFAULT_SCANNERS=integrity,npm-heuristics,eol,trivy,osv POLICY_FILE="$REPO_DIR/examples/policy/standard.yaml" ;;
+try) DEFAULT_SCANNERS=integrity,npm-heuristics,eol POLICY_FILE="$REPO_DIR/examples/policy/try.yaml" ;;
+*) echo "invalid YARDLOCK_LOCAL_PROFILE: $PROFILE (full or try)" >&2; exit 1 ;;
+esac
+case "$IMAGES" in build | release) ;; *) echo "invalid YARDLOCK_LOCAL_IMAGES: $IMAGES (build or release)" >&2; exit 1 ;; esac
+export YARDLOCK_LOCAL_SCANNERS="${YARDLOCK_LOCAL_SCANNERS:-$DEFAULT_SCANNERS}" YARDLOCK_LOCAL_POLICY="$POLICY_FILE"
 if [ "$PUBLIC_PORT" = 443 ]; then PUBLIC_HOSTPORT="$LOCAL_HOST"; else PUBLIC_HOSTPORT="$LOCAL_HOST:$PUBLIC_PORT"; fi
 PUBLIC_URL="https://$PUBLIC_HOSTPORT"
 # Caddy answers on the public port too (containers reach it by name), plus the published one when they differ.
