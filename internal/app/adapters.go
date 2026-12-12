@@ -141,6 +141,12 @@ func (d *Deps) buildAdapterSet(reg prometheus.Registerer, ociAuth *oci.AuthConfi
 				return nil, fmt.Errorf("raw artifacts: %w", err)
 			}
 		}
+		for _, a := range arts {
+			if a.Signature == "" {
+				d.Log.Warn("raw artifact is checksum-only: the checksum comes from the same origin as the file, so it proves integrity, not who published it",
+					"package", a.Package)
+			}
+		}
 		f, err := pinning.New(d.pinningConfig(reg, "raw"))
 		if err != nil {
 			return nil, fmt.Errorf("raw pinning: %w", err)

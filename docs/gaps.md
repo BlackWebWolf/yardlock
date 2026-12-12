@@ -299,6 +299,7 @@ Decided by the owner, 2026-12-12.
   - F19: signing-key acceptance has no authority check.
 - Before going public, fix at least F16 and F18, or move the open items to private tracking (e.g. GitHub security advisories) and keep only fixed items in the public doc.
 - Acceptance: no open finding of medium or higher in public docs without a linked fix or an accepted-risk rationale.
+- Done: no finding in `docs/security/review-2026-12.md` is open. F16 fixed: the scan key reaches the worker as `YARDLOCK_SCAN_KEY` (env, no file in the chart or the local stack), every `yardlock` process is non-dumpable (`internal/procguard`), and checks never inherit the environment; residual risk documented. F18 fixed: revoked/rejected index children and their exclusive blobs are refused, the index stays served unchanged (`TestOCIRead/revoked_child_is_not_served_through_its_index`). F17 fixed: `networkPolicy.upstreamRegistryExcept` on `0.0.0.0/0`; stale `deploy/scan-worker/pod.yaml` deleted. F21: optional token `expires_at`; scopes accepted. F25: load-time warning for checksum-only raw artifacts. F08, F19, F22, F27 and the token-read part of F14 accepted, each with its rationale and plan.
 
 ### G-OSS-5 (P3) Hygiene
 - `go test ./...` walks into `web/node_modules` (it picked up `web/node_modules/flatted/golang/pkg/flatted`). Harmless, but exclude it or document it.

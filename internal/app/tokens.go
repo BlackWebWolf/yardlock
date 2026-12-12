@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/BlackWebWolf/yardlock/internal/auth"
 	"github.com/BlackWebWolf/yardlock/internal/core"
@@ -16,6 +17,8 @@ type tokenEntry struct {
 	Subject string   `json:"subject"`
 	Display string   `json:"display"`
 	Groups  []string `json:"groups"`
+	// ExpiresAt (RFC 3339) is optional; an expired token stops authenticating without a restart.
+	ExpiresAt *time.Time `json:"expires_at"`
 }
 
 // loadTokens fills an in-memory store from path; there is no DB-backed token store yet.
@@ -35,6 +38,9 @@ func loadTokens(ctx context.Context, path string) (*auth.MemTokenStore, error) {
 		}
 		rec := auth.TokenRecord{Principal: core.Principal{Subject: e.Subject, Display: e.Display, Kind: core.PrincipalToken, Groups: e.Groups}}
 		copy(rec.Hash[:], b)
+		if e.ExpiresAt != nil {
+			rec.ExpiresAt = *e.ExpiresAt
+		}
 		if err := s.Put(ctx, rec); err != nil {
 			return nil, err
 		}

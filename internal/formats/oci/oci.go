@@ -483,7 +483,9 @@ func (v *view) has(id core.ID) bool {
 	return slices.ContainsFunc(v.approved, func(x core.Version) bool { return x.ID == id })
 }
 
-// expand collects the manifests and blobs of every approved version, descending into indexes.
+// expand collects the manifests and blobs of every approved version, descending into indexes. An
+// index contributes only its own manifest; each child contributes its files unless the child version is
+// rejected or revoked, so a revoked platform manifest is not served through an index approved earlier.
 func (v *view) expand(ctx context.Context) error {
 	if v.expanded {
 		return nil
@@ -497,19 +499,30 @@ func (v *view) expand(ctx context.Context) error {
 		root := core.Digest(ver.Name)
 		mt := ""
 		for _, f := range files {
-			v.blobs[f.Digest] = struct{}{}
 			if f.Digest == root {
 				mt = f.MediaType
 			}
 		}
-		v.blobs[root] = struct{}{}
-		v.manifests[root] = mt
+		v.add(root, mt, files)
 		if err := v.walk(ctx, root, mt, 0); err != nil {
 			return err
 		}
 	}
 	v.expanded = true
 	return nil
+}
+
+// add makes manifest d servable with its files; an index's files list its children's blobs, which
+// walk adds per child instead.
+func (v *view) add(d core.Digest, mt string, files []core.VersionFile) {
+	v.manifests[d] = mt
+	v.blobs[d] = struct{}{}
+	if types.MediaType(mt).IsIndex() {
+		return
+	}
+	for _, f := range files {
+		v.blobs[f.Digest] = struct{}{}
+	}
 }
 
 func (v *view) walk(ctx context.Context, d core.Digest, mt string, depth int) error {
@@ -530,22 +543,22 @@ func (v *view) walk(ctx context.Context, d core.Digest, mt string, depth int) er
 	}
 	for _, desc := range idx.Manifests {
 		cd := core.Digest(desc.Digest.String())
-		v.manifests[cd] = string(desc.MediaType)
-		v.blobs[cd] = struct{}{}
+		cmt := string(desc.MediaType)
+		var files []core.VersionFile
 		child, err := v.a.deps.Catalog.GetVersion(ctx, core.VersionKey{Ref: v.pkg.Ref, Version: string(cd)})
 		switch {
 		case err == nil:
-			files, err := v.a.deps.Catalog.ListFiles(ctx, child.ID)
-			if err != nil {
-				return err
+			if blocked.Denied(child.State) {
+				continue
 			}
-			for _, f := range files {
-				v.blobs[f.Digest] = struct{}{}
+			if files, err = v.a.deps.Catalog.ListFiles(ctx, child.ID); err != nil {
+				return err
 			}
 		case !errors.Is(err, core.ErrNotFound):
 			return err
 		}
-		if err := v.walk(ctx, cd, string(desc.MediaType), depth+1); err != nil {
+		v.add(cd, cmt, files)
+		if err := v.walk(ctx, cd, cmt, depth+1); err != nil {
 			return err
 		}
 	}

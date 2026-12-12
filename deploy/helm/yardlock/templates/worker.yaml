@@ -82,7 +82,8 @@ spec:
             # Scan role only: no upstream, OIDC or session credentials (ADR 0006). The worker refuses
             # to start if this role can write approvals or read requests.
             {{- include "yardlock.secretEnv" (dict "env" "YARDLOCK_DATABASE_DSN_SCAN" "ref" .Values.secrets.scanDatabaseDsn) | nindent 12 }}
-            - {name: YARDLOCK_SCAN_KEY_FILE, value: /var/run/yardlock/scan-key/key}
+            # An env var, not a file: the checks cannot read the worker's environment, but could read a file.
+            {{- include "yardlock.secretEnv" (dict "env" "YARDLOCK_SCAN_KEY" "ref" .Values.secrets.scanSigningKey) | nindent 12 }}
             - {name: YARDLOCK_SCANNERS, value: {{ join "," .Values.config.scan.scanners | quote }}}
             - {name: YARDLOCK_SCAN_TIMEOUT, value: {{ .Values.config.scan.timeout | quote }}}
             - {name: YARDLOCK_SCAN_CONCURRENCY, value: {{ .Values.config.scan.concurrency | quote }}}
@@ -100,7 +101,6 @@ spec:
           resources: {{- toYaml .Values.worker.resources | nindent 12 }}
           volumeMounts:
             - {name: tmp, mountPath: /tmp}
-            - {name: scan-key, mountPath: /var/run/yardlock/scan-key, readOnly: true}
             - {name: vuln-db, mountPath: /var/cache/yardlock/vuln, readOnly: true}
             {{- include "yardlock.checksVolumeMount" . | nindent 12 }}
       volumes:
@@ -120,12 +120,6 @@ spec:
             items:
               - {key: .dockerconfigjson, path: config.json}
         {{- end }}
-        - name: scan-key
-          secret:
-            secretName: {{ .Values.secrets.scanSigningKey.name }}
-            defaultMode: 0400
-            items:
-              - {key: {{ .Values.secrets.scanSigningKey.key }}, path: key}
       {{- with .Values.worker.nodeSelector }}
       nodeSelector: {{- toYaml . | nindent 8 }}
       {{- end }}

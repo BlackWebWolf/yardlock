@@ -132,7 +132,10 @@ type Config struct {
 	UpstreamDenyCIDRs      []string
 	UpstreamAllowHTTPHosts []string
 
-	ScanKeyFile string
+	// ScanKey is the hex Ed25519 seed the scan worker signs verdicts with. ScanKeyFromFile records the
+	// _FILE form, which leaves the key readable to the checks the worker runs.
+	ScanKey         string
+	ScanKeyFromFile bool
 	// ScanAllowPrivilegedDB lets the scan worker start with a role that can write approvals (dev only).
 	ScanAllowPrivilegedDB bool
 	// ScanTrustedKeys are hex Ed25519 public keys whose verdicts the gateway trusts.
@@ -366,7 +369,8 @@ func load(l *loader) (Config, error) {
 		OCIDefaultFeed:         l.str("OCI_DEFAULT_FEED", ""),
 		RawArtifactsFile:       l.str("RAW_ARTIFACTS_FILE", ""),
 		AllowShadowProtected:   l.boolean("ALLOW_SHADOW_PROTECTED"),
-		ScanKeyFile:            l.str("SCAN_KEY_FILE", ""),
+		ScanKey:                l.secret("SCAN_KEY"),
+		ScanKeyFromFile:        strings.TrimSpace(l.getenv(prefix+"SCAN_KEY_FILE")) != "",
 		ScanAllowPrivilegedDB:  l.boolean("SCAN_ALLOW_PRIVILEGED_DB"),
 		ScanTrustedKeys:        list(l.str("SCAN_TRUSTED_KEYS", "")),
 		Scanners:               list(l.str("SCANNERS", "")),
@@ -723,7 +727,7 @@ func (c Config) Require(role Role) error {
 				"%sOCI_TOKEN_KEY is required for the oci format (or set %sOCI_ANONYMOUS_PULL=true)", prefix, prefix)
 		}
 	case RoleScan:
-		need(c.ScanKeyFile != "", "%sSCAN_KEY_FILE is required for the scan worker", prefix)
+		need(c.ScanKey != "", "%sSCAN_KEY is required for the scan worker", prefix)
 		need(len(c.Scanners) > 0, "%sSCANNERS is required for the scan worker", prefix)
 	default:
 		errs = append(errs, fmt.Errorf("unknown role %q", role))

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/BlackWebWolf/yardlock/internal/core"
 )
@@ -18,10 +19,11 @@ const TokenPrefix = "ylk_"
 
 var ErrTokenNotFound = errors.New("auth: token not found")
 
-// TokenRecord never holds the plaintext token.
+// TokenRecord never holds the plaintext token. A zero ExpiresAt never expires.
 type TokenRecord struct {
 	Hash      [sha256.Size]byte
 	Principal core.Principal
+	ExpiresAt time.Time
 }
 
 type TokenStore interface {
@@ -51,6 +53,9 @@ func VerifyToken(ctx context.Context, s TokenStore, tok string) (core.Principal,
 		return core.Principal{}, ErrInvalidToken
 	}
 	if subtle.ConstantTimeCompare(rec.Hash[:], h[:]) != 1 {
+		return core.Principal{}, ErrInvalidToken
+	}
+	if !rec.ExpiresAt.IsZero() && !time.Now().Before(rec.ExpiresAt) {
 		return core.Principal{}, ErrInvalidToken
 	}
 	p := rec.Principal

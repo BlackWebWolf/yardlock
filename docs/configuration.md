@@ -82,7 +82,7 @@ The `_FILE` forms are `YARDLOCK_DATABASE_DSN_FILE`, `YARDLOCK_DATABASE_DSN_MIGRA
 | `YARDLOCK_MEMBER_GROUPS` | | | serve | Groups that grant only sign-in, reading and requesting; listed so admins can assign them. |
 | `YARDLOCK_REVOKER_GROUPS` | | | serve | Groups that may revoke a version in any feed without being approvers. |
 | `YARDLOCK_AUDIT_GROUPS` | (API default) | | serve | Groups that may read the audit log through the API. |
-| `YARDLOCK_API_TOKENS_FILE` | | static API tokens | serve | JSON file of hashed static API tokens. |
+| `YARDLOCK_API_TOKENS_FILE` | | static API tokens | serve | JSON file of hashed static API tokens (`sha256`, `subject`, `display`, `groups`, optional `expires_at` in RFC 3339). |
 | `YARDLOCK_CI_JWT_ISSUER` | | CI pipeline auth | serve | Issuer of CI job JWTs (e.g. GitLab); set together with the audience. |
 | `YARDLOCK_CI_JWT_AUDIENCE` | | CI pipeline auth | serve | Expected `aud` of CI job JWTs. |
 | `YARDLOCK_CI_JWT_NAMESPACES` | | CI issuer set | serve | Project namespaces whose pipelines are accepted. |
@@ -131,7 +131,7 @@ non-alphanumeric character replaced by `_` (Docker Hub is `DOCKER_IO`). Read by 
 | --- | --- | --- | --- | --- |
 | `YARDLOCK_SCANNERS` | | scan | scan, vuln-db | Checks to run: built-ins `noop`, `integrity`, `npm-heuristics`, `eol`, `trivy`, `osv`, `grype`, plus any from the checks file. |
 | `YARDLOCK_CHECKS_FILE` | | external checks | all server commands | YAML declaring external checks, added to the built-in registry. |
-| `YARDLOCK_SCAN_KEY_FILE` | | scan | scan | Ed25519 private key the scan worker signs verdicts with. |
+| `YARDLOCK_SCAN_KEY` | | scan | scan | *secret*. Hex Ed25519 seed the scan worker signs verdicts with. Pass it as the variable, not `YARDLOCK_SCAN_KEY_FILE`: the worker hides its own environment from the checks it runs, but a key file stays readable to them (the worker logs a warning). |
 | `YARDLOCK_SCAN_TRUSTED_KEYS` | | | serve, jobs | Hex Ed25519 public keys whose verdicts the gateway trusts. |
 | `YARDLOCK_SCAN_TIMEOUT` | `5m` | | scan | Time limit of one scan. |
 | `YARDLOCK_SCAN_CONCURRENCY` | `2` | | scan | Parallel scans per worker (1-256). |

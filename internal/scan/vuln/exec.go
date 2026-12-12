@@ -66,6 +66,9 @@ func Run(ctx context.Context, bin string, args, env []string, dir string, maxOut
 	var errb tail
 	cmd := exec.CommandContext(cctx, path, args...)
 	cmd.Env = env
+	if env == nil {
+		cmd.Env = []string{}
+	}
 	cmd.Dir = dir
 	cmd.Stdout = out
 	cmd.Stderr = &errb

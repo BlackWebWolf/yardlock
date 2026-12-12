@@ -78,3 +78,13 @@ with another role. A compromised scanner can at most insert verdicts (which poli
 signed by a trusted key) and work or stall scan jobs.
 
 Evaluation is triggered the same way: the jobs worker polls `scan_runs` for runs without `evaluation_enqueued_at` (migration 0008) and enqueues `evaluate` for their pending items in the claiming transaction; the scan worker only stores verdicts.
+
+## Addendum (security review 2026-12 F16): the checks cannot read the key
+
+The scanner CLIs run in the worker's container under its uid, so a mounted key file would be readable
+by any of them. The key is passed as `YARDLOCK_SCAN_KEY` (env var), every `yardlock` process marks
+itself non-dumpable at start (`PR_SET_DUMPABLE=0`, as ssh-agent does), and checks get a clean
+environment. A compromised check therefore cannot read the key from a file, from the worker's
+`/proc/<pid>/environ` or memory, or from its own environment. It can still influence verdicts the
+worker signs while it runs (its own output, files of concurrent scans); see the review for the
+residual risk.

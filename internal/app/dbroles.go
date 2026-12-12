@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -18,6 +19,7 @@ import (
 	"github.com/BlackWebWolf/yardlock/internal/catalog"
 	"github.com/BlackWebWolf/yardlock/internal/config"
 	"github.com/BlackWebWolf/yardlock/internal/core"
+	"github.com/BlackWebWolf/yardlock/internal/procguard"
 	"github.com/BlackWebWolf/yardlock/internal/provenance"
 	"github.com/BlackWebWolf/yardlock/internal/queue"
 	"github.com/BlackWebWolf/yardlock/internal/scan"
@@ -75,7 +77,14 @@ func managedRoles(cfg config.Config) (catalog.Roles, error) {
 // buildScan composes the scan worker from only what ADR 0006 allows it: the scan DB role (checked),
 // quarantine reads, the scan key and its own River queue. No catalog, queue or notifier.
 func (w *Worker) buildScan(ctx context.Context, cfg config.Config, log *slog.Logger, o Options, workers *river.Workers) error {
-	key, err := scan.LoadKey(cfg.ScanKeyFile)
+	if err := procguard.Protect(); err != nil {
+		return err
+	}
+	if cfg.ScanKeyFromFile {
+		log.Warn("YARDLOCK_SCAN_KEY_FILE leaves the scan key readable to every check this worker runs; pass it as YARDLOCK_SCAN_KEY")
+	}
+	key, err := scan.ParseKey(cfg.ScanKey)
+	_ = os.Unsetenv("YARDLOCK_SCAN_KEY")
 	if err != nil {
 		return fmt.Errorf("scan key: %w", err)
 	}

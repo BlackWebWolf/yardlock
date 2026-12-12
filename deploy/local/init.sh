@@ -40,9 +40,12 @@ secrets() {
 		rmdir "$STATE_DIR/host"
 	fi
 	retarget_idp
-	chmod 0600 "$STATE_DIR"/secrets.tar "$STATE_DIR"/passwords "$STATE_DIR"/tokens.env "$STATE_DIR"/public.env
+	# The scan key reaches the worker as an env var, never as a file its checks could read.
+	printf 'YARDLOCK_SCAN_KEY=%s\n' "$(tar -xOf "$STATE_DIR/secrets.tar" scan/scan.key)" >"$STATE_DIR/scan.env"
+	chmod 0600 "$STATE_DIR"/secrets.tar "$STATE_DIR"/passwords "$STATE_DIR"/tokens.env "$STATE_DIR"/public.env "$STATE_DIR"/scan.env
 	ensure_secrets_volume
-	sum=$(shasum -a 256 "$STATE_DIR/secrets.tar" | cut -d' ' -f1)
+	# The suffix changes whenever the volume layout does, so existing volumes reload once.
+	sum="$(shasum -a 256 "$STATE_DIR/secrets.tar" | cut -d' ' -f1) layout-2"
 	if [ "$(volsh 'cat /s/.loaded 2>/dev/null || true' </dev/null)" = "$sum" ]; then
 		return 0
 	fi
@@ -52,7 +55,7 @@ secrets() {
 		rm -f /s/.loaded
 		find /s -mindepth 1 -maxdepth 1 ! -name ca -exec rm -rf {} +
 		tar -xf - -C /s
-		rm -rf /s/host
+		rm -rf /s/host /s/scan/scan.key
 		mkdir -p /s/ca
 		chown -R 70:70 /s/postgres
 		chown -R 65532:65532 /s/migrate /s/gateway /s/jobs /s/scan /s/audit /s/devidp

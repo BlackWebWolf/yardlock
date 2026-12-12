@@ -192,10 +192,11 @@ services:
   scan:
     image: yardlock-scanner:${YARDLOCK_LOCAL_TAG:-local}
     command: ["worker", "--role=scan"]
+    # YARDLOCK_SCAN_KEY, written by init.sh: an env var stays hidden from the checks, a file would not.
+    env_file: [{path: "${YARDLOCK_LOCAL_STATE_DIR:-./.state}/scan.env", required: false}]
     environment:
       <<: *common-env
       YARDLOCK_DATABASE_DSN_SCAN_FILE: /run/secrets/yardlock/dsn
-      YARDLOCK_SCAN_KEY_FILE: /run/secrets/yardlock/scan.key
       YARDLOCK_SCANNERS: ${YARDLOCK_LOCAL_SCANNERS:-integrity,npm-heuristics,eol,trivy,osv}
       YARDLOCK_VULN_CACHE_DIR: /tmp/vuln
       YARDLOCK_SCAN_CONCURRENCY: "1"

@@ -12,6 +12,7 @@ import (
 	"github.com/BlackWebWolf/yardlock/internal/catalog"
 	"github.com/BlackWebWolf/yardlock/internal/cli"
 	"github.com/BlackWebWolf/yardlock/internal/config"
+	"github.com/BlackWebWolf/yardlock/internal/procguard"
 	"github.com/BlackWebWolf/yardlock/internal/server"
 )
 
@@ -115,6 +116,11 @@ func printHelp(w io.Writer) {
 }
 
 func main() {
+	// Before anything can start a child: the scan worker and vuln-db run scanner CLIs on hostile input.
+	if err := procguard.Protect(); err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, "yardlock:", err)
+		os.Exit(1)
+	}
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
