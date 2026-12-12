@@ -42,8 +42,8 @@ func TestOCIAnonymousPullCIDRs(t *testing.T) {
 		"YARDLOCK_BLOB_BACKEND": "fs", "YARDLOCK_BLOB_FS_ROOT": t.TempDir(), "YARDLOCK_FORMATS": "oci",
 		"YARDLOCK_OCI_TOKEN_KEY":            base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32))),
 		"YARDLOCK_OCI_ANONYMOUS_PULL_CIDRS": "127.0.0.0/8", "YARDLOCK_OCI_ANONYMOUS_PULL_FEEDS": "nosuchfeed",
-		"YARDLOCK_OCI_ENDPOINTS":            "docker.io=" + ociUp.Host,
-		"YARDLOCK_UPSTREAM_ALLOW_CIDRS":     "127.0.0.0/8,::1", "YARDLOCK_UPSTREAM_ALLOW_HTTP_HOSTS": "127.0.0.1,localhost,::1",
+		"YARDLOCK_OCI_ENDPOINTS":        "docker.io=" + ociUp.Host,
+		"YARDLOCK_UPSTREAM_ALLOW_CIDRS": "127.0.0.0/8,::1", "YARDLOCK_UPSTREAM_ALLOW_HTTP_HOSTS": "127.0.0.1,localhost,::1",
 		"YARDLOCK_LISTEN_ADDR": "127.0.0.1:0", "YARDLOCK_METRICS_ADDR": "127.0.0.1:1",
 		"YARDLOCK_FEED_MODES": "sandbox=shadow",
 	}
