@@ -16,6 +16,9 @@ const (
 	KindVersionExpiring   core.NotificationKind = "version.expiring"
 	KindSigningKeyChanged core.NotificationKind = "signing_key.changed"
 	KindScanFailed        core.NotificationKind = "scan.failed"
+	// KindRequestCompleted is sent once per request when no item is pending: one summary instead of
+	// reading every per-item request.decided event.
+	KindRequestCompleted core.NotificationKind = "request.completed"
 )
 
 const (
@@ -44,7 +47,17 @@ type Event struct {
 	VersionID  core.ID               `json:"version_id,omitempty"`
 	ExpiresAt  *time.Time            `json:"expires_at,omitempty"`
 	Details    map[string]string     `json:"details,omitempty"`
+	Items      []EventItem           `json:"items,omitempty"` // request.completed: every item and how it ended
 	URL        string                `json:"url,omitempty"`
+}
+
+// EventItem is one item of a completed request.
+type EventItem struct {
+	Package   string `json:"package"`
+	Version   string `json:"version"`
+	Status    string `json:"status"`               // approved or rejected
+	DecidedBy string `json:"decided_by,omitempty"` // "policy", "pipeline" (refused before review) or the person
+	Reason    string `json:"reason,omitempty"`
 }
 
 func (e Event) Critical() bool { return e.Severity == SeverityCritical }

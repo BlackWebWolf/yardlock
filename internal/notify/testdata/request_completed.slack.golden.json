@@ -1,0 +1,55 @@
+{
+  "blocks": [
+    {
+      "text": {
+        "emoji": true,
+        "text": ":information_source: Request #42 partly approved: 1 approved, 2 rejected",
+        "type": "plain_text"
+      },
+      "type": "header"
+    },
+    {
+      "fields": [
+        {
+          "text": "*Feeds*\nstaging, prod",
+          "type": "mrkdwn"
+        },
+        {
+          "text": "*Requester*\noidc:alice@example.com",
+          "type": "mrkdwn"
+        }
+      ],
+      "type": "section"
+    },
+    {
+      "text": {
+        "text": ":white_check_mark: `npm:lodash@4.17.21` approved by policy: policy auto-approve: checked: integrity=pass\n:no_entry: `npm:left-pad@1.3.0` rejected by oidc:bob@example.com: install script \u0026lt;curl | sh\u0026gt;\n:no_entry: `raw:jqlang/jq@1.7.1` rejected: publisher checksum mismatch",
+        "type": "mrkdwn"
+      },
+      "type": "section"
+    },
+    {
+      "elements": [
+        {
+          "text": {
+            "text": "Open in Yardlock",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "url": "https://yardlock.example.com/requests/42"
+        }
+      ],
+      "type": "actions"
+    },
+    {
+      "elements": [
+        {
+          "text": "info | request.completed | 2026-12-08T10:00:00Z",
+          "type": "mrkdwn"
+        }
+      ],
+      "type": "context"
+    }
+  ],
+  "text": ":information_source: Request #42 partly approved: 1 approved, 2 rejected"
+}

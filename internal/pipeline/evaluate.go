@@ -199,6 +199,7 @@ func (p *Pipeline) decide(ctx context.Context, req core.Request, item core.Reque
 			p.cfg.Log.ErrorContext(ctx, "decision hook", "item", d.Item.ID, "err", err)
 		}
 	}
+	p.completed(ctx, res.Request)
 	return nil
 }
 

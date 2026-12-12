@@ -1,0 +1,20 @@
+{
+  "schema": "yardlock.event.v1",
+  "id": "1395fc155ed610d7",
+  "kind": "request.decided",
+  "severity": "info",
+  "occurred_at": "2026-12-08T10:00:00Z",
+  "title": "Version approved",
+  "package": "npm:lodash",
+  "version": "4.17.21",
+  "feeds": [
+    "staging"
+  ],
+  "requester": "oidc:alice@example.com",
+  "decider": "policy",
+  "decision": "approve",
+  "reason": "policy auto-approve: checked: integrity=pass, osv=pass",
+  "request_id": 42,
+  "version_id": 7,
+  "url": "https://yardlock.example.com/requests/42"
+}

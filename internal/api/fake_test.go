@@ -261,6 +261,14 @@ type recorder struct {
 	mu        sync.Mutex
 	decisions []DecisionEvent
 	created   []core.Request
+	completed []core.Request
+}
+
+func (h *recorder) OnRequestCompleted(_ context.Context, r core.Request) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.completed = append(h.completed, r)
+	return nil
 }
 
 func (h *recorder) OnRequestCreated(_ context.Context, r core.Request) error {

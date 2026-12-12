@@ -90,6 +90,33 @@ func events(t *testing.T) map[string]func(*Notifier) error {
 				ID: 11, Kind: core.DecisionPromotion, Decider: bob, Feeds: []string{"prod"}, SourceFeed: "staging",
 			}})
 		},
+		"decided_by_policy": func(n *Notifier) error {
+			return n.OnDecision(ctx, api.DecisionEvent{Version: ver, Request: &req, Decision: core.Decision{
+				ID: 12, Kind: core.DecisionApprove, Decider: core.SystemPrincipal, Feeds: []string{"staging"},
+				Reason: "policy auto-approve: checked: integrity=pass, osv=pass",
+			}})
+		},
+		"needs_review": func(n *Notifier) error {
+			return n.Notify(ctx, core.Notification{Kind: core.NotifyNeedsReview, RequestID: 42, VersionID: 7,
+				Subject: "Review needed: npm:lodash@4.17.21", Body: "osv: GHSA-xxxx high"})
+		},
+		"request_completed": func(n *Notifier) error {
+			n.decs = func(_ context.Context, v core.ID) ([]core.Decision, error) {
+				return map[core.ID][]core.Decision{
+					7: {{RequestItemID: 1, Kind: core.DecisionApprove, Decider: core.SystemPrincipal, Reason: "policy auto-approve: checked: integrity=pass", DecidedAt: t0}},
+					8: {{RequestItemID: 2, Kind: core.DecisionReject, Decider: bob, Reason: "install script <curl | sh>", DecidedAt: t0}},
+				}[v], nil
+			}
+			r := req
+			r.Status = core.RequestDecided
+			r.Items = []core.RequestItem{
+				{ID: 1, VersionID: 7, Key: core.VersionKey{Ref: pkgRef, Version: "4.17.21"}, Status: core.ItemApproved},
+				{ID: 2, VersionID: 8, Key: core.VersionKey{Ref: core.PackageRef{Format: core.FormatNPM, Name: "left-pad"}, Version: "1.3.0"}, Status: core.ItemRejected},
+				{ID: 3, VersionID: 9, Key: core.VersionKey{Ref: core.PackageRef{Format: core.FormatRaw, Name: "jqlang/jq"}, Version: "1.7.1"}, Status: core.ItemRejected,
+					Outcome: &core.Outcome{Kind: core.OutcomeReject, Reasons: []string{"publisher checksum mismatch"}}},
+			}
+			return n.OnRequestCompleted(ctx, r)
+		},
 		"expiring": func(n *Notifier) error { return n.VersionExpiring(ctx, ver) },
 		"digest_mismatch": func(n *Notifier) error {
 			return n.Alert(ctx, pinning.Mismatch{
@@ -376,5 +403,79 @@ func TestNoSecretsInLogs(t *testing.T) {
 		if strings.Contains(j.Notification.Body, secret) || strings.Contains(j.Notification.Body, "slackSecretToken") {
 			t.Error("job body leaks sink config")
 		}
+	}
+}
+
+func TestRequestCompletedTitlesAndID(t *testing.T) {
+	ctx := context.Background()
+	mk := func(st ...core.ItemStatus) core.Request {
+		r := core.Request{ID: 5, Requester: alice, Status: core.RequestDecided}
+		for i, s := range st {
+			r.Items = append(r.Items, core.RequestItem{ID: core.ID(i + 1), VersionID: core.ID(i + 1), Key: core.VersionKey{Ref: pkgRef, Version: "1"}, Status: s})
+		}
+		return r
+	}
+	for want, r := range map[string]core.Request{
+		"Request #5 approved":                                mk(core.ItemApproved, core.ItemApproved),
+		"Request #5 rejected":                                mk(core.ItemRejected),
+		"Request #5 partly approved: 1 approved, 2 rejected": mk(core.ItemApproved, core.ItemRejected, core.ItemRejected),
+	} {
+		n, q := newNotifier(t, SinkConfig{Name: "s", Type: SinkWebhook, URL: "https://x", Secret: "k"})
+		if err := n.OnRequestCompleted(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+		if err := n.OnRequestCompleted(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+		var env envelope
+		if err := json.Unmarshal([]byte(q.jobs[0].Notification.Body), &env); err != nil {
+			t.Fatal(err)
+		}
+		if env.Event.Title != want {
+			t.Errorf("title %q, want %q", env.Event.Title, want)
+		}
+		if q.opts[0].UniqueKey != q.opts[1].UniqueKey {
+			t.Errorf("repeated completion has a new unique key: %s vs %s", q.opts[0].UniqueKey, q.opts[1].UniqueKey)
+		}
+	}
+}
+
+func TestSlackItemsCapped(t *testing.T) {
+	var items []EventItem
+	for range 40 {
+		items = append(items, EventItem{Package: "npm:x", Version: "1.0.0", Status: "approved", DecidedBy: "policy", Reason: strings.Repeat("r", 500)})
+	}
+	got := slackItems(items)
+	if n := len([]rune(got)); n > 3000 || !strings.Contains(got, "and 25 more") {
+		t.Fatalf("len %d:\n%s", n, got)
+	}
+}
+
+func TestDeciderNames(t *testing.T) {
+	for _, c := range []struct {
+		p    core.Principal
+		want string
+	}{
+		{core.SystemPrincipal, "policy"},
+		{core.Principal{Subject: "system:pipeline"}, "pipeline"},
+		{core.Principal{Subject: "oidc:carol@example.com"}, "oidc:carol@example.com"},
+	} {
+		if got := deciderName(c.p); got != c.want {
+			t.Errorf("%+v: %q, want %q", c.p, got, c.want)
+		}
+	}
+}
+
+func TestNeedsReviewRepeatSharesUniqueKey(t *testing.T) {
+	n, q := newNotifier(t, SinkConfig{Name: "s", Type: SinkSlack, URL: "https://x"})
+	c := core.Notification{Kind: core.NotifyNeedsReview, RequestID: 2, VersionID: 7, Subject: "Review needed", Body: "osv high"}
+	for range 2 {
+		n.now = func() time.Time { return time.Now() }
+		if err := n.Notify(context.Background(), c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if q.opts[0].UniqueKey != q.opts[1].UniqueKey {
+		t.Fatalf("keys differ: %s %s", q.opts[0].UniqueKey, q.opts[1].UniqueKey)
 	}
 }

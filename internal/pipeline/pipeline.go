@@ -39,6 +39,7 @@ type Store interface {
 // DecisionHook is told about decisions the pipeline takes itself (api.Hooks satisfies it).
 type DecisionHook interface {
 	OnDecision(ctx context.Context, e api.DecisionEvent) error
+	OnRequestCompleted(ctx context.Context, r core.Request) error
 }
 
 type Config struct {
@@ -135,3 +136,5 @@ func (h RequestHook) OnRequestCreated(ctx context.Context, r core.Request) error
 }
 
 func (RequestHook) OnDecision(context.Context, api.DecisionEvent) error { return nil }
+
+func (RequestHook) OnRequestCompleted(context.Context, core.Request) error { return nil }

@@ -194,13 +194,16 @@ func TestDecideAuthzMatrix(t *testing.T) {
 				if e.Code != c.wantErr {
 					t.Fatalf("code %q want %q", e.Code, c.wantErr)
 				}
-				if len(f.hook.decisions) != 0 || f.cat.versions[1].State != core.StateNeedsReview {
+				if len(f.hook.decisions) != 0 || len(f.hook.completed) != 0 || f.cat.versions[1].State != core.StateNeedsReview {
 					t.Fatal("denied decision changed state")
 				}
 				return
 			}
 			if f.cat.versions[1].State != core.StateApproved || len(f.hook.decisions) != 1 {
 				t.Fatalf("state %s hooks %d", f.cat.versions[1].State, len(f.hook.decisions))
+			}
+			if len(f.hook.completed) != 1 || int64(f.hook.completed[0].ID) != r.ID || f.hook.completed[0].Status != core.RequestDecided {
+				t.Fatalf("completed hook: %+v", f.hook.completed)
 			}
 		})
 	}

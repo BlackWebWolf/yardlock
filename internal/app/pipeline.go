@@ -41,6 +41,7 @@ func (n pipelineNotifier) Notify(ctx context.Context, c core.Notification) error
 	return n.Publish(ctx, notify.Event{
 		Schema: notify.SchemaV1, ID: hex.EncodeToString(sum[:8]), Kind: c.Kind, Severity: notify.SeverityCritical,
 		OccurredAt: at, Title: c.Subject, Reason: c.Body, RequestID: c.RequestID, VersionID: c.VersionID,
+		URL: n.SubjectLink(c.RequestID, c.VersionID),
 	})
 }
 

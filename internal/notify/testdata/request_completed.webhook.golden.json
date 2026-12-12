@@ -1,0 +1,37 @@
+{
+  "schema": "yardlock.event.v1",
+  "id": "5fbf66b7401bbfbf",
+  "kind": "request.completed",
+  "severity": "info",
+  "occurred_at": "2026-12-08T10:00:00Z",
+  "title": "Request #42 partly approved: 1 approved, 2 rejected",
+  "feeds": [
+    "staging",
+    "prod"
+  ],
+  "requester": "oidc:alice@example.com",
+  "request_id": 42,
+  "items": [
+    {
+      "package": "npm:lodash",
+      "version": "4.17.21",
+      "status": "approved",
+      "decided_by": "policy",
+      "reason": "policy auto-approve: checked: integrity=pass"
+    },
+    {
+      "package": "npm:left-pad",
+      "version": "1.3.0",
+      "status": "rejected",
+      "decided_by": "oidc:bob@example.com",
+      "reason": "install script \u003ccurl | sh\u003e"
+    },
+    {
+      "package": "raw:jqlang/jq",
+      "version": "1.7.1",
+      "status": "rejected",
+      "reason": "publisher checksum mismatch"
+    }
+  ],
+  "url": "https://yardlock.example.com/requests/42"
+}
