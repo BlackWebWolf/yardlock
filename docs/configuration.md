@@ -101,6 +101,7 @@ The `_FILE` forms are `YARDLOCK_DATABASE_DSN_FILE`, `YARDLOCK_DATABASE_DSN_MIGRA
 | `YARDLOCK_OCI_ANONYMOUS_PULL` | `false` | | serve | Allow OCI pulls without a token. |
 | `YARDLOCK_OCI_ENDPOINTS` | | private registries | serve, jobs | `host=endpoint,...`: maps a registry host in image names to the host dialled; every key is an allowed registry. |
 | `YARDLOCK_OCI_PLATFORMS` | (all) | | serve, jobs | Allow-list of `os/arch[/variant]` kept from image indexes. |
+| `YARDLOCK_OCI_DEFAULT_FEED` | (off) | | serve | Feed that serves OCI names whose first element is not a known feed, as Docker Hub names, so the gateway can act as a `registry-mirrors` entry; must name an existing feed. |
 | `YARDLOCK_OCI_PRESIGN_TTL` | (off) | | serve | Redirect OCI blob GETs to presigned S3 URLs valid this long; needs backend `s3` and clients that reach S3. |
 | `YARDLOCK_RAW_ARTIFACTS_FILE` | | raw format used | serve, jobs | File declaring the raw download artifacts. |
 | `YARDLOCK_UPSTREAM_ALLOW_CIDRS` | | internal mirrors | serve, jobs | Private ranges upstream fetches may reach despite the default deny. |
