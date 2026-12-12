@@ -336,7 +336,12 @@ async function promoteFlow(label, s, version, v) {
   }
   const mid = await preflight('alice', s, version);
   if (mid.state.prod !== 'approved') await promoteStep(label, v.versionId, 'prod', 'carol', 'bob');
-  const after = await preflight('alice', s, version);
+  // "approved" means servable: it follows the promote job copying the blobs, which may still run.
+  let after = await preflight('alice', s, version);
+  for (const deadline = Date.now() + WAIT_MS; !ALL_FEEDS.every((f) => after.state[f] === 'approved') && Date.now() < deadline;) {
+    await sleep(2000);
+    after = await preflight('alice', s, version);
+  }
   check(`${label}: approved in sandbox, staging and prod`, ALL_FEEDS.every((f) => after.state[f] === 'approved'), JSON.stringify(after.state));
 }
 

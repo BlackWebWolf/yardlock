@@ -28,8 +28,22 @@ type pversion struct {
 	requestID core.ID
 }
 
-// approvedInSandbox approves a version published age ago into sandbox through a request capped at capAt.
+// approvedInSandbox approves a version published age ago into sandbox through a request capped at capAt
+// and waits for the promote job to copy its blobs.
 func (e *env) approvedInSandbox(age time.Duration, capAt *time.Time, verdict core.VerdictStatus, keyID string) pversion {
+	e.t.Helper()
+	v := e.approveInSandbox(age, capAt, verdict, keyID)
+	e.eventually("blobs promoted", func() bool {
+		cur, err := e.cat.GetVersionByID(context.Background(), v.ID)
+		return err == nil && cur.State == core.StateApproved && !cur.BlobsPending
+	})
+	cur, err := e.cat.GetVersionByID(context.Background(), v.ID)
+	must(e.t, err)
+	return pversion{Version: cur, requestID: v.requestID}
+}
+
+// approveInSandbox is approvedInSandbox without waiting for the promote job.
+func (e *env) approveInSandbox(age time.Duration, capAt *time.Time, verdict core.VerdictStatus, keyID string) pversion {
 	e.t.Helper()
 	ctx := context.Background()
 	e.n++
@@ -54,15 +68,9 @@ func (e *env) approvedInSandbox(age time.Duration, capAt *time.Time, verdict cor
 	req, err := e.cat.CreateRequest(ctx, core.Request{Requester: requester, Feeds: []string{"sandbox"}, Reason: "try",
 		ExpiresAt: capAt, Items: []core.RequestItem{{VersionID: v.ID}}})
 	must(e.t, err)
-	_, err = e.cat.Decide(ctx, core.DecideInput{RequestID: req.ID, Kind: core.DecisionApprove, Decider: approver, Reason: "ok"})
+	res, err := e.cat.Decide(ctx, core.DecideInput{RequestID: req.ID, Kind: core.DecisionApprove, Decider: approver, Reason: "ok"})
 	must(e.t, err)
-	e.eventually("blobs promoted", func() bool {
-		cur, err := e.cat.GetVersionByID(ctx, v.ID)
-		return err == nil && cur.State == core.StateApproved && !cur.BlobsPending
-	})
-	cur, err := e.cat.GetVersionByID(ctx, v.ID)
-	must(e.t, err)
-	return pversion{Version: cur, requestID: req.ID}
+	return pversion{Version: res.Items[0].Version, requestID: req.ID}
 }
 
 func (e *env) promotions() *Promotions {
@@ -190,4 +198,34 @@ func TestPromotionGate(t *testing.T) {
 			t.Fatalf("err = %v", err)
 		}
 	})
+}
+
+// An approver promoting right after the source approval, while the promote job is still copying blobs
+// (slow for an OCI index), must not get 409 not_approved; serving still waits for the copy.
+func TestPromotionWhileBlobsPending(t *testing.T) {
+	e := setup(t)
+	e.blobs.gate = make(chan struct{})
+	ctx := context.Background()
+	v := e.approveInSandbox(30*24*time.Hour, nil, core.VerdictPass, "trusted")
+	if v.State != core.StateApproved || !v.BlobsPending {
+		t.Fatalf("version after approval: %+v", v.Version)
+	}
+	res, err := e.promotions().Promote(ctx, promotion(v.Version, approver, "staging", "sandbox"))
+	must(t, err)
+	if res.Decision == nil || !e.activeIn(v.Version, "staging") {
+		t.Fatalf("not promoted into staging: %+v", res)
+	}
+	_, err = e.cat.Promote(ctx, promotion(v.Version, approver, "prod", "staging"))
+	must(t, err)
+	f := fixture{digest: v.Digest}
+	for _, feed := range []string{"sandbox", "staging", "prod"} {
+		if e.servable(feed, f) {
+			t.Fatalf("served in %s before the blobs were copied", feed)
+		}
+	}
+	close(e.blobs.gate)
+	e.eventually("servable in prod", func() bool { return e.servable("prod", f) })
+	if !e.servable("sandbox", f) || !e.servable("staging", f) {
+		t.Fatal("servable in every promoted feed expected")
+	}
 }

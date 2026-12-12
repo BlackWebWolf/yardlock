@@ -100,7 +100,7 @@ func (p *Promotions) eligible(ctx context.Context, v core.Version, target core.F
 	if target.PromotesFrom == nil || *target.PromotesFrom != src.ID {
 		return fmt.Errorf("%w: feed %s does not promote from %s", core.ErrInvalid, target.Name, source)
 	}
-	if !v.Servable(now) {
+	if !v.Approved(now) {
 		return fmt.Errorf("%w: version is %s", core.ErrNotApproved, v.State)
 	}
 	aps, err := p.Store.FeedApprovals(ctx, v.ID)
