@@ -19,9 +19,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   the web form or an agent. Before, such a request failed with a 404.
 - Configured raw tools are listed in the catalog at gateway start, so search, the UI and agents find them before
   the first download.
+- Helm charts (`helm` format): classic chart repositories under `/<feed>/helm/<alias>` (configured with
+  `YARDLOCK_HELM_REPOSITORIES`) and OCI charts through the registry routes. Index digests are verified and `.prov`
+  signatures too when `YARDLOCK_HELM_KEYRING_FILE` is set. New checks: `trivy-config` (chart misconfigurations)
+  and `helm-images` (images a chart deploys). `Chart.lock` is a supported lockfile. See `docs/clients/helm.md`.
 
 ### Changed
 
+- The policy must list `required_scanners.helm` (e.g. `helm: [integrity, misconfiguration]`); a policy without it
+  no longer loads. Migration 0018 adds `helm` to the format constraints.
 - The local stack configures `jq` as an example raw tool, and the tools file is now documented in
   `docs/clients/raw.md`.
 
