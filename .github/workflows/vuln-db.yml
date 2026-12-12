@@ -99,7 +99,7 @@ jobs:
           code=$(curl -sS -o /dev/null -w '%{http_code}' ${tok:+-H "Authorization: Bearer ${tok}"} \
             -H 'Accept: application/vnd.oci.image.manifest.v1+json' "https://ghcr.io/v2/${repo}/manifests/${DIGEST}")
           [ "$code" != 200 ] || { echo "::error::${IMAGE} is publicly readable; set the package to private (docs/runbooks/vuln-db-artifact.md)"; exit 1; }
-      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Sign artifact (keyless, by digest)
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
