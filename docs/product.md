@@ -23,11 +23,41 @@ gets it. The answer should come from people where it matters, and from policy wh
 
 ## Who it is for
 
-- **Platform and security engineers** who own the path from public registries into CI and production and want a
-  policy gate there.
-- **Engineering teams** that need a fast, self-service way to get a new dependency approved without a ticket queue.
-- **Auditors and compliance owners** who need evidence of who approved what, when and on which scan results, in a
-  form that cannot be quietly rewritten.
+Three groups use Yardlock, and each asks a different question.
+
+### Developers: "I need a package"
+They want the dependency in their build today, without a ticket queue or guesswork.
+- A blocked install fails with the client's native error plus a link to a request form. `yardlock why` explains
+  the state of a version in each feed and gives the next step.
+- One request can cover a single version or a whole lockfile, Dockerfile or Kubernetes manifest. It can come from
+  the web UI, the CLI or a CI job, and `yardlock seed` and `yardlock diff` find what an existing repository uses.
+- The policy auto-approves routine updates with clean scans, so only unusual versions wait for a person. A
+  `sandbox` feed can approve almost everything for experiments.
+- Coding agents use the same flow through `yardlock mcp`: they check before installing and file requests, and
+  they cannot approve.
+
+### Security: "I need to know what comes in, and have it reviewed"
+They own the path from public registries into CI and production.
+- Nothing enters a feed without a request. Each version is pinned by digest and checked in an isolated worker,
+  and the checks' Ed25519-signed verdicts feed a policy written in YAML.
+- Four-eyes review where the policy asks for it, with approvers set per feed.
+- Notifications go to Slack or signed webhooks: "review needed" for approvers, one summary per request for the
+  team, and critical alerts (upstream content changed for a pinned version, signing key changed) for security.
+  See [notifications.md](notifications.md).
+- Revocation removes a version from every feed at once. The blocked-pulls dashboard shows what builds tried to
+  use, and shadow mode shows what enforcement would block before it is switched on.
+
+### Compliance: "I need evidence, an inventory, and to know where a package is used"
+They answer to auditors and to incident response ("are we affected by X?").
+- **Evidence per version:** digest, requester and reason, scan verdicts, the deciding policy rule or approver,
+  and dates. Approvals expire, so reviews are periodic.
+- **Tamper-evident history:** the audit log is hash-chained (RFC 8785 canonical JSON) and its head is anchored to
+  S3 Object Lock. `yardlock audit verify` checks it, and `/audit/export` streams it as JSON lines.
+- **Inventory:** each feed is the list of versions that may be used in that environment, with their digests.
+- **Usage:** every pull is logged with the identity that made it (a GitLab project for CI job tokens, the token
+  owner for API tokens), the feed and the time. The UI shows the last pull of each version.
+- **Planned:** a CycloneDX SBOM export per feed, and a "where is this version used" query over the pull log in
+  the API, CLI and UI.
 
 It suits organisations from a few dozen to a few hundred engineers who run their own infrastructure (Kubernetes,
 PostgreSQL, S3) and prefer an open-source, self-hosted component they can read.

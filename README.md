@@ -30,6 +30,33 @@ or sent to a human, with every decision recorded in a tamper-evident audit log.
 If you are looking for an open-source alternative to Artifactory or Nexus for **gating what comes in from public
 registries**, this is what Yardlock does.
 
+## Who it is for
+
+**Developers: "I need a package."**
+- The install fails with the client's normal error plus a link to request the version. `yardlock why` says what
+  is missing and what to do next.
+- Request one version, or a whole `package-lock.json`, Dockerfile or Kubernetes manifest, from the CLI, the web UI
+  or CI. Routine updates with a clean scan are approved by policy within minutes, so only the rest waits for a
+  person.
+- Coding agents can check versions and file requests through the MCP server.
+
+**Security: "I need to know what comes in, and have it reviewed."**
+- Every new version enters through a request. It is pinned by digest and scanned in an isolated worker, and the
+  policy you write decides what is auto-approved, held or sent to review. The requester never approves their
+  own request.
+- Slack or signed webhooks: approvers get "review needed", the team gets one summary per request with who
+  decided and why, and security gets the critical alerts (upstream content changed, signing key changed).
+- Revoke a version and it leaves every feed at once. A dashboard shows what builds tried to pull and were refused.
+
+**Compliance: "I need evidence, an inventory, and to know where a package is used."**
+- Every approved version carries its evidence: digest, requester and reason, scan verdicts, and the policy rule or
+  person that approved it, with dates. Approvals expire, so reviews repeat on a schedule you set.
+- Everything is written to a hash-chained audit log anchored to S3 Object Lock. `yardlock audit verify` checks it,
+  and the export is plain JSON lines.
+- Each feed is an inventory of what may be used in that environment. Every pull is logged with the identity
+  that made it (for example the GitLab project), the feed and the time.
+- Planned: CycloneDX SBOM export per feed, and a "where is this version used" query over the pull log.
+
 ## How it works
 
 ```mermaid
