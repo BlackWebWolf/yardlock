@@ -179,7 +179,7 @@ func (r *runner) mcpErrorText(err error) string {
 	return "error: " + err.Error()
 }
 
-var mcpFormats = []any{"npm", "terraform", "oci", "raw"}
+var mcpFormats = []any{"npm", "terraform", "oci", "raw", "go"}
 
 func strProp(desc string) map[string]any {
 	return map[string]any{"type": "string", "description": desc}

@@ -9,6 +9,7 @@ required_scanners:
   npm: [integrity, vulnerability, malware]
   terraform: [integrity]
   raw: [integrity]
+  go: [integrity, vulnerability]
 
 # End-of-life OS or runtime (findings eol.*) is a warn everywhere (review); prod rejects it.
 #

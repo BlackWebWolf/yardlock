@@ -136,6 +136,18 @@ func WriteSelfLock(dir, name, version string) error {
 	return os.WriteFile(filepath.Join(dir, "package-lock.json"), b, 0o600)
 }
 
+// WriteSelfGoMod writes a go.mod requiring exactly path@version, so the scanners judge that module version.
+// It has no go directive: one would make the scanners report the Go standard library of that release.
+func WriteSelfGoMod(dir, path, version string) error {
+	if path == "" || version == "" || strings.ContainsAny(path+version, " \t\n\"") {
+		return fmt.Errorf("%w: go module %q version %q", core.ErrInvalid, path, version)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "go.mod"), fmt.Appendf(nil, "module yardlock-self\n\nrequire %s %s\n", path, version), 0o600)
+}
+
 // StageOCI lays the version's blobs out as an OCI image layout; the manifest is the file
 // whose digest is Version.Name.
 func StageOCI(ctx context.Context, a core.Artifact, dir string) error {

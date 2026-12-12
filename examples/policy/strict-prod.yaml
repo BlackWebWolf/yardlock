@@ -7,6 +7,7 @@ required_scanners:
   npm: [integrity, {vulnerability: {min: 2}}, malware]
   terraform: [integrity]
   raw: [integrity]
+  go: [integrity, vulnerability]
 
 feeds:
   prod: {eol: fail}

@@ -16,6 +16,34 @@ import (
 	"github.com/BlackWebWolf/yardlock/internal/core"
 )
 
+func goArtifact() core.Artifact {
+	return artifact(map[string][]byte{"v0.3.0.zip": []byte("zip"), "v0.3.0.mod": []byte("module golang.org/x/text\n")}, core.FormatGo, "golang.org/x/text", "v0.3.0")
+}
+
+func TestOSVGoModule(t *testing.T) {
+	o, _ := NewOSV(cfg(t, fake(t, "fake-args.sh")))
+	if !o.Applies(core.FormatGo) {
+		t.Fatal("osv does not apply to go")
+	}
+	_, err := o.Scan(t.Context(), goArtifact())
+	for _, want := range []string{"scan source --no-call-analysis=go --format json", "--offline"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("osv error lacks %q: %v", want, err)
+		}
+	}
+	dir := t.TempDir()
+	if err := WriteSelfGoMod(dir, "golang.org/x/text", "v0.3.0"); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(filepath.Join(dir, "go.mod"))
+	if string(b) != "module yardlock-self\n\nrequire golang.org/x/text v0.3.0\n" {
+		t.Fatalf("go.mod %q", b)
+	}
+	if err := WriteSelfGoMod(dir, "x\nreplace y", "v1.0.0"); !errors.Is(err, core.ErrInvalid) {
+		t.Fatalf("injection: %v", err)
+	}
+}
+
 func fixture(t *testing.T, name string) []byte {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("testdata", name))

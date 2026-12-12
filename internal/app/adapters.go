@@ -14,6 +14,7 @@ import (
 	"github.com/BlackWebWolf/yardlock/internal/config"
 	"github.com/BlackWebWolf/yardlock/internal/core"
 	"github.com/BlackWebWolf/yardlock/internal/formats/blocked"
+	"github.com/BlackWebWolf/yardlock/internal/formats/gomod"
 	"github.com/BlackWebWolf/yardlock/internal/formats/npm"
 	"github.com/BlackWebWolf/yardlock/internal/formats/oci"
 	"github.com/BlackWebWolf/yardlock/internal/formats/raw"
@@ -157,6 +158,13 @@ func (d *Deps) buildAdapterSet(reg prometheus.Registerer, ociAuth *oci.AuthConfi
 		}
 		out[core.FormatRaw] = a
 	}
+	if cfg.HasFormat("go") {
+		a, err := d.goAdapter(reg, mode, deps)
+		if err != nil {
+			return nil, err
+		}
+		out[core.FormatGo] = a
+	}
 	return out, nil
 }
 
@@ -194,4 +202,21 @@ func (k *keyAlerter) Observe(ctx context.Context, namespace, fingerprint string)
 		}
 	}
 	return known, first, err
+}
+
+func (d *Deps) goAdapter(reg prometheus.Registerer, mode blocked.Mode, deps core.AdapterDeps) (*gomod.Adapter, error) {
+	db, err := gomod.ParseSumDB(d.Config.GoSumDB, upstreamhttp.Default(), d.Log)
+	if err != nil {
+		return nil, fmt.Errorf("YARDLOCK_GO_SUMDB: %w", err)
+	}
+	f, err := pinning.New(d.pinningConfig(reg, "go"))
+	if err != nil {
+		return nil, fmt.Errorf("go pinning: %w", err)
+	}
+	a, err := gomod.New(gomod.Config{Upstream: d.Config.GoUpstream, SumDB: db, Fetcher: f, BaseURL: d.Config.PublicURL,
+		Provenance: d.Provenance, Mode: mode, Logger: d.Log}, deps)
+	if err != nil {
+		return nil, fmt.Errorf("go: %w", err)
+	}
+	return a, nil
 }

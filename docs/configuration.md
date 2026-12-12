@@ -29,7 +29,7 @@ The Helm chart sets these from `values.yaml` (`config.*`, `secrets.*`); see [Kub
 | `YARDLOCK_REQUEST_TIMEOUT` | `60s` | | serve | Bound on API and manifest requests; a blob download is cut only when no bytes flow for this long. |
 | `YARDLOCK_SHUTDOWN_TIMEOUT` | `30s` | | serve | Grace period for in-flight requests on shutdown. |
 | `YARDLOCK_TRUSTED_PROXIES` | | behind a proxy | serve | CIDRs or addresses whose `X-Forwarded-For` names the client for per-IP sign-in limits. |
-| `YARDLOCK_FORMATS` | `terraform,npm,oci,raw` | | serve, jobs | Package formats to enable. |
+| `YARDLOCK_FORMATS` | `terraform,npm,oci,raw,go` | | serve, jobs | Package formats to enable. |
 
 ## Database
 
@@ -104,6 +104,8 @@ The `_FILE` forms are `YARDLOCK_DATABASE_DSN_FILE`, `YARDLOCK_DATABASE_DSN_MIGRA
 | `YARDLOCK_OCI_DEFAULT_FEED` | (off) | | serve | Feed that serves OCI names whose first element is not a known feed, as Docker Hub names, so the gateway can act as a `registry-mirrors` entry; must name an existing feed. |
 | `YARDLOCK_OCI_PRESIGN_TTL` | (off) | | serve | Redirect OCI blob GETs to presigned S3 URLs valid this long; needs backend `s3` and clients that reach S3. |
 | `YARDLOCK_RAW_ARTIFACTS_FILE` | | raw format used | serve, jobs | File declaring the raw download artifacts. |
+| `YARDLOCK_GO_UPSTREAM` | `https://proxy.golang.org` | | serve, jobs | Upstream GOPROXY Go modules are fetched from. |
+| `YARDLOCK_GO_SUMDB` | `sum.golang.org+033de0ae+Ac4zctda0e5eza+HJyk9SxEdh+s3Ux18htTTAD8OuAn8 https://sum.golang.org` | | serve, jobs | Checksum database every Go module version is verified against, as `<verifier key> [<url>]` (GOSUMDB syntax; the URL defaults to `https://<name>`). There is no `off`. |
 | `YARDLOCK_UPSTREAM_ALLOW_CIDRS` | | internal mirrors | serve, jobs | Private ranges upstream fetches may reach despite the default deny. |
 | `YARDLOCK_UPSTREAM_DENY_CIDRS` | | | serve, jobs | Extra ranges upstream fetches refuse (e.g. cluster service CIDRs). |
 | `YARDLOCK_UPSTREAM_ALLOW_HTTP_HOSTS` | | | serve, jobs | Upstream hosts that may be fetched over plain `http`. |

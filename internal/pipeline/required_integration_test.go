@@ -77,7 +77,7 @@ func TestPipelineRequiredScanners(t *testing.T) {
 
 	t.Run("real policy", func(t *testing.T) {
 		rs, errs := policy.CompileFile([]byte(`
-required_scanners: {npm: [integrity, osv], oci: [integrity, trivy], terraform: [integrity], raw: [integrity]}
+required_scanners: {npm: [integrity, osv], oci: [integrity, trivy], terraform: [integrity], raw: [integrity], go: [integrity]}
 rules:
   - {id: open, when: {scan: {status: [pass]}}, action: auto-approve}
 default: {action: review}

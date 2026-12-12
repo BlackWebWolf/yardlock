@@ -35,6 +35,7 @@ type Store struct {
 var (
 	_ core.ProvenanceRecorder = (*Store)(nil)
 	_ integrity.Source        = (*Store)(nil)
+	_ integrity.GoSource      = (*Store)(nil)
 )
 
 func New(cat Catalog, blobs core.BlobStore) *Store { return &Store{cat: cat, blobs: blobs} }
@@ -207,5 +208,24 @@ func (s *Store) Raw(ctx context.Context, v core.Version, f core.VersionFile) (in
 	}
 	pub, err := m.read(ctx, core.ProvRawPublisherKey, "")
 	out.PublisherKey = string(pub)
+	return out, err
+}
+
+func (s *Store) Go(ctx context.Context, v core.Version) (integrity.GoMaterial, error) {
+	var out integrity.GoMaterial
+	m, err := s.load(ctx, v.ID)
+	if err != nil {
+		return out, err
+	}
+	r, ok := m.rows[key{core.ProvGoSumDBLookup, ""}]
+	if !ok {
+		return out, fmt.Errorf("%w: no checksum database lookup for %s@%s", core.ErrNotFound, v.Ref, v.Name)
+	}
+	out.LookupDigest = r.Digest
+	if out.Lookup, err = m.read(ctx, core.ProvGoSumDBLookup, ""); err != nil {
+		return out, err
+	}
+	k, err := m.read(ctx, core.ProvGoSumDBKey, "")
+	out.Key = string(k)
 	return out, err
 }

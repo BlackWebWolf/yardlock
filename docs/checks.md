@@ -47,6 +47,7 @@ required_scanners:
   npm: [integrity, {vulnerability: {min: 2}}, malware]
   terraform: [integrity]
   raw: [integrity]
+  go: [integrity, vulnerability]
 feeds:
   prod:
     required_scanners: {oci: [integrity, trivy, eol]}   # an exact name pins the tool
