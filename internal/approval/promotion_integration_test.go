@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BlackWebWolf/yardlock/internal/catalog"
 	"github.com/BlackWebWolf/yardlock/internal/core"
 	"github.com/BlackWebWolf/yardlock/internal/policy"
 )
@@ -228,4 +229,84 @@ func TestPromotionWhileBlobsPending(t *testing.T) {
 	if !e.servable("sandbox", f) || !e.servable("staging", f) {
 		t.Fatal("servable in every promoted feed expected")
 	}
+}
+
+// A promotion review is filed by the system, but whoever asked for the version upstream (or promoted it
+// there) is still its requester: they cannot decide it, and another approver can.
+func TestPromotionReviewRefusesOriginRequesters(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	p := e.promotions()
+	dave := core.Principal{Subject: "oidc:dave", Kind: core.PrincipalUser}
+	erin := core.Principal{Subject: "oidc:erin", Kind: core.PrincipalUser}
+	decide := func(req core.Request, by core.Principal) error {
+		_, err := e.cat.Decide(ctx, core.DecideInput{RequestID: req.ID, Kind: core.DecisionApprove, Decider: by, Reason: "ok"})
+		return err
+	}
+	queued := func(req core.Request, who core.Principal) bool {
+		q, _, err := e.cat.ApprovalQueue(ctx, catalog.QueueQuery{Feeds: req.Feeds, ExcludeRequester: who.Subject})
+		must(t, err)
+		return slices.ContainsFunc(q, func(x catalog.QueueEntry) bool { return x.Request.ID == req.ID })
+	}
+
+	t.Run("auto promotion through staging to prod", func(t *testing.T) {
+		v := e.approvedInSandbox(30*24*time.Hour, nil, core.VerdictWarn, "trusted")
+		res, err := p.Promote(ctx, promotion(v.Version, core.SystemPrincipal, "staging", "sandbox"))
+		must(t, err)
+		staging := res.Pending
+		if staging == nil || staging.Requester.Subject != core.SystemPrincipal.Subject ||
+			!slices.Equal(staging.OriginRequesters, []string{requester.Subject}) {
+			t.Fatalf("staging review %+v", res)
+		}
+		if err := decide(*staging, requester); !errors.Is(err, core.ErrSelfApproval) {
+			t.Fatalf("requester approved the staging review: %v", err)
+		}
+		must(t, decide(*staging, dave))
+
+		res, err = p.Promote(ctx, promotion(v.Version, core.SystemPrincipal, "prod", "staging"))
+		must(t, err)
+		prod := res.Pending
+		if prod == nil || !slices.Equal(prod.OriginRequesters, []string{requester.Subject}) {
+			t.Fatalf("prod review %+v", res)
+		}
+		if queued(*prod, requester) || !queued(*prod, erin) {
+			t.Fatal("prod review queued for the origin requester, or not for another approver")
+		}
+		if err := decide(*prod, requester); !errors.Is(err, core.ErrSelfApproval) {
+			t.Fatalf("requester approved the prod review: %v", err)
+		}
+		_, err = e.cat.RecordDecision(ctx, core.Decision{RequestItemID: prod.Items[0].ID, VersionID: v.ID,
+			Kind: core.DecisionApprove, Decider: requester, Feeds: []string{"prod"}, Reason: "mine"})
+		if !errors.Is(err, core.ErrSelfApproval) {
+			t.Fatalf("requester recorded a prod decision: %v", err)
+		}
+		if e.activeIn(v.Version, "prod") {
+			t.Fatal("refused decision approved prod")
+		}
+		must(t, decide(*prod, erin))
+		if !e.activeIn(v.Version, "prod") {
+			t.Fatal("other approver's decision did not approve prod")
+		}
+	})
+
+	t.Run("manual promoter and an existing review", func(t *testing.T) {
+		v := e.approvedInSandbox(2*24*time.Hour, nil, core.VerdictPass, "trusted")
+		_, err := e.cat.Promote(ctx, promotion(v.Version, dave, "staging", "sandbox"))
+		must(t, err)
+		old, err := e.cat.CreateRequest(ctx, core.Request{Requester: core.SystemPrincipal, Feeds: []string{"prod"}, Reason: "filed earlier",
+			Items: []core.RequestItem{{VersionID: v.ID}}})
+		must(t, err)
+		res, err := p.Promote(ctx, promotion(v.Version, core.SystemPrincipal, "prod", "staging"))
+		must(t, err)
+		want := []string{requester.Subject, dave.Subject}
+		if res.Pending == nil || res.Pending.ID != old.ID || !slices.Equal(res.Pending.OriginRequesters, want) {
+			t.Fatalf("prod review %+v, want request %d with origins %v", res.Pending, old.ID, want)
+		}
+		for _, by := range []core.Principal{requester, dave} {
+			if err := decide(*res.Pending, by); !errors.Is(err, core.ErrSelfApproval) {
+				t.Fatalf("%s approved the prod review: %v", by.Subject, err)
+			}
+		}
+		must(t, decide(*res.Pending, erin))
+	})
 }

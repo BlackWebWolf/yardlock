@@ -26,6 +26,8 @@ type PromotionStore interface {
 	SetRequestStatus(ctx context.Context, id core.ID, s core.RequestStatus) error
 	RequestExpiryCap(ctx context.Context, versionID core.ID) (*time.Time, error)
 	LatestFeedItem(ctx context.Context, versionID core.ID, feed string) (core.RequestItem, bool, error)
+	OriginRequesters(ctx context.Context, versionID core.ID, feed string) ([]string, error)
+	AddOriginRequesters(ctx context.Context, requestID core.ID, subjects []string) error
 }
 
 // PromotionResult holds exactly one of Decision (promoted) and Pending (sent to review in the target feed).
@@ -187,13 +189,24 @@ func (p *Promotions) checked(scans []core.ScanVerdict, v core.Version) []core.Sc
 }
 
 // pending files (or reuses) the review request for the version in the target feed. A system (auto)
-// promotion never re-files one a person already rejected.
+// promotion never re-files one a person already rejected. Whoever asked for the version in the source
+// feed becomes an origin requester, so they cannot decide the review.
 func (p *Promotions) pending(ctx context.Context, d core.Decision, v core.Version, target core.Feed, o core.Outcome) (core.Request, error) {
+	origins, err := p.Store.OriginRequesters(ctx, v.ID, d.SourceFeed)
+	if err != nil {
+		return core.Request{}, err
+	}
 	it, found, err := p.Store.LatestFeedItem(ctx, v.ID, target.Name)
 	if err != nil {
 		return core.Request{}, err
 	}
-	if found && (it.Status == core.ItemPending || it.Status == core.ItemRejected && d.Decider.Kind == core.PrincipalSystem) {
+	if found && it.Status == core.ItemPending {
+		if err := p.Store.AddOriginRequesters(ctx, it.RequestID, origins); err != nil {
+			return core.Request{}, err
+		}
+		return p.Store.GetRequest(ctx, it.RequestID)
+	}
+	if found && it.Status == core.ItemRejected && d.Decider.Kind == core.PrincipalSystem {
 		return p.Store.GetRequest(ctx, it.RequestID)
 	}
 	capAt, err := p.Store.RequestExpiryCap(ctx, v.ID)
@@ -212,8 +225,9 @@ func (p *Promotions) pending(ctx context.Context, d core.Decision, v core.Versio
 		reason += fmt.Sprintf("\npipeline ref %s (protected=%t)", d.CI.Ref, d.CI.RefProtected)
 	}
 	req, err := p.Store.CreateRequest(ctx, core.Request{
-		Requester: core.Principal{Subject: d.Decider.Subject, Display: d.Decider.Display, Kind: d.Decider.Kind},
-		Reason:    reason, Feeds: []string{target.Name}, Kind: core.RequestNormal, ExpiresAt: capAt,
+		Requester:        core.Principal{Subject: d.Decider.Subject, Display: d.Decider.Display, Kind: d.Decider.Kind},
+		OriginRequesters: origins,
+		Reason:           reason, Feeds: []string{target.Name}, Kind: core.RequestNormal, ExpiresAt: capAt,
 		Items: []core.RequestItem{{VersionID: v.ID, Key: core.VersionKey{Ref: v.Ref, Version: v.Name}}},
 	})
 	if err != nil {

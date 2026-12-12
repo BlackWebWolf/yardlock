@@ -41,12 +41,13 @@ func (c *Catalog) decide(ctx context.Context, in core.DecideInput, fromQuarantin
 	err := c.inTx(ctx, func(tx pgx.Tx) error {
 		out = nil
 		now := orNow(in.At, c.now().UTC())
-		var requester string
+		var req core.Request
 		var reqFeeds []string
-		if err := tx.QueryRow(ctx, `SELECT requester, feeds FROM requests WHERE id = $1`, in.RequestID).Scan(&requester, &reqFeeds); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT requester, origin_requesters, feeds FROM requests WHERE id = $1`, in.RequestID).Scan(
+			&req.Requester.Subject, &req.OriginRequesters, &reqFeeds); err != nil {
 			return err
 		}
-		if requester == in.Decider.Subject {
+		if req.RequestedBy(in.Decider.Subject) {
 			return core.ErrSelfApproval
 		}
 		scope := reqFeeds

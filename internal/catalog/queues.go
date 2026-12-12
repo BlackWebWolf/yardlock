@@ -37,7 +37,7 @@ func (c *Catalog) OpenRequestsForVersion(ctx context.Context, versionID core.ID)
 type QueueQuery struct {
 	// Feeds are the feeds the caller approves; only requests whose every target feed is among them qualify.
 	Feeds []string
-	// ExcludeRequester hides this subject's own requests.
+	// ExcludeRequester hides the requests this subject asked for, directly or upstream of a promotion.
 	ExcludeRequester string
 	Page             core.Page
 }
@@ -64,7 +64,7 @@ func (c *Catalog) ApprovalQueue(ctx context.Context, q QueueQuery) ([]QueueEntry
 		       i.outcome, i.outcome_until, i.outcome_reasons, i.outcome_rule_ids, i.outcome_expires_at
 		FROM request_items i JOIN requests r ON r.id = i.request_id
 		     JOIN versions v ON v.id = i.version_id JOIN packages p ON p.id = v.package_id
-		WHERE r.status = 'needs_review' AND i.status = 'pending' AND r.requester <> $1
+		WHERE r.status = 'needs_review' AND i.status = 'pending' AND r.requester <> $1 AND NOT $1 = ANY(r.origin_requesters)
 		  AND r.feeds <@ $2::text[] AND (NOT $3 OR i.id > $4)
 		ORDER BY i.id LIMIT $5`, q.ExcludeRequester, q.Feeds, hasAfter, after, limit+1)
 	if err != nil {
