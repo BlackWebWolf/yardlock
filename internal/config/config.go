@@ -146,6 +146,13 @@ type Config struct {
 	ExpireEvery   time.Duration
 	PromoteEvery  time.Duration
 	RecheckHour   int
+	// BlobGC enables the blob_gc job in the jobs role: quarantine blobs that no live version references are
+	// deleted after BlobGCGrace; BlobGCRetention > 0 also deletes approved copies of versions that are all
+	// rejected, expired or revoked for that long.
+	BlobGC          bool
+	BlobGCEvery     time.Duration
+	BlobGCGrace     time.Duration
+	BlobGCRetention time.Duration
 	// EvaluatePollInterval is how often the jobs worker looks for stored verdicts to evaluate.
 	EvaluatePollInterval time.Duration
 	FeedWatchInterval    time.Duration
@@ -366,6 +373,10 @@ func load(l *loader) (Config, error) {
 		ExpireEvery:            l.dur("EXPIRE_EVERY", 5*time.Minute),
 		PromoteEvery:           l.dur("PROMOTE_EVERY", 15*time.Minute),
 		RecheckHour:            l.integer("RECHECK_HOUR", 2, 0, 23),
+		BlobGC:                 l.boolean("BLOB_GC_ENABLED"),
+		BlobGCEvery:            l.dur("BLOB_GC_EVERY", 6*time.Hour),
+		BlobGCGrace:            l.dur("BLOB_GC_GRACE", 7*24*time.Hour),
+		BlobGCRetention:        l.optDur("BLOB_GC_APPROVED_RETENTION"),
 		EvaluatePollInterval:   l.dur("EVALUATE_POLL_INTERVAL", 2*time.Second),
 		FeedWatchInterval:      l.dur("FEED_WATCH_INTERVAL", 5*time.Second),
 		AuditAnchorKeyFile:     l.str("AUDIT_ANCHOR_KEY_FILE", ""),

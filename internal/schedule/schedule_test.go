@@ -326,6 +326,9 @@ func TestPeriodicJobsAndSchedule(t *testing.T) {
 	if n := len(PeriodicJobs(PeriodicConfig{})); n != 3 {
 		t.Fatalf("periodic jobs = %d", n)
 	}
+	if n := len(PeriodicJobs(PeriodicConfig{BlobGCEvery: time.Hour})); n != 4 {
+		t.Fatalf("periodic jobs with blob gc = %d", n)
+	}
 	w := river.NewWorkers()
 	if err := (&Scheduler{}).Register(w); err != nil {
 		t.Fatal(err)

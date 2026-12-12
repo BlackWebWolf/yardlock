@@ -121,6 +121,7 @@ Decided by the owner, 2026-12-12.
   - A shared digest is kept.
   - The run is audited.
   - There are metrics for bytes reclaimed.
+- Done: `internal/blobgc` runs as the periodic `blob_gc` job in the jobs role (`YARDLOCK_BLOB_GC_ENABLED`, `_EVERY`, `_GRACE`, `_APPROVED_RETENTION`; chart `config.blobGC`, off by default). Quarantine blobs are deleted when unreferenced, or referenced only by versions rejected for longer than the grace; references count pins, files and provenance material. Approved/pending/expired/revoked versions keep their quarantine copy. Approved copies are collected only with a retention set. Each run that deletes or fails writes one `blob.gc` audit event with per-zone counts; metrics `yardlock_blob_gc_deleted_blobs_total`, `yardlock_blob_gc_reclaimed_bytes_total`, `yardlock_blob_gc_delete_errors_total`. Both blob backends list via `blob.Lister`. Integration test: `internal/blobgc/blobgc_integration_test.go`.
 
 ### G-VAL-5 (P1) Day-one adoption: no baseline import, mass re-approval yearly
 - Evidence:

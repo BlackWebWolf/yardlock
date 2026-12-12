@@ -275,8 +275,54 @@ func (c *Catalog) ListFiles(ctx context.Context, versionID core.ID) ([]core.Vers
 func (c *Catalog) DigestReferenced(ctx context.Context, d core.Digest) (bool, error) {
 	var ok bool
 	err := c.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM versions WHERE digest = $1)
-		OR EXISTS (SELECT 1 FROM version_files WHERE digest = $1)`, string(d)).Scan(&ok)
+		OR EXISTS (SELECT 1 FROM version_files WHERE digest = $1)
+		OR EXISTS (SELECT 1 FROM version_provenance WHERE digest = $1)`, string(d)).Scan(&ok)
 	return ok, mapErr(err)
+}
+
+// DigestUsage summarises the versions that reference a digest (pin, file or provenance material).
+type DigestUsage struct {
+	// Live is true when some referencing version is in a state outside the dead set.
+	Live bool
+	// LastChange is the latest state change among the referencing versions.
+	LastChange time.Time
+}
+
+// DigestUsage returns the usage of each of ds that any version references; absent digests are unreferenced.
+func (c *Catalog) DigestUsage(ctx context.Context, ds []core.Digest, dead []core.VersionState) (map[core.Digest]DigestUsage, error) {
+	if len(ds) == 0 {
+		return map[core.Digest]DigestUsage{}, nil
+	}
+	keys := make([]string, len(ds))
+	for i, d := range ds {
+		keys[i] = string(d)
+	}
+	states := make([]string, len(dead))
+	for i, s := range dead {
+		states[i] = string(s)
+	}
+	rows, err := c.pool.Query(ctx, `
+		WITH refs AS (
+			SELECT digest, id AS version_id FROM versions WHERE digest = ANY($1)
+			UNION ALL SELECT digest, version_id FROM version_files WHERE digest = ANY($1)
+			UNION ALL SELECT digest, version_id FROM version_provenance WHERE digest = ANY($1))
+		SELECT r.digest, bool_or(v.state <> ALL($2::text[])), max(v.state_changed_at)
+		FROM refs r JOIN versions v ON v.id = r.version_id
+		GROUP BY r.digest`, keys, states)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	out := make(map[core.Digest]DigestUsage, len(ds))
+	for rows.Next() {
+		var d string
+		var u DigestUsage
+		if err := rows.Scan(&d, &u.Live, &u.LastChange); err != nil {
+			rows.Close()
+			return nil, mapErr(err)
+		}
+		out[core.Digest(d)] = u
+	}
+	return out, mapErr(rows.Err())
 }
 
 func (c *Catalog) SetAlias(ctx context.Context, a core.VersionAlias) error {
