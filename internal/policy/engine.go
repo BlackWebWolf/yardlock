@@ -82,18 +82,19 @@ func Validate(path string) []error {
 
 // Reload re-reads the file and swaps the rule set; on any error the old rules stay.
 func (e *Engine) Reload() error {
-	err := e.reload()
+	data, err := os.ReadFile(e.path)
+	if err != nil {
+		err = fmt.Errorf("policy: %w", err)
+	} else {
+		err = e.load(data)
+	}
 	if e.opts.OnReload != nil {
 		e.opts.OnReload(err)
 	}
 	return err
 }
 
-func (e *Engine) reload() error {
-	data, err := os.ReadFile(e.path)
-	if err != nil {
-		return fmt.Errorf("policy: %w", err)
-	}
+func (e *Engine) load(data []byte) error {
 	sum := sha256.Sum256(data)
 	rs, errs := CompileFileWith(data, e.opts.Checks)
 	if len(errs) > 0 {
@@ -105,7 +106,8 @@ func (e *Engine) reload() error {
 	return nil
 }
 
-// Run polls the file until ctx is done. Content hashing avoids mtime-granularity misses.
+// Run polls the file until ctx is done. A change loads only once two polls read the same bytes: an in-place write
+// can be read half done, and a truncated policy may still compile with rules missing.
 func (e *Engine) Run(ctx context.Context) error {
 	iv := e.opts.PollInterval
 	if iv <= 0 {
@@ -113,30 +115,46 @@ func (e *Engine) Run(ctx context.Context) error {
 	}
 	t := time.NewTicker(iv)
 	defer t.Stop()
+	var pending *[32]byte
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-t.C:
-			if !e.changed() {
-				continue
-			}
-			if err := e.Reload(); err != nil {
-				e.opts.Logger.Error("policy reload failed, keeping previous rules", "err", err)
-			} else {
-				e.opts.Logger.Info("policy reloaded", "path", e.path)
-			}
+			pending = e.poll(pending)
 		}
 	}
 }
 
-func (e *Engine) changed() bool {
+// poll is one Run tick: it returns the hash of a change seen once and not yet loaded.
+func (e *Engine) poll(pending *[32]byte) *[32]byte {
 	data, err := os.ReadFile(e.path)
 	if err != nil {
-		return e.sum.Load() != nil
+		if e.sum.Load() != nil {
+			e.reportReload(fmt.Errorf("policy: %w", err))
+		}
+		return nil
 	}
-	cur := e.sum.Load()
-	return cur == nil || *cur != sha256.Sum256(data)
+	sum := sha256.Sum256(data)
+	if cur := e.sum.Load(); cur != nil && *cur == sum {
+		return nil
+	}
+	if pending == nil || *pending != sum {
+		return &sum
+	}
+	e.reportReload(e.load(data))
+	return nil
+}
+
+func (e *Engine) reportReload(err error) {
+	if e.opts.OnReload != nil {
+		e.opts.OnReload(err)
+	}
+	if err != nil {
+		e.opts.Logger.Error("policy reload failed, keeping previous rules", "err", err)
+	} else {
+		e.opts.Logger.Info("policy reloaded", "path", e.path)
+	}
 }
 
 // Evaluate applies the first matching rule, then the safety invariants.

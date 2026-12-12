@@ -101,6 +101,11 @@ Swapping trivy for grype: set `YARDLOCK_SCANNERS=integrity,npm-heuristics,eol,gr
 resolves kinds against it. Example: `examples/checks/external.yaml` (grype through the adapter; a test checks its
 results equal the built-in grype check).
 
+- Helm: put the entries in `config.scan.checks`; the chart renders one ConfigMap and mounts it with
+  `YARDLOCK_CHECKS_FILE` on gateway, jobs, scan worker and vuln-DB jobs (docs/deploy/kubernetes.md#checks).
+- Local stack: write `deploy/local/.state/checks.yaml`; when it exists `deploy/local/compose.checks.yaml` mounts it
+  on gateway, jobs and scan. Add the names to `YARDLOCK_LOCAL_SCANNERS` and run `make local-up`.
+
 ```yaml
 checks:
   - name: grype-vex

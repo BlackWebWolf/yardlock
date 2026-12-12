@@ -41,7 +41,11 @@ if [ -z "${DOCKER_HOST:-}" ] && [ -S "$HOME/.colima/default/docker.sock" ]; then
 	export DOCKER_HOST="unix://$HOME/.colima/default/docker.sock"
 fi
 
-dc() { docker compose -p "$PROJECT" -f "$LOCAL_DIR/compose.yaml" "$@"; }
+dc() {
+	local files=(-f "$LOCAL_DIR/compose.yaml")
+	[ -f "$STATE_DIR/checks.yaml" ] && files+=(-f "$LOCAL_DIR/compose.checks.yaml")
+	docker compose -p "$PROJECT" "${files[@]}" "$@"
+}
 
 log() { printf '==> %s\n' "$*" >&2; }
 

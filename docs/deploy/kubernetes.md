@@ -119,6 +119,20 @@ The scan worker never reaches the internet. Pick one:
 - `worker.vulnDbArtifact.enabled: true`: the worker pulls the daily signed OCI artifact
   (runbooks/vuln-db-artifact.md).
 
+### Checks
+
+`config.scan.scanners` names the checks the scan worker runs (docs/checks.md); the policy's
+`required_scanners` must be satisfiable by them. Built-ins: `integrity`, `npm-heuristics`, `eol`, `trivy`, `osv`,
+`grype`. Adding `grype` needs ~3.5 GB more on the vuln-DB PVC (`vulnDbUpdate.enabled` only; the signed artifact
+carries trivy and osv) and egress from the refresh pods to grype's DB host, which is not in the Google ranges.
+
+External checks go in `config.scan.checks`: a list of checks-file entries (docs/checks.md#external-checks-no-code).
+The chart renders them into the ConfigMap `<release>-checks` and mounts that one file as `YARDLOCK_CHECKS_FILE` on
+the gateway, jobs and scan workers and the vuln-DB jobs, so the policy validates against the same checks the
+worker runs; a change restarts them all (`checksum/checks`). Name an external check in `config.scan.scanners` to
+run it; its binary must exist in the scanner image. Example: `deploy/helm/yardlock/ci/checks-values.yaml`. The
+values are trusted configuration: they choose commands the scan worker executes.
+
 ### Sizing
 
 Measured on the local stack: one scan peaks at ~590 MiB (`node:14-alpine`), `vuln-db update` at ~900 MiB,

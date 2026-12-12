@@ -101,6 +101,10 @@ config:
     # or nothing of that format auto-approves. grype can replace or join trivy (its DB adds ~3.5 GB under vulnDbUpdate).
     # noop is refused by the chart: it never satisfies a requirement.
     scanners: [integrity, npm-heuristics, eol, trivy, osv]
+    # External checks (docs/checks.md#external-checks-no-code): entries of the checks file, rendered into one ConfigMap
+    # and mounted as YARDLOCK_CHECKS_FILE on the gateway, jobs and scan workers and the vuln-db job. Trusted config:
+    # it chooses commands the scan worker runs. Name them in `scanners` to run them.
+    checks: []
     trustedKeys: []       # hex Ed25519 public keys of scan workers the gateway trusts
     timeout: 5m
     concurrency: 2

@@ -171,7 +171,9 @@ Checks are `integrity,npm-heuristics,eol,trivy,osv` (`YARDLOCK_LOCAL_SCANNERS` o
 `integrity,npm-heuristics,eol,grype,osv` swaps trivy for grype; without any vulnerability check oci or npm versions
 always go to review). Vulnerability checks scan offline: `make local-up` downloads the databases of the configured
 checks into the `scan_tmp` volume (`/tmp/vuln`; trivy + osv about 2.2 GB, grype about 3.5 GB more) with `yardlock
-vuln-db update`, at most once a day per check set (`YARDLOCK_VULN_DB_REFRESH=1` forces a refresh).
+vuln-db update`, at most once a day per check set (`YARDLOCK_VULN_DB_REFRESH=1` forces a refresh). External checks
+(docs/checks.md): write `deploy/local/.state/checks.yaml` and name them in `YARDLOCK_LOCAL_SCANNERS`; while the file
+exists every `dc` call adds `compose.checks.yaml`, which mounts it on gateway, jobs and scan.
 
 ## Using the clients
 
