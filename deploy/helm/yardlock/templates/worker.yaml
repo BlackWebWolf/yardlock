@@ -87,9 +87,11 @@ spec:
             - {name: YARDLOCK_SCANNERS, value: {{ join "," .Values.config.scan.scanners | quote }}}
             - {name: YARDLOCK_SCAN_TIMEOUT, value: {{ .Values.config.scan.timeout | quote }}}
             - {name: YARDLOCK_SCAN_CONCURRENCY, value: {{ .Values.config.scan.concurrency | quote }}}
+            - {name: YARDLOCK_SCAN_LARGE_CONCURRENCY, value: {{ .Values.config.scan.largeConcurrency | quote }}}
             - {name: YARDLOCK_VULN_CACHE_DIR, value: /var/cache/yardlock/vuln}
             - {name: TMPDIR, value: /tmp}
             {{- include "yardlock.checksEnv" . | nindent 12 }}
+            {{- include "yardlock.scanWorkerEnv" . | nindent 12 }}
           livenessProbe:
             httpGet: {path: /healthz, port: metrics}
             periodSeconds: 10

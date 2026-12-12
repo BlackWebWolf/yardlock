@@ -132,7 +132,7 @@ func (w *Worker) buildJobs(workers *river.Workers, o WorkerOptions) error {
 	if err != nil {
 		return err
 	}
-	if w.Adapters, err = w.buildAdapters(w.reg, nil); err != nil {
+	if w.Adapters, err = w.buildAdapters(w.reg, nil, nil); err != nil {
 		return err
 	}
 	trusted, err := trustedKeys(w.Config.ScanTrustedKeys)

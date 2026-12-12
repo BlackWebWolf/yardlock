@@ -1,4 +1,7 @@
 {{- include "yardlock.validateDatabaseSecrets" . }}
+{{- if and .Values.config.oci.anonymousPull .Values.config.oci.anonymousPullCIDRs }}
+{{- fail "config.oci.anonymousPullCIDRs cannot be combined with config.oci.anonymousPull, which admits every network" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -55,6 +58,12 @@ spec:
             - {name: YARDLOCK_REVOKER_GROUPS, value: {{ join "," . | quote }}}
             {{- end }}
             - {name: YARDLOCK_OCI_ANONYMOUS_PULL, value: {{ .Values.config.oci.anonymousPull | quote }}}
+            {{- with .Values.config.oci.anonymousPullCIDRs }}
+            - {name: YARDLOCK_OCI_ANONYMOUS_PULL_CIDRS, value: {{ join "," . | quote }}}
+            {{- end }}
+            {{- with .Values.config.oci.anonymousPullFeeds }}
+            - {name: YARDLOCK_OCI_ANONYMOUS_PULL_FEEDS, value: {{ join "," . | quote }}}
+            {{- end }}
             {{- with .Values.config.oci.presignTTL }}
             - {name: YARDLOCK_OCI_PRESIGN_TTL, value: {{ . | quote }}}
             {{- end }}

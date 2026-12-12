@@ -62,7 +62,9 @@ The daemon uses mirrors only for Docker Hub images, and it silently falls back t
 image. A blocked image is therefore still recorded in Yardlock but pulled from Docker Hub unless egress to Docker Hub
 is blocked. For enforcement, block `registry-1.docker.io` at the network or use explicit `<host>/<feed>/` names.
 dockerd does not send the `docker login` credentials of the mirror host to the mirror, so a mirror setup in practice
-needs `YARDLOCK_OCI_ANONYMOUS_PULL=true` on a network-restricted gateway.
+needs anonymous pull for the hosts' networks: `YARDLOCK_OCI_ANONYMOUS_PULL_CIDRS` (with
+`YARDLOCK_OCI_ANONYMOUS_PULL_FEEDS`), or `YARDLOCK_OCI_ANONYMOUS_PULL=true` on a network-restricted gateway; see
+[securing your environment](../securing-your-environment.md#3-kubernetes-nodes-and-admission).
 
 containerd (`/etc/containerd/certs.d/docker.io/hosts.toml`; with `config_path = "/etc/containerd/certs.d"` set for the
 CRI registry plugin):

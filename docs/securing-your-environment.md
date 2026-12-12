@@ -93,10 +93,44 @@ server = "https://yardlock.example.com"   # not registry-1.docker.io, which cont
   capabilities = ["pull", "resolve"]
 ```
 
-`yardlock setup containerd` prints this file for your server. Node pulls carry no `docker login`: give the CRI registry auth config a Yardlock token, or enable anonymous pull
-(`YARDLOCK_OCI_ANONYMOUS_PULL=true`) on a gateway that only the cluster network can reach. With layer 1 in place, a node
-cannot pull `nginx:latest` from Docker Hub even if a manifest asks for it. On EKS, put this in the node launch template
-or nodeadm configuration. Details: [Docker/OCI](clients/docker.md).
+`yardlock setup containerd` prints this file for your server. With layer 1 in place, a node cannot pull `nginx:latest` from Docker Hub even if a manifest asks for it. On EKS, put
+this in the node launch template or nodeadm configuration. Details: [Docker/OCI](clients/docker.md).
+
+**Node credentials.** `hosts.toml` cannot carry credentials, so node pulls through the mirror arrive without a
+token. Three options, from narrowest:
+
+1. **imagePullSecrets** with a Yardlock API token in every namespace (or the CRI plugin's `registry.configs` auth on
+   every node). Pulls are attributed to the token's owner; the secret has to be distributed and rotated.
+2. **Anonymous pull for the node networks only** (recommended for mirror setups):
+
+   ```sh
+   YARDLOCK_OCI_ANONYMOUS_PULL_CIDRS=10.20.0.0/19,10.20.32.0/19   # node subnets; Helm config.oci.anonymousPullCIDRs
+   YARDLOCK_OCI_ANONYMOUS_PULL_FEEDS=prod                         # Helm config.oci.anonymousPullFeeds
+   ```
+
+   A client from those networks that sends no credentials gets a pull token for repositories of the listed feeds,
+   valid only from the network it was issued to (5 minutes). Everyone else still authenticates, and so does a node
+   client that sends credentials. Pulls appear in `yardlock where-used` as `anonymous:<cidr>`.
+3. `YARDLOCK_OCI_ANONYMOUS_PULL=true`: anonymous from anywhere (optionally limited by
+   `YARDLOCK_OCI_ANONYMOUS_PULL_FEEDS`); only for a gateway nothing but the cluster can reach.
+
+What option 2 trusts, and how to keep it true:
+
+- **The client address.** It is the TCP peer, or, when the peer is in `YARDLOCK_TRUSTED_PROXIES`, the right-most
+  `X-Forwarded-For` hop that is not a trusted proxy. A request carrying `X-Forwarded-For`, `Forwarded` or
+  `X-Real-IP` from any other peer is never anonymous, and a trusted proxy may not overlap the anonymous CIDRs
+  (refused at start), so the proxy's own address never qualifies.
+- **No source NAT in front of the gateway.** A load balancer or `kube-proxy` that rewrites client addresses to a node
+  address (a `LoadBalancer`/`NodePort` Service with `externalTrafficPolicy: Cluster`, an NLB in instance mode without
+  client IP preservation) makes every outside client look like a node. Use `externalTrafficPolicy: Local`, IP target
+  mode, or an L7 ingress listed in `YARDLOCK_TRUSTED_PROXIES` that appends `X-Forwarded-For`.
+- **Your proxies append, not trust, `X-Forwarded-For`.** An ingress that passes a client-supplied header through
+  unchanged lets an outsider claim a node address.
+- **Who else is in the network.** With the AWS VPC CNI (and other flat pod networks) pods take addresses from the node
+  subnets, so every pod can pull anonymously too. Limit `YARDLOCK_OCI_ANONYMOUS_PULL_FEEDS` to the feed nodes need, or
+  give pods their own subnets (custom networking) and list only the node ones.
+
+Anonymous pulls only read what a feed already serves; they never file requests or approve anything.
 
 **Admission policy.** With Kyverno (or Gatekeeper), reject what does not come from Yardlock:
 

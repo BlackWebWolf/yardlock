@@ -109,18 +109,18 @@ func RoleStatements(r Roles, schema string) ([]string, error) {
 		// Audit: read the chain for verify and anchoring.
 		"GRANT SELECT ON audit_events TO "+q(r.Audit),
 
-		// River tables are shared by both queues: the scan role sees and writes only queue 'scan'.
+		// River tables are shared by every queue: the scan role sees and writes only its lanes 'scan' and 'scan_large'.
 		// The owner bypasses RLS; roles without a policy see no rows.
 		"ALTER TABLE river_job ENABLE ROW LEVEL SECURITY",
 		"DROP POLICY IF EXISTS yardlock_app ON river_job",
 		"CREATE POLICY yardlock_app ON river_job TO "+app+" USING (true) WITH CHECK (true)",
 		"DROP POLICY IF EXISTS yardlock_scan ON river_job",
-		"CREATE POLICY yardlock_scan ON river_job TO "+scan+" USING (queue = 'scan') WITH CHECK (queue = 'scan')",
+		"CREATE POLICY yardlock_scan ON river_job TO "+scan+" USING (queue IN ('scan', 'scan_large')) WITH CHECK (queue IN ('scan', 'scan_large'))",
 		"ALTER TABLE river_queue ENABLE ROW LEVEL SECURITY",
 		"DROP POLICY IF EXISTS yardlock_app ON river_queue",
 		"CREATE POLICY yardlock_app ON river_queue TO "+app+" USING (true) WITH CHECK (true)",
 		"DROP POLICY IF EXISTS yardlock_scan ON river_queue",
-		"CREATE POLICY yardlock_scan ON river_queue TO "+scan+" USING (name = 'scan') WITH CHECK (name = 'scan')",
+		"CREATE POLICY yardlock_scan ON river_queue TO "+scan+" USING (name IN ('scan', 'scan_large')) WITH CHECK (name IN ('scan', 'scan_large'))",
 	)
 	return out, nil
 }
@@ -269,6 +269,15 @@ func CheckScanRole(ctx context.Context, pool *pgxpool.Pool) error {
 	if len(bad) > 0 {
 		return fmt.Errorf("%w: scan worker role %s has %s; use the restricted scan role (YARDLOCK_DATABASE_DSN_SCAN)",
 			ErrUnsafeRole, user, strings.Join(bad, ", "))
+	}
+	var lanes bool
+	err = pool.QueryRow(ctx, `SELECT NOT COALESCE((SELECT relrowsecurity FROM pg_class WHERE oid = to_regclass('river_job')), false)
+		OR EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'river_job' AND current_user = ANY(roles) AND qual LIKE '%scan_large%')`).Scan(&lanes)
+	if err != nil {
+		return fmt.Errorf("inspect scan role: %w", err)
+	}
+	if !lanes {
+		return fmt.Errorf("scan worker role %s cannot see the scan_large queue: run yardlock migrate (or the SQL of migrate --print-roles)", user)
 	}
 	return nil
 }

@@ -1,6 +1,7 @@
 package oci
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -8,11 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/BlackWebWolf/yardlock/internal/auth"
 	"github.com/BlackWebWolf/yardlock/internal/core"
 )
 
@@ -33,7 +36,19 @@ type AuthConfig struct {
 	BaseURL string
 	// AllowAnonymous serves pulls without credentials.
 	AllowAnonymous bool
+	// AnonymousCIDRs issue anonymous pull tokens to clients from these networks only (cluster nodes, whose
+	// containerd cannot send credentials); the token works only from the network it was issued to.
+	AnonymousCIDRs []netip.Prefix
+	// AnonymousFeeds limits anonymous pulls (either kind) to these feeds; empty = every feed.
+	AnonymousFeeds []string
+	// TrustedProxies may name the client in X-Forwarded-For; a forwarded request from any other peer is never
+	// anonymous, since its real client is unknown.
+	TrustedProxies []netip.Prefix
 }
+
+// AnonymousSubjectPrefix starts the subject of a pull made with a network-scoped anonymous token
+// ("anonymous:10.0.0.0/16"), so the pull log names the network.
+const AnonymousSubjectPrefix = "anonymous:"
 
 // WithAuth enforces authentication on every registry request. Without it the adapter is open.
 func WithAuth(c AuthConfig) Option {
@@ -45,9 +60,12 @@ func WithAuth(c AuthConfig) Option {
 
 type bearerClaims struct {
 	Sub     string   `json:"sub"`
+	Display string   `json:"dsp,omitempty"`
 	Exp     int64    `json:"exp"`
 	Access  []string `json:"access"`
 	Catalog bool     `json:"catalog,omitempty"`
+	// Net is the source network of an anonymous token; requests from elsewhere are refused.
+	Net string `json:"net,omitempty"`
 }
 
 var (
@@ -126,11 +144,12 @@ func (a *Adapter) pullHint(r *http.Request) string {
 		"`docker login " + host + "` (password: an API token or CI job JWT), or give the pod an imagePullSecret"
 }
 
-// authorize gates one registry request; it answers the challenge and returns false when denied.
-// name is the full "{feed}/{repo}" path name, empty for /v2/; catalog marks /v2/_catalog.
-func (a *Adapter) authorize(w http.ResponseWriter, r *http.Request, name string, catalog bool) bool {
-	if a.auth == nil || a.auth.AllowAnonymous {
-		return true
+// authorize gates one registry request; it answers the challenge and returns false when denied. The returned
+// request carries the token's principal. name is the full "{feed}/{repo}" path name, empty for /v2/; catalog
+// marks /v2/_catalog.
+func (a *Adapter) authorize(w http.ResponseWriter, r *http.Request, name string, catalog bool) (*http.Request, bool) {
+	if a.auth == nil {
+		return r, true
 	}
 	scope := ""
 	switch {
@@ -139,21 +158,90 @@ func (a *Adapter) authorize(w http.ResponseWriter, r *http.Request, name string,
 	case name != "":
 		scope = "repository:" + name + ":pull"
 	}
-	scheme, tok, ok := strings.Cut(r.Header.Get("Authorization"), " ")
-	if !ok || !strings.EqualFold(scheme, "Bearer") {
-		a.challenge(w, r, name, scope, "")
-		return false
+	code := ""
+	if scheme, tok, ok := strings.Cut(r.Header.Get("Authorization"), " "); ok && strings.EqualFold(scheme, "Bearer") {
+		cl, err := a.auth.verify(strings.TrimSpace(tok), a.deps.Now())
+		if err == nil && cl.Net != "" && !a.fromNetwork(r, cl.Net) {
+			err = errBadToken
+		}
+		switch {
+		case err != nil:
+			code = "invalid_token"
+		case (catalog && !cl.Catalog) || (name != "" && !slices.Contains(cl.Access, name)),
+			cl.Net != "" && !a.anonymousFeed(r.Context(), name, catalog):
+			code = "insufficient_scope"
+		default:
+			if cl.Sub != "" {
+				r = r.WithContext(auth.WithPrincipal(r.Context(), core.Principal{Subject: cl.Sub, Display: cl.Display}))
+			}
+			return r, true
+		}
 	}
-	cl, err := a.auth.verify(strings.TrimSpace(tok), a.deps.Now())
+	if a.auth.AllowAnonymous && a.anonymousFeed(r.Context(), name, catalog) {
+		return r, true
+	}
+	a.challenge(w, r, name, scope, code)
+	return r, false
+}
+
+// anonymousFeed reports whether an anonymous pull may read name (or the catalog) under AnonymousFeeds.
+func (a *Adapter) anonymousFeed(ctx context.Context, name string, catalog bool) bool {
+	feeds := a.auth.AnonymousFeeds
+	switch {
+	case len(feeds) == 0:
+		return true
+	case catalog:
+		return false
+	case name == "":
+		return true
+	}
+	if a.defaultFeed == "" {
+		feed, _, _ := splitName(name)
+		return slices.Contains(feeds, feed)
+	}
+	feed, _, err := a.resolveFeed(ctx, name)
+	return err == nil && slices.Contains(feeds, feed.Name)
+}
+
+// clientAddr is the client's address: the TCP peer, or behind a trusted proxy its X-Forwarded-For hop. A request
+// forwarded by an untrusted peer has no known client.
+func (a *Adapter) clientAddr(r *http.Request) (netip.Addr, bool) {
+	trusted := a.auth.TrustedProxies
+	peer, err := netip.ParseAddrPort(r.RemoteAddr)
 	if err != nil {
-		a.challenge(w, r, name, scope, "invalid_token")
-		return false
+		return netip.Addr{}, false
 	}
-	if (catalog && !cl.Catalog) || (name != "" && !slices.Contains(cl.Access, name)) {
-		a.challenge(w, r, name, scope, "insufficient_scope")
-		return false
+	viaTrusted := slices.ContainsFunc(trusted, func(p netip.Prefix) bool { return p.Contains(peer.Addr().Unmap()) })
+	if !viaTrusted && (r.Header.Get("X-Forwarded-For") != "" || r.Header.Get("Forwarded") != "" || r.Header.Get("X-Real-Ip") != "") {
+		return netip.Addr{}, false
 	}
-	return true
+	ip, err := netip.ParseAddr(auth.ClientIP(r, trusted))
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	return ip.Unmap(), true
+}
+
+// anonymousNetwork is the AnonymousCIDRs entry the client comes from.
+func (a *Adapter) anonymousNetwork(r *http.Request) (string, bool) {
+	if len(a.auth.AnonymousCIDRs) == 0 {
+		return "", false
+	}
+	ip, ok := a.clientAddr(r)
+	if !ok {
+		return "", false
+	}
+	for _, p := range a.auth.AnonymousCIDRs {
+		if p.Contains(ip) {
+			return p.String(), true
+		}
+	}
+	return "", false
+}
+
+func (a *Adapter) fromNetwork(r *http.Request, network string) bool {
+	n, ok := a.anonymousNetwork(r)
+	return ok && n == network
 }
 
 // requestedScopes parses repeated, space-separated "repository:name:actions" scope parameters.
@@ -204,20 +292,33 @@ func (a *Adapter) token(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "DENIED", "registry is read-only", "")
 		return
 	}
-	sub := ""
+	cl := bearerClaims{Access: repos, Catalog: catalog}
 	if _, secret, hasBasic := r.BasicAuth(); hasBasic && secret != "" {
 		p, err := a.verifySecret(r, secret)
 		if err != nil {
 			a.basicChallenge(w, "invalid credentials")
 			return
 		}
-		sub = p.Subject
-	} else if !a.auth.AllowAnonymous {
-		a.basicChallenge(w, "credentials required: anonymous pull is disabled; "+a.pullHint(r))
-		return
+		cl.Sub, cl.Display = p.Subject, p.Display
+	} else {
+		network, fromNetwork := a.anonymousNetwork(r)
+		if !a.auth.AllowAnonymous && !fromNetwork {
+			a.basicChallenge(w, "credentials required: anonymous pull is disabled; "+a.pullHint(r))
+			return
+		}
+		cl.Access = slices.DeleteFunc(slices.Clone(repos), func(n string) bool { return !a.anonymousFeed(r.Context(), n, false) })
+		cl.Catalog = catalog && a.auth.AllowAnonymous && a.anonymousFeed(r.Context(), "", true)
+		if (len(repos) > 0 && len(cl.Access) == 0) || (catalog && !cl.Catalog && len(repos) == 0) {
+			a.basicChallenge(w, "credentials required: anonymous pull is not allowed for this repository; "+a.pullHint(r))
+			return
+		}
+		if !a.auth.AllowAnonymous {
+			cl.Sub, cl.Display, cl.Net = AnonymousSubjectPrefix+network, AnonymousSubjectPrefix+network, network
+		}
 	}
 	exp := a.deps.Now().Add(tokenTTL)
-	tok := a.auth.sign(bearerClaims{Sub: sub, Exp: exp.Unix(), Access: repos, Catalog: catalog})
+	cl.Exp = exp.Unix()
+	tok := a.auth.sign(cl)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, map[string]any{
 		"token":        tok,

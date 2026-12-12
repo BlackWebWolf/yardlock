@@ -148,6 +148,8 @@ annotations: {{- toYaml . | nindent 2 }}
 {{- with .Values.config.scan.trustedKeys }}
 - {name: YARDLOCK_SCAN_TRUSTED_KEYS, value: {{ join "," . | quote }}}
 {{- end }}
+- {name: YARDLOCK_SCAN_LARGE_MIN_SIZE, value: {{ .Values.config.scan.largeMinSize | quote }}}
+- {name: YARDLOCK_SCAN_LARGE_FORMATS, value: {{ join "," .Values.config.scan.largeFormats | quote }}}
 {{- if .Values.config.feeds }}
 - {name: YARDLOCK_FEEDS_FILE, value: /etc/yardlock/feeds/feeds.yaml}
 {{- end }}
@@ -162,6 +164,32 @@ annotations: {{- toYaml . | nindent 2 }}
 - {name: YARDLOCK_NOTIFY_SINKS_FILE, value: /var/run/yardlock/notify/sinks.json}
 {{- end }}
 {{- with .Values.config.extraEnv }}
+{{ toYaml . }}
+{{- end }}
+{{- end -}}
+
+{{/* check settings config.scan.settings may set: every setting the built-in checks declare except the ones the
+chart sets itself (VULN_CACHE_DIR). internal/config/chart_scan_settings_test.go keeps the list in sync. */}}
+{{- define "yardlock.scanSettingNames" -}}
+GRYPE_BINARY,GRYPE_DB_MAX_AGE,GRYPE_FAIL_SEVERITY,GRYPE_WARN_SEVERITY,OSV_BINARY,OSV_FAIL_SEVERITY,OSV_WARN_SEVERITY,TRIVY_BINARY,TRIVY_CONFIG_FAIL_SEVERITY,TRIVY_CONFIG_WARN_SEVERITY,TRIVY_FAIL_SEVERITY,TRIVY_WARN_SEVERITY
+{{- end -}}
+
+{{/* scan worker only: config.scan.settings as YARDLOCK_<KEY> and worker.extraEnv (never YARDLOCK_*) */}}
+{{- define "yardlock.scanWorkerEnv" -}}
+{{- $known := include "yardlock.scanSettingNames" . | splitList "," }}
+{{- range $k, $v := .Values.config.scan.settings }}
+{{- $key := trimPrefix "YARDLOCK_" $k }}
+{{- if not (has $key $known) }}
+{{- fail (printf "config.scan.settings: %s is not a check setting (known: %s)" $k (join ", " $known)) }}
+{{- end }}
+- {name: {{ printf "YARDLOCK_%s" $key }}, value: {{ $v | toString | quote }}}
+{{- end }}
+{{- range .Values.worker.extraEnv }}
+{{- if hasPrefix "YARDLOCK_" .name }}
+{{- fail (printf "worker.extraEnv: %s: set check settings in config.scan.settings; other YARDLOCK_ variables are chart-managed" .name) }}
+{{- end }}
+{{- end }}
+{{- with .Values.worker.extraEnv }}
 {{ toYaml . }}
 {{- end }}
 {{- end -}}

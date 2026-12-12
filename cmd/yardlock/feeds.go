@@ -119,6 +119,9 @@ func writeFeeds(w io.Writer, feeds []core.Feed, format string) error {
 			groups = []string{}
 		}
 		e := map[string]any{"approver_groups": groups, "default_ttl": ttl, "min_release_age": feedconfig.FormatDuration(f.MinReleaseAge)}
+		if f.Mode != "" {
+			e["mode"] = f.Mode
+		}
 		if f.PromotesFrom != nil {
 			e["promotes_from"] = names[*f.PromotesFrom]
 			e["promotion_mode"] = string(f.PromotionMode)

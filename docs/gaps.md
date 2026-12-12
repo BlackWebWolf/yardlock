@@ -179,6 +179,8 @@ Decided by the owner, 2026-12-12.
 - Pipeline auth: GitLab CI JWT only (`internal/auth/jwt.go`). Add a GitHub Actions OIDC verifier, with `ref_protected` mapped from `ref` plus branch protection, or via repository/environment claims.
 - Terraform modules (module registry protocol) are not supported.
 - Feed mode changes need a restart (`internal/app/serve.go:85-90`); reload them like the feeds file does.
+  Done: the mode is stored with the feed (migration 0025), `yardlock feeds apply` sets it and every gateway re-reads
+  it every `YARDLOCK_FEED_WATCH_INTERVAL` (`TestFeedModeLive`); the gateway keeps feeds its own file does not list.
 - Acceptance: one test per item; `npm audit` against an approved tree exits 0 or reports.
 
 ### G-VAL-11 (P2) Blocked-version message often doesn't reach the developer

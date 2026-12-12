@@ -7,7 +7,7 @@ config:
   publicUrl: https://yardlock.example.com
   formats: [terraform, npm, oci, raw, go, terraform-module, helm]
   s3: {bucket: yardlock-blobs, endpoint: "https://s3.internal"}
-  oci: {endpoints: {docker.io: mirror.internal:5000}, platforms: [linux/amd64]}
+  oci: {endpoints: {docker.io: mirror.internal:5000}, platforms: [linux/amd64], anonymousPullCIDRs: [172.16.0.0/20], anonymousPullFeeds: [prod]}
   helm: {repositories: {bitnami: "https://charts.bitnami.com/bitnami", internal: "https://charts.internal/stable"}}
   scan: {trustedKeys: [0000000000000000000000000000000000000000000000000000000000000000]}
   oidc: {issuer: "https://idp.example.com", clientId: yardlock, displayName: Acme SSO}

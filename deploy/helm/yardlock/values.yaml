@@ -68,7 +68,7 @@ config:
     ttl: 12h              # absolute lifetime, at most 24h
     idleTimeout: 1h       # at most ttl
     groupRecheck: 5m      # IdP group re-check interval, at most idleTimeout
-  trustedProxies: []      # CIDRs of the ingress/load balancer whose X-Forwarded-For names the client (per-IP sign-in limit)
+  trustedProxies: []      # CIDRs of the ingress/load balancer whose X-Forwarded-For names the client (per-IP sign-in limit, oci.anonymousPullCIDRs)
   adminGroups: []         # may end sessions and assign any group, admin included (/api/v1/admin/...); empty = nobody
   memberGroups: []        # basic access only (sign in, read, request); assignable, so require_group providers can admit people
   ciJwt:
@@ -81,11 +81,12 @@ config:
   requireProtectedRefFeeds: [staging, prod]
   revokerGroups: []       # incident responders: may revoke a version in any feed, never approve
   auditGroups: []         # empty = API default (auditor, admin)
-  feedModes: {}           # feed -> enforce|shadow; unlisted feeds enforce, e.g. {sandbox: shadow}. Feeds must exist
+  feedModes: {}           # feed -> enforce|shadow for feeds whose feeds-file mode is unset, e.g. {sandbox: shadow}. Feeds must exist
   allowShadowProtected: false  # true lets prod/staging run in shadow, which serves unapproved bytes there
   # Declarative feeds (YARDLOCK_FEEDS_FILE): rendered into a ConfigMap and applied by the gateway at start, audited as
-  # feed.update with before/after. When set it must list every feed; a feed missing here stops the gateway (removal
-  # only via `yardlock feeds apply --prune`). mode/require_protected_ref must agree with feedModes/requireProtectedRefFeeds.
+  # feed.update with before/after. Feeds missing here are kept (removal only via `yardlock feeds apply --prune`).
+  # mode is stored with the feed: `yardlock feeds apply` changes it live, but a restart re-applies this file, so keep
+  # it in step. mode/require_protected_ref must agree with feedModes/requireProtectedRefFeeds.
   # Keys per feed: approver_groups (required), default_ttl (required, e.g. 365d or never), min_release_age (required),
   # promotes_from, promotion_mode, promotion_min_age, mode, require_protected_ref; reader_groups is reserved.
   feeds: {}
@@ -106,6 +107,11 @@ config:
     sumdb: "sum.golang.org+033de0ae+Ac4zctda0e5eza+HJyk9SxEdh+s3Ux18htTTAD8OuAn8 https://sum.golang.org"
   oci:
     anonymousPull: false  # true serves pulls without credentials (explicit opt-out of auth)
+    # Anonymous pull for cluster nodes only (containerd hosts.toml cannot carry credentials): CIDRs of the node
+    # subnets get pull tokens valid from their network, logged as anonymous:<cidr>. No source NAT may sit in front
+    # of the gateway and every proxy must be in trustedProxies (docs/securing-your-environment.md). Not with anonymousPull.
+    anonymousPullCIDRs: []
+    anonymousPullFeeds: []  # feeds anonymous pulls may read; [] = all
     endpoints: {}         # logical registry host -> dialled host (mirrors); keys are also the registries allowed besides
                           # docker.io, ghcr.io, quay.io, registry.k8s.io, gcr.io, public.ecr.aws, mcr.microsoft.com ("host=host" admits one)
     platforms: []         # os/arch[/variant] allow-list for image indexes
@@ -123,9 +129,18 @@ config:
     # and mounted as YARDLOCK_CHECKS_FILE on the gateway, jobs and scan workers and the vuln-db job. Trusted config:
     # it chooses commands the scan worker runs. Name them in `scanners` to run them.
     checks: []
+    # Check settings for the scan worker only (docs/configuration.md#scanning), key without or with the YARDLOCK_
+    # prefix, e.g. {TRIVY_CONFIG_FAIL_SEVERITY: high, GRYPE_DB_MAX_AGE: 72h}. Unknown keys fail the render.
+    settings: {}
     trustedKeys: []       # hex Ed25519 public keys of scan workers the gateway trusts
     timeout: 5m
+    # Two lanes (River queues): scans of large versions (largeMinSize, or a format in largeFormats) run in
+    # scan_large with largeConcurrency workers, everything else in scan with concurrency - largeConcurrency (at
+    # least 1), so a multi-GB image or provider never blocks npm or lockfile scans.
     concurrency: 2
+    largeConcurrency: 1
+    largeMinSize: 64Mi
+    largeFormats: [oci, helm]
   # PostgreSQL roles (B1/B5, ADR 0005/0006). `yardlock migrate` runs as the schema owner
   # (secrets.migrateDatabaseDsn) and creates/grants these roles; every component connects as its own.
   # Use distinct names per database when several installs share one PostgreSQL cluster.
@@ -154,7 +169,7 @@ config:
     every: 6h
     gracePeriod: 168h
     approvedRetention: ""  # e.g. 2160h: also delete approved/ copies of versions all rejected/expired/revoked that long; empty = keep
-  extraEnv: []            # plain name/value pairs for gateway and jobs (e.g. YARDLOCK_OCI_DOCKER_IO_USERNAME)
+  extraEnv: []            # env entries for gateway and jobs only (e.g. YARDLOCK_OCI_DOCKER_IO_USERNAME); scan worker: worker.extraEnv
 
 # Policy rules (YAML) from a pre-existing ConfigMap; required, hot-reloaded. It must set required_scanners for every
 # format (examples/policy/standard.yaml); the gateway and jobs refuse to start on unknown or inapplicable names.
@@ -229,6 +244,9 @@ worker:
     annotations: {}       # IRSA role with read-only access to quarantine/ only
     labels: {}
   args: ["worker", "--role=scan"]
+  # Env entries for the scan worker only, e.g. HTTPS_PROXY for an external check's env allow-list; YARDLOCK_*
+  # names are refused (check settings go in config.scan.settings).
+  extraEnv: []
   resources:
     requests: {cpu: 500m, memory: 512Mi, ephemeral-storage: 1Gi}
     limits: {cpu: "2", memory: 2Gi, ephemeral-storage: 4Gi}
@@ -255,11 +273,11 @@ worker:
     minReplicaCount: 1
     maxReplicaCount: 10
     pollingInterval: 30
-    # River queue depth of the scan queue.
+    # River queue depth of both scan lanes.
     postgres:
-      query: "SELECT count(*) FROM river_job WHERE state = 'available' AND queue = 'scan'"
+      query: "SELECT count(*) FROM river_job WHERE state = 'available' AND queue IN ('scan', 'scan_large')"
       targetQueryValue: "5"
-      connectionFromEnv: YARDLOCK_DATABASE_DSN_SCAN  # RLS: the scan role sees only the scan queue
+      connectionFromEnv: YARDLOCK_DATABASE_DSN_SCAN  # RLS: the scan role sees only the scan lanes
     authenticationRef: ""   # name of an existing KEDA TriggerAuthentication (optional)
 
 migrations:

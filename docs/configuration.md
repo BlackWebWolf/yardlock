@@ -28,7 +28,7 @@ The Helm chart sets these from `values.yaml` (`config.*`, `secrets.*`); see [Kub
 | `YARDLOCK_WEB_DIR` | | | serve | Directory of the built web UI to serve; unset serves no UI. |
 | `YARDLOCK_REQUEST_TIMEOUT` | `60s` | | serve | Bound on API and manifest requests; a blob download is cut only when no bytes flow for this long. |
 | `YARDLOCK_SHUTDOWN_TIMEOUT` | `30s` | | serve | Grace period for in-flight requests on shutdown. |
-| `YARDLOCK_TRUSTED_PROXIES` | | behind a proxy | serve | CIDRs or addresses whose `X-Forwarded-For` names the client for per-IP sign-in limits. |
+| `YARDLOCK_TRUSTED_PROXIES` | | behind a proxy | serve | CIDRs or addresses whose `X-Forwarded-For` names the client for per-IP sign-in limits and for `YARDLOCK_OCI_ANONYMOUS_PULL_CIDRS`. |
 | `YARDLOCK_FORMATS` | `terraform,npm,oci,raw` | | serve, jobs | Package formats to enable, out of `terraform`, `npm`, `oci`, `raw`, `go`, `terraform-module`, `helm`. The policy needs a `required_scanners` entry for every enabled format (docs/checks.md), so add it before enabling `go`, `terraform-module` or `helm`. |
 
 ## Database
@@ -98,7 +98,9 @@ The `_FILE` forms are `YARDLOCK_DATABASE_DSN_FILE`, `YARDLOCK_DATABASE_DSN_MIGRA
 | `YARDLOCK_NPM_KEYS_FILE` | | pinned registry keys | serve, jobs | `/-/npm/v1/keys` document whose keys verify npm registry signatures. |
 | `YARDLOCK_NPM_ALLOW_UNSIGNED` | `false` | | serve, jobs | Accept npm versions without a registry signature (integrity is still enforced). |
 | `YARDLOCK_OCI_TOKEN_KEY` | | serve with `oci`, unless anonymous pull | serve | *secret*. Base64 key, at least 32 bytes, that signs registry bearer tokens (`YARDLOCK_OCI_TOKEN_KEY_FILE`). |
-| `YARDLOCK_OCI_ANONYMOUS_PULL` | `false` | | serve | Allow OCI pulls without a token. |
+| `YARDLOCK_OCI_ANONYMOUS_PULL` | `false` | | serve | Allow OCI pulls without a token, from anywhere. Prefer `YARDLOCK_OCI_ANONYMOUS_PULL_CIDRS`. |
+| `YARDLOCK_OCI_ANONYMOUS_PULL_CIDRS` | (off) | | serve | CIDRs (e.g. the node subnets) that get anonymous pull tokens, for containerd and dockerd, which cannot send credentials to a mirror. The client address is the TCP peer, or the `X-Forwarded-For` hop behind `YARDLOCK_TRUSTED_PROXIES`; a forwarded request from any other peer is never anonymous. Tokens work only from the network they were issued to; pulls are logged as `anonymous:<cidr>`. Refused: `/0`, overlap with a trusted proxy, combination with `YARDLOCK_OCI_ANONYMOUS_PULL`. Other clients still need `YARDLOCK_OCI_TOKEN_KEY` tokens. See [securing your environment](securing-your-environment.md#3-kubernetes-nodes-and-admission). |
+| `YARDLOCK_OCI_ANONYMOUS_PULL_FEEDS` | (all feeds) | | serve | Feeds anonymous pulls (either variable above) may read; must exist. With a default feed, names that are not a feed count as that feed. |
 | `YARDLOCK_OCI_ENDPOINTS` | | private registries | serve, jobs | `host=endpoint,...`: maps a registry host in image names to the host dialled; every key is an allowed registry. |
 | `YARDLOCK_OCI_PLATFORMS` | (all) | | serve, jobs | Allow-list of `os/arch[/variant]` kept from image indexes. |
 | `YARDLOCK_OCI_DEFAULT_FEED` | (off) | | serve | Feed that serves OCI names whose first element is not a known feed, as Docker Hub names, so the gateway can act as a `registry-mirrors` entry; must name an existing feed. |
@@ -125,12 +127,12 @@ non-alphanumeric character replaced by `_` (Docker Hub is `DOCKER_IO`). Read by 
 | --- | --- | --- | --- | --- |
 | `YARDLOCK_POLICY_FILE` | | serve, jobs | serve, jobs | Approval policy file. |
 | `YARDLOCK_POLICY_POLL_INTERVAL` | `5s` | | serve, jobs | How often the policy file is checked for changes. |
-| `YARDLOCK_FEEDS_FILE` | | | serve, jobs | YAML declaring every feed (approvers, TTLs, promotion, mode, protected ref); its mode and protected-ref settings must agree with the two variables below when both are set. |
-| `YARDLOCK_FEED_MODES` | (all `enforce`) | | serve, jobs | `feed=shadow\|enforce,...`; a shadow feed serves unapproved bytes and records what it would have blocked. |
+| `YARDLOCK_FEEDS_FILE` | | | serve, jobs | YAML declaring the feeds (approvers, TTLs, promotion, mode, protected ref), applied by the gateway at start; feeds it does not list are kept. Its mode and protected-ref settings must agree with the two variables below when both are set. `yardlock feeds apply` stores the same file, mode included, without a restart. |
+| `YARDLOCK_FEED_MODES` | (all `enforce`) | | serve, jobs | `feed=shadow\|enforce,...` for feeds whose stored mode is unset (no `mode:` in the applied feeds file); a shadow feed serves unapproved bytes and records what it would have blocked. Precedence: [shadow-mode runbook](runbooks/shadow-mode.md). |
 | `YARDLOCK_ALLOW_SHADOW_PROTECTED` | `false` | | serve, jobs | Allow shadow mode on protected-ref feeds. |
 | `YARDLOCK_REQUIRE_PROTECTED_REF_FEEDS` | `staging,prod` | | serve, jobs | Feeds a pipeline may only promote into, or file seed/break-glass requests for, from a protected ref; `none` for no feed. |
 | `YARDLOCK_NOTIFY_SINKS_FILE` | | notifications | serve, jobs | JSON list of notification sinks (Slack incoming webhooks, signed webhooks); see [notifications.md](notifications.md). |
-| `YARDLOCK_FEED_WATCH_INTERVAL` | `5s` | | serve | How often the gateway polls for feed changes. |
+| `YARDLOCK_FEED_WATCH_INTERVAL` | `5s` | | serve | How often the gateway polls for feed changes, feed modes included. |
 
 ## Scanning
 
@@ -141,7 +143,10 @@ non-alphanumeric character replaced by `_` (Docker Hub is `DOCKER_IO`). Read by 
 | `YARDLOCK_SCAN_KEY` | | scan | scan | *secret*. Hex Ed25519 seed the scan worker signs verdicts with. Pass it as the variable, not `YARDLOCK_SCAN_KEY_FILE`: the worker hides its own environment from the checks it runs, but a key file stays readable to them (the worker logs a warning). |
 | `YARDLOCK_SCAN_TRUSTED_KEYS` | | | serve, jobs | Hex Ed25519 public keys whose verdicts the gateway trusts. |
 | `YARDLOCK_SCAN_TIMEOUT` | `5m` | | scan | Time limit of one scan. |
-| `YARDLOCK_SCAN_CONCURRENCY` | `2` | | scan | Parallel scans per worker (1-256). |
+| `YARDLOCK_SCAN_CONCURRENCY` | `2` | | scan | Parallel scans per worker (1-256), both lanes together: the default lane (River queue `scan`) gets this minus `YARDLOCK_SCAN_LARGE_CONCURRENCY`, at least 1. At `1` the two lanes share one slot and take turns. |
+| `YARDLOCK_SCAN_LARGE_CONCURRENCY` | `1` | | scan | Parallel scans per worker in the large lane (River queue `scan_large`), so big artifacts never hold up small ones (1-256); see the next two variables for what counts as large. |
+| `YARDLOCK_SCAN_LARGE_MIN_SIZE` | `64Mi` | | serve, jobs | Versions whose files add up to at least this many bytes (suffix `Ki`, `Mi`, `Gi`) scan in the large lane; `0` sends only `YARDLOCK_SCAN_LARGE_FORMATS` there. |
+| `YARDLOCK_SCAN_LARGE_FORMATS` | `oci,helm` | | serve, jobs | Formats that always scan in the large lane, whatever their size. |
 | `YARDLOCK_SCAN_ALLOW_PRIVILEGED_DB` | `false` | | scan | Development only: let the scan worker start with a database role that can write approvals. |
 | `YARDLOCK_VULN_CACHE_DIR` | | `trivy`, `osv` or `grype` enabled | scan, vuln-db | Offline vulnerability database root shared by the CLI checks. |
 | `YARDLOCK_TRIVY_BINARY` | `trivy` | | scan, vuln-db | Path or `PATH` name of the trivy binary. |
@@ -158,6 +163,9 @@ non-alphanumeric character replaced by `_` (Docker Hub is `DOCKER_IO`). Read by 
 | `YARDLOCK_GRYPE_DB_MAX_AGE` | `120h` | | scan | Refuse a grype database built longer ago than this; `0` disables the check. |
 
 External checks may not receive any `YARDLOCK_*` variable in their environment.
+
+Helm sets the check settings above (except `YARDLOCK_VULN_CACHE_DIR`) on the scan worker from `config.scan.settings`,
+keyed without the prefix (`{TRIVY_CONFIG_FAIL_SEVERITY: high}`); other worker variables go in `worker.extraEnv`.
 
 ## Jobs
 

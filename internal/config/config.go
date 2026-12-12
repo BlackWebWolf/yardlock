@@ -109,8 +109,12 @@ type Config struct {
 	// OCITokenKey signs registry bearer tokens; required for the OCI adapter unless OCIAnonymousPull.
 	OCITokenKey      []byte
 	OCIAnonymousPull bool
-	OCIEndpoints     map[string]string
-	OCIPlatforms     []string
+	// OCIAnonymousPullCIDRs get anonymous pull tokens bound to their network (cluster nodes); OCIAnonymousPullFeeds
+	// limits anonymous pulls of either kind to these feeds (empty = all).
+	OCIAnonymousPullCIDRs []netip.Prefix
+	OCIAnonymousPullFeeds []string
+	OCIEndpoints          map[string]string
+	OCIPlatforms          []string
 	// OCIPresignTTL > 0 redirects OCI blob GETs to presigned S3 URLs valid this long; clients must reach S3.
 	OCIPresignTTL time.Duration
 	// OCIDefaultFeed serves OCI names whose first element is not a feed (Docker registry-mirror use).
@@ -155,7 +159,13 @@ type Config struct {
 	ScanTrustedKeys []string
 	Scanners        []string
 	ScanTimeout     time.Duration
-	ScanConcurrency int
+	// ScanConcurrency is the total of parallel scans per worker; ScanLargeConcurrency of them serve the
+	// large lane, the rest (at least one) the default lane.
+	ScanConcurrency      int
+	ScanLargeConcurrency int
+	// Scans of versions at least ScanLargeMinSize bytes, or of ScanLargeFormats, go to the large lane.
+	ScanLargeMinSize int64
+	ScanLargeFormats []string
 	// ChecksFile declares external checks (YAML); Checks is the built-in registry plus those.
 	ChecksFile string
 	Checks     *check.Registry
@@ -302,6 +312,46 @@ func (l *loader) integer(key string, def, lo, hi int) int {
 	return n
 }
 
+// prefixes parses a list of CIDRs or single addresses.
+func (l *loader) prefixes(key string) []netip.Prefix {
+	var out []netip.Prefix
+	for _, v := range list(l.str(key, "")) {
+		pfx, err := netip.ParsePrefix(v)
+		if err != nil {
+			if a, aerr := netip.ParseAddr(v); aerr == nil {
+				pfx, err = a.Prefix(a.BitLen())
+			}
+		}
+		if err != nil {
+			l.errorf("%s%s: %q is not a CIDR or address", prefix, key, v)
+			continue
+		}
+		out = append(out, pfx.Masked())
+	}
+	return out
+}
+
+// size parses bytes, optionally with a Ki, Mi or Gi suffix (a trailing B is allowed).
+func (l *loader) size(key string, def int64) int64 {
+	s := l.raw(key)
+	if s == "" {
+		return def
+	}
+	num, mult := strings.TrimSuffix(s, "B"), int64(1)
+	for suf, m := range map[string]int64{"Ki": 1 << 10, "Mi": 1 << 20, "Gi": 1 << 30} {
+		if n, ok := strings.CutSuffix(num, suf); ok {
+			num, mult = n, m
+			break
+		}
+	}
+	n, err := strconv.ParseInt(num, 10, 64)
+	if err != nil || n < 0 || n > (1<<62)/mult {
+		l.errorf("%s%s: invalid size %q (bytes, or with Ki, Mi, Gi)", prefix, key, s)
+		return def
+	}
+	return n * mult
+}
+
 func (l *loader) boolDefault(key string, def bool) bool {
 	if l.raw(key) == "" {
 		return def
@@ -409,6 +459,9 @@ func load(l *loader) (Config, error) {
 		Scanners:                   list(l.str("SCANNERS", "")),
 		ScanTimeout:                l.dur("SCAN_TIMEOUT", 5*time.Minute),
 		ScanConcurrency:            l.integer("SCAN_CONCURRENCY", 2, 1, 256),
+		ScanLargeConcurrency:       l.integer("SCAN_LARGE_CONCURRENCY", 1, 1, 256),
+		ScanLargeMinSize:           l.size("SCAN_LARGE_MIN_SIZE", 64<<20),
+		ScanLargeFormats:           list(l.str("SCAN_LARGE_FORMATS", "oci,helm")),
 		ChecksFile:                 l.str("CHECKS_FILE", ""),
 		ExpireEvery:                l.dur("EXPIRE_EVERY", 5*time.Minute),
 		PromoteEvery:               l.dur("PROMOTE_EVERY", 15*time.Minute),
@@ -464,19 +517,9 @@ func load(l *loader) (Config, error) {
 		}
 	}
 	l.loadAuthProviders(&c)
-	for _, v := range list(l.str("TRUSTED_PROXIES", "")) {
-		pfx, err := netip.ParsePrefix(v)
-		if err != nil {
-			if a, aerr := netip.ParseAddr(v); aerr == nil {
-				pfx, err = a.Prefix(a.BitLen())
-			}
-		}
-		if err != nil {
-			l.errorf("%sTRUSTED_PROXIES: %q is not a CIDR or address", prefix, v)
-			continue
-		}
-		c.TrustedProxies = append(c.TrustedProxies, pfx.Masked())
-	}
+	c.TrustedProxies = l.prefixes("TRUSTED_PROXIES")
+	c.OCIAnonymousPullCIDRs = l.prefixes("OCI_ANONYMOUS_PULL_CIDRS")
+	c.OCIAnonymousPullFeeds = list(l.str("OCI_ANONYMOUS_PULL_FEEDS", ""))
 	if err := c.LogLevel.UnmarshalText([]byte(l.str("LOG_LEVEL", "info"))); err != nil {
 		l.errorf("%sLOG_LEVEL: %w", prefix, err)
 	}
@@ -711,6 +754,12 @@ func (c Config) validate() []error {
 			add("%sSCANNERS: unknown check %q (known: %s)", prefix, s, strings.Join(c.Registry().Names(), ", "))
 		}
 	}
+	errs = append(errs, c.validateAnonymousPull()...)
+	for _, f := range c.ScanLargeFormats {
+		if !slices.Contains(AllFormats, f) {
+			add("%sSCAN_LARGE_FORMATS: unknown format %q (known: %s)", prefix, f, strings.Join(AllFormats, ", "))
+		}
+	}
 	for name, keys := range map[string][]string{"SCAN_TRUSTED_KEYS": c.ScanTrustedKeys, "AUDIT_ANCHOR_TRUSTED_KEYS": c.AuditAnchorTrustedKeys} {
 		for _, k := range keys {
 			if b, err := hex.DecodeString(k); err != nil || len(b) != 32 {
@@ -793,4 +842,34 @@ func (c Config) Require(role Role) error {
 		errs = append(errs, fmt.Errorf("unknown role %q", role))
 	}
 	return errors.Join(errs...)
+}
+
+// ScanLaneConcurrency splits ScanConcurrency into the default and large lanes; each gets at least one worker.
+func (c Config) ScanLaneConcurrency() (small, large int) {
+	return max(1, c.ScanConcurrency-c.ScanLargeConcurrency), c.ScanLargeConcurrency
+}
+
+// validateAnonymousPull keeps network-scoped anonymous pulls narrow: never every address, never a network a trusted
+// proxy sits in (its requests without X-Forwarded-For would pass as the proxy's own), never combined with the
+// unscoped switch.
+func (c Config) validateAnonymousPull() []error {
+	var errs []error
+	add := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
+	if c.OCIAnonymousPull && len(c.OCIAnonymousPullCIDRs) > 0 {
+		add("%sOCI_ANONYMOUS_PULL_CIDRS cannot be combined with %sOCI_ANONYMOUS_PULL=true, which admits every network", prefix, prefix)
+	}
+	for _, p := range c.OCIAnonymousPullCIDRs {
+		if p.Bits() == 0 {
+			add("%sOCI_ANONYMOUS_PULL_CIDRS: %s admits every address; name the node networks", prefix, p)
+		}
+		for _, t := range c.TrustedProxies {
+			if p.Overlaps(t) {
+				add("%sOCI_ANONYMOUS_PULL_CIDRS: %s overlaps trusted proxy %s; a proxy must not be able to pull anonymously", prefix, p, t)
+			}
+		}
+	}
+	if len(c.OCIAnonymousPullFeeds) > 0 && !c.OCIAnonymousPull && len(c.OCIAnonymousPullCIDRs) == 0 {
+		add("%sOCI_ANONYMOUS_PULL_FEEDS needs %sOCI_ANONYMOUS_PULL_CIDRS (or %sOCI_ANONYMOUS_PULL)", prefix, prefix, prefix)
+	}
+	return errs
 }

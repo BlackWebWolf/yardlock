@@ -150,14 +150,14 @@ func TestDatabaseRoles(t *testing.T) {
 
 		// Its own queue works; other queues are invisible.
 		_, err := owner.Exec(ctx, `INSERT INTO river_job (args, kind, max_attempts, queue, state) VALUES
-			('{}', 'notify', 1, 'default', 'available'), ('{}', 'scan', 1, 'scan', 'available')`)
+			('{}', 'notify', 1, 'default', 'available'), ('{}', 'scan', 1, 'scan', 'available'), ('{}', 'scan', 1, 'scan_large', 'available')`)
 		ok(t, err)
 		var n int
 		ok(t, p.QueryRow(ctx, `SELECT count(*) FROM river_job`).Scan(&n))
-		if n != 1 {
-			t.Fatalf("scan role sees %d river jobs, want only the scan one", n)
+		if n != 2 {
+			t.Fatalf("scan role sees %d river jobs, want only the two scan lanes", n)
 		}
-		ok(t, exec(p, `UPDATE river_job SET state = 'completed', finalized_at = now() WHERE queue = 'scan'`))
+		ok(t, exec(p, `UPDATE river_job SET state = 'completed', finalized_at = now() WHERE queue IN ('scan', 'scan_large')`))
 		ok(t, exec(p, `INSERT INTO river_job (args, kind, max_attempts, queue, state) VALUES ('{}', 'scan', 1, 'scan', 'available')`))
 		denied(t, p, "move job to default queue", `UPDATE river_job SET queue = 'default'`)
 	})

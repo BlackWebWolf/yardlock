@@ -76,9 +76,34 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Audit log export to CSV for evidence: `GET /audit/events?format=csv` with the usual filters, and an
   "Export as CSV" button on the Audit page with a period. Rows are oldest first and keep each event's hash and
   previous hash. The Audit page has a Rejections tab.
+- Scan lanes: versions of at least `YARDLOCK_SCAN_LARGE_MIN_SIZE` (default 64Mi) or of a format in
+  `YARDLOCK_SCAN_LARGE_FORMATS` (default `oci,helm`) scan in a second River queue, `scan_large`, with
+  `YARDLOCK_SCAN_LARGE_CONCURRENCY` (default 1) of the worker's `YARDLOCK_SCAN_CONCURRENCY` slots, so a provider
+  archive or multi-arch image no longer holds up npm and lockfile scans for tens of minutes. Total concurrency is
+  unchanged. Chart: `config.scan.largeConcurrency`, `largeMinSize`, `largeFormats`; the KEDA query counts both
+  lanes. Upgrade: `yardlock migrate` widens the scan role's row-level security to both queues (the scan worker
+  refuses to start until it has); with DBA-managed roles apply the new `migrate --print-roles` SQL first.
+- Feed mode without a restart: a feed's `mode` (shadow/enforce) is stored with the feed (migration 0025), set by
+  `yardlock feeds apply` and picked up by running gateways within `YARDLOCK_FEED_WATCH_INTERVAL`; the change is
+  audited as `feed.update` (`mode` before/after). Stored mode wins over `YARDLOCK_FEED_MODES`, which still covers
+  feeds whose file sets no mode. `yardlock feeds show` prints the mode.
+- Anonymous OCI pull scoped to networks: `YARDLOCK_OCI_ANONYMOUS_PULL_CIDRS` (Helm `config.oci.anonymousPullCIDRs`)
+  gives clients from the node subnets pull tokens without credentials, valid only from that network, so containerd
+  `hosts.toml` mirrors work without an imagePullSecret per namespace; `YARDLOCK_OCI_ANONYMOUS_PULL_FEEDS` limits
+  anonymous pulls (either kind) to some feeds. The client address honours `X-Forwarded-For` only from
+  `YARDLOCK_TRUSTED_PROXIES`; forwarded requests from other peers are never anonymous. Off by default.
+- Chart: `config.scan.settings` sets check settings (e.g. `TRIVY_CONFIG_FAIL_SEVERITY`) on the scan worker, which
+  `config.extraEnv` never reached; keys are checked against the settings the built-in checks declare. `worker.extraEnv`
+  adds other variables to the scan worker only (e.g. `HTTPS_PROXY` for an external check's `env` allow-list) and
+  refuses `YARDLOCK_*` names.
 
 ### Fixed
 
+- OCI pulls with a token are logged with the token's subject (`yardlock where-used`, the package "Used by" card);
+  they were recorded without a client. Network-scoped anonymous pulls are logged as `anonymous:<cidr>`.
+- A gateway no longer refuses to start when the database holds a feed its `YARDLOCK_FEEDS_FILE` does not list (for
+  example one added with `yardlock feeds apply`): the feed is kept and a warning logged. `feeds apply` still needs
+  `--prune` to remove feeds.
 - The Audit page's Revocations tab was always empty: it filtered on `version.revoked`, a notification name,
   instead of the audit action `decision.revoke`. Approvals now filter on `decision.approve` (one row per
   decision, not one per feed). A test keeps the tabs on actions the server writes.
