@@ -93,60 +93,12 @@ var diffSpec = spec{
 			return usagef("expected <lockfile> and exactly one --feed")
 		}
 		feed := r.o.feeds[0]
-		f, err := os.Open(pos[0])
-		if err != nil {
-			return err
-		}
-		defer func() { _ = f.Close() }()
-		items, warns, err := lockfile.Parse(pos[0], f)
-		if err != nil {
-			return err
-		}
-		for _, w := range warns {
+		entries, sum, err := r.diffLockfile(ctx, pos[0], feed, func(w lockfile.Warning) {
 			_, _ = fmt.Fprintln(r.errw, "warning:", w)
-		}
-		type pkgKey struct{ format, name string }
-		var keys []pkgKey
-		byPkg := map[pkgKey][]lockfile.Item{}
-		for _, it := range items {
-			k := pkgKey{string(it.Format), it.Package}
-			if _, ok := byPkg[k]; !ok {
-				keys = append(keys, k)
-			}
-			byPkg[k] = append(byPkg[k], it)
-		}
-		if _, err := r.api(); err != nil {
-			return err
-		}
-		now := r.env.Now()
-		results := make([][]diffEntry, len(keys))
-		err = parallel(ctx, len(keys), func(ctx context.Context, i int) error {
-			k := keys[i]
-			vs, err := r.listVersions(ctx, k.format, k.name, "", nil)
-			if err != nil && !isNotFound(err) {
-				return err
-			}
-			for _, it := range byPkg[k] {
-				e := diffEntry{Format: k.format, Package: k.name, Version: it.Version}
-				e.Status, e.Detail = classify(vs, it.Version, feed, now)
-				results[i] = append(results[i], e)
-			}
-			return nil
 		})
 		if err != nil {
 			return err
 		}
-		var entries []diffEntry
-		sum := map[string]int{}
-		for _, rs := range results {
-			for _, e := range rs {
-				entries = append(entries, e)
-				sum[e.Status]++
-			}
-		}
-		slices.SortFunc(entries, func(a, b diffEntry) int {
-			return strings.Compare(a.Format+"\x00"+a.Package+"\x00"+a.Version, b.Format+"\x00"+b.Package+"\x00"+b.Version)
-		})
 		if r.o.json {
 			if err := r.printJSON(map[string]any{"feed": feed, "summary": map[string]int{
 				"approved": sum["approved"], "pending": sum["pending"], "missing": sum["missing"]}, "entries": entries}); err != nil {
@@ -168,6 +120,66 @@ var diffSpec = spec{
 		}
 		return nil
 	},
+}
+
+// diffLockfile compares every entry of a lockfile (or Dockerfile, k8s manifest) with feed, sorted by format,
+// package and version; sum counts entries per status.
+func (r *runner) diffLockfile(ctx context.Context, path, feed string, warn func(lockfile.Warning)) ([]diffEntry, map[string]int, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = f.Close() }()
+	items, warns, err := lockfile.Parse(path, f)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, w := range warns {
+		warn(w)
+	}
+	type pkgKey struct{ format, name string }
+	var keys []pkgKey
+	byPkg := map[pkgKey][]lockfile.Item{}
+	for _, it := range items {
+		k := pkgKey{string(it.Format), it.Package}
+		if _, ok := byPkg[k]; !ok {
+			keys = append(keys, k)
+		}
+		byPkg[k] = append(byPkg[k], it)
+	}
+	if _, err := r.api(); err != nil {
+		return nil, nil, err
+	}
+	now := r.env.Now()
+	results := make([][]diffEntry, len(keys))
+	err = parallel(ctx, len(keys), func(ctx context.Context, i int) error {
+		k := keys[i]
+		vs, err := r.listVersions(ctx, k.format, k.name, "", nil)
+		if err != nil && !isNotFound(err) {
+			return err
+		}
+		for _, it := range byPkg[k] {
+			e := diffEntry{Format: k.format, Package: k.name, Version: it.Version}
+			e.Status, e.Detail = classify(vs, it.Version, feed, now)
+			results[i] = append(results[i], e)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	entries := []diffEntry{}
+	sum := map[string]int{}
+	for _, rs := range results {
+		for _, e := range rs {
+			entries = append(entries, e)
+			sum[e.Status]++
+		}
+	}
+	slices.SortFunc(entries, func(a, b diffEntry) int {
+		return strings.Compare(a.Format+"\x00"+a.Package+"\x00"+a.Version, b.Format+"\x00"+b.Package+"\x00"+b.Version)
+	})
+	return entries, sum, nil
 }
 
 func classify(vs []version, want, feed string, now time.Time) (status, detail string) {

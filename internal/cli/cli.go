@@ -37,6 +37,7 @@ type Env struct {
 	Getenv func(string) string
 	HTTP   *http.Client
 	Now    func() time.Time
+	Stdin  io.Reader // yardlock mcp reads requests from it; nil = os.Stdin
 }
 
 // Commands returns every CLI command wired to the process environment.
@@ -52,9 +53,12 @@ func (e Env) Commands() []Command {
 	if e.Now == nil {
 		e.Now = time.Now
 	}
+	if e.Stdin == nil {
+		e.Stdin = os.Stdin
+	}
 	var cmds []Command
 	for _, s := range []spec{requestSpec, statusSpec, approveSpec, rejectSpec, promoteSpec, revokeSpec,
-		diffSpec, exportSpec, seedSpec, meSpec} {
+		diffSpec, exportSpec, seedSpec, meSpec, mcpSpec} {
 		cmds = append(cmds, e.command(s))
 	}
 	return cmds
@@ -77,6 +81,7 @@ type opts struct {
 	all                 bool
 	pods, tools         string
 	dryRun              bool
+	readOnly            bool
 }
 
 type runner struct {

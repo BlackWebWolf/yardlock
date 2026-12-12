@@ -218,8 +218,8 @@ type discoverer interface {
 	Discover(ctx context.Context, k core.VersionKey) (core.Version, error)
 }
 
-// discover lets a request name a Terraform or OCI version the catalog has not seen; those formats
-// have no metadata crawl, so a blocked client would otherwise get a request link that cannot be filed.
+// discover lets a request name a version the catalog has not seen (checked upstream, nothing downloaded), so a
+// lockfile, the web form or an agent can request versions no client has fetched yet.
 func (g *Gateway) discover(ctx context.Context, k core.VersionKey) (core.Version, error) {
 	ad := g.Adapters[k.Ref.Format]
 	if fm, ok := ad.(*feedModeAdapter); ok {

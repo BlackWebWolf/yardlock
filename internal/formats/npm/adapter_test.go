@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -50,6 +51,13 @@ func (c *stubCatalog) UpsertPackage(_ context.Context, ref core.PackageRef, _ st
 func (c *stubCatalog) DiscoverVersion(_ context.Context, v core.Version) (core.Version, error) {
 	c.discovered = append(c.discovered, v.Ref.Name+"@"+v.Name)
 	return v, nil
+}
+
+func (c *stubCatalog) GetVersion(_ context.Context, k core.VersionKey) (core.Version, error) {
+	if slices.Contains(c.discovered, k.Ref.Name+"@"+k.Version) {
+		return core.Version{Ref: k.Ref, Name: k.Version, State: core.StateDiscovered}, nil
+	}
+	return core.Version{}, core.ErrNotFound
 }
 
 func (c *stubCatalog) ApprovedVersions(_ context.Context, feed string, _ core.ID, _ time.Time) ([]core.Version, error) {
@@ -228,5 +236,33 @@ func TestClientLimitsAndErrors(t *testing.T) {
 	}
 	if got := c.PackumentURL("@a/b"); got != srv.URL+"/@a%2fb" {
 		t.Fatalf("url = %s", got)
+	}
+}
+
+func TestDiscoverChecksUpstream(t *testing.T) {
+	f := &stubCatalog{approved: map[string][]string{}}
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/tiny" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write(build("tiny", map[string]string{"latest": "2.0.0"}, "1.0.0", "2.0.0"))
+	}))
+	t.Cleanup(up.Close)
+	ad := npm.New(core.AdapterDeps{Catalog: f}, npm.Config{Upstream: up.URL, BaseURL: "https://yl.example"})
+	ref := core.PackageRef{Format: core.FormatNPM, Name: "tiny"}
+
+	v, err := ad.Discover(t.Context(), core.VersionKey{Ref: ref, Version: "1.0.0"})
+	if err != nil || v.Name != "1.0.0" || len(f.discovered) != 2 {
+		t.Fatalf("discover 1.0.0: %v %v discovered=%v", v, err, f.discovered)
+	}
+	if _, err := ad.Discover(t.Context(), core.VersionKey{Ref: ref, Version: "9.9.9"}); !errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("unpublished version: %v", err)
+	}
+	if _, err := ad.Discover(t.Context(), core.VersionKey{Ref: core.PackageRef{Format: core.FormatNPM, Name: "absent"}, Version: "1.0.0"}); !errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("unknown package: %v", err)
+	}
+	if _, err := ad.Discover(t.Context(), core.VersionKey{Ref: core.PackageRef{Format: core.FormatNPM, Name: "../x"}, Version: "1"}); !errors.Is(err, core.ErrInvalid) {
+		t.Fatalf("invalid name: %v", err)
 	}
 }
