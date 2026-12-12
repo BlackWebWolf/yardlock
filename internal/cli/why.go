@@ -2,9 +2,12 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,9 +17,10 @@ import (
 var whySpec = spec{
 	name:    "why",
 	summary: "explain why a version is or is not installable, and how to request it",
-	usage:   "<format> <name> <version> [--feed NAME ...]",
+	usage:   "<format> <name> <version> [--feed NAME ...] [--exit-code] [--wait[=DURATION]]",
 	flags: func(o *opts, fs *flag.FlagSet) {
 		fs.Var(&o.feeds, "feed", "feed to check (repeatable; default $YARDLOCK_FEED)")
+		decisionFlags(o, fs)
 	},
 	run: runWhy,
 }
@@ -37,13 +41,55 @@ func runWhy(ctx context.Context, r *runner, pos []string) error {
 		return usagef("--feed is required (or set YARDLOCK_FEED)")
 	}
 	q := url.Values{"version": {ver}, "feed": {strings.Join(feeds, ",")}}
-	p, raw, err := fetch[preflight](ctx, r, "GET", "/packages/"+format+"/"+url.PathEscape(name)+"/versions/resolve", q, nil)
-	if isNotFound(err) {
-		p, err = preflight{CanRequest: true}, nil
+	var p preflight
+	var raw json.RawMessage
+	var err error
+	get := func(ctx context.Context) (bool, error) {
+		p, raw, err = fetch[preflight](ctx, r, "GET", "/packages/"+format+"/"+url.PathEscape(name)+"/versions/resolve", q, nil)
+		if isNotFound(err) {
+			p, raw, err = preflight{CanRequest: true}, nil, nil
+		}
+		return err == nil && !slices.Contains(p.feedStates(feeds), "pending"), err
 	}
-	if err != nil {
+	if r.o.wait.on {
+		err = r.poll(ctx, get)
+	} else {
+		_, err = get(ctx)
+	}
+	timedOut := errors.Is(err, errWaitTimeout)
+	if err != nil && !timedOut {
 		return err
 	}
+	if err := r.printWhy(ctx, p, raw, feeds, format, name, ver); err != nil {
+		return err
+	}
+	switch {
+	case timedOut:
+		return r.waitTimeout(format + " " + name + " " + ver)
+	case r.o.exitCode:
+		if code := feedStatesExit(p.feedStates(feeds)); code != ExitOK {
+			return exitError{code}
+		}
+	}
+	return nil
+}
+
+// feedStates lists the state of the version in each asked feed, "unknown" where the server sent none.
+func (p preflight) feedStates(feeds []string) []string {
+	out := make([]string, 0, len(feeds))
+	for _, feed := range feeds {
+		s := "unknown"
+		for _, f := range p.Feeds {
+			if f.Feed == feed {
+				s = f.State
+			}
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+func (r *runner) printWhy(ctx context.Context, p preflight, raw json.RawMessage, feeds []string, format, name, ver string) error {
 	if r.o.json && raw != nil {
 		return r.printJSON(raw)
 	}

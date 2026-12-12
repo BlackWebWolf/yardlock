@@ -61,6 +61,7 @@ type finding struct {
 	ID       string `json:"id"`
 	Severity string `json:"severity"`
 	Title    string `json:"title"`
+	Location string `json:"location"`
 }
 
 type scanVerdict struct {

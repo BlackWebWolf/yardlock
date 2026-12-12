@@ -202,7 +202,8 @@ func mcpTools(readOnly bool) []mcpTool {
 	all := []mcpTool{
 		{
 			Name: "check_version", Title: "Check a dependency version",
-			Description: "Whether one version may be installed from a feed: approved (installable now), pending (an open request holds it), requestable/unknown (needs a request), rejected/expired (may be requested again) or revoked (never). Call before adding or upgrading a dependency.",
+			Description: "Whether one version may be installed from a feed: approved (installable now), pending (an open request holds it), requestable/unknown (needs a request), rejected/expired (may be requested again) or revoked (never). " +
+				"The result has state, installable, decided (false only while pending) and next_action: install, wait_for_decision (get_request with request_id), request (file a request for it) or pick_another_version. Call before adding or upgrading a dependency.",
 			InputSchema: objSchema(map[string]any{"format": propFormat, "name": propName, "version": propVersion, "feed": propFeed}, "format", "name", "version"),
 			Annotations: ro, call: mcpCheckVersion,
 		},
@@ -353,7 +354,7 @@ func mcpCheckVersion(ctx context.Context, r *runner, raw json.RawMessage) (any, 
 		}
 	}
 	out := map[string]any{"format": a.Format, "name": a.Name, "version": a.Version, "feed": feed, "state": state,
-		"installable": state == "approved"}
+		"installable": state == "approved", "decided": state != "pending", "next_action": checkNextAction(state, err == nil && !p.CanRequest)}
 	switch state {
 	case "approved":
 		out["summary"] = "Approved: installable from feed " + feed + " now."
@@ -375,6 +376,19 @@ func mcpCheckVersion(ctx context.Context, r *runner, raw json.RawMessage) (any, 
 		out["digest"] = *p.Resolved.Digest
 	}
 	return out, nil
+}
+
+// checkNextAction is what the agent should do next: install, wait_for_decision, request or pick_another_version.
+func checkNextAction(state string, cannotRequest bool) string {
+	switch {
+	case state == "approved":
+		return "install"
+	case state == "pending":
+		return "wait_for_decision"
+	case state == "revoked" || cannotRequest:
+		return "pick_another_version"
+	}
+	return "request"
 }
 
 func mcpSearchPackages(ctx context.Context, r *runner, raw json.RawMessage) (any, error) {

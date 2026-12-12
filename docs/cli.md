@@ -1,0 +1,67 @@
+# CLI for scripts
+
+`yardlock` client commands read the server from `--url` or `YARDLOCK_URL` and the token from `--token` or
+`YARDLOCK_TOKEN`; `yardlock <command> --help` lists each command's flags. This page covers what scripts and CI jobs
+rely on: exit codes, waiting for a decision and the JSON shapes.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | success |
+| 1 | generic failure; `diff`: an entry is missing |
+| 2 | usage error |
+| 3 | not authenticated or not allowed |
+| 4 | not found |
+| 5 | invalid input |
+| 6 | conflict (already decided, not approved, digest mismatch) |
+| 7 | server or network error |
+| 8 | `--exit-code`: still undecided (scanning, in review, held by the release-age gate); `--wait`: timed out |
+| 9 | `--exit-code`: decided, and not installable (rejected, revoked, expired, partly approved, never requested) |
+
+By default `request`, `status` and `why` exit 0 whenever they could ask the server, whatever the version's state.
+`--exit-code` makes the state the exit code: 0 only when every item of the request is approved, or when the version
+is approved in every `--feed` asked. When some answers are undecided and others refused, 9 wins: waiting will not
+make the refused ones installable.
+
+```sh
+yardlock why npm lodash 4.17.21 --feed prod --exit-code   # 0 approved, 8 pending, 9 not installable
+```
+
+## Waiting for a decision
+
+`--wait` polls every 5 seconds until the request (`request`, `status`) or the version in every asked feed (`why`) is
+decided, then prints the final state. The timeout is 30 minutes; `--wait=DURATION` sets another (`--wait=15m`;
+write it with `=`, `--wait 15m` reads `15m` as an argument). On timeout the command prints what it saw last and exits
+8, with or without `--exit-code`. `why --wait` only waits while an open request holds the version: a version that was
+never requested is decided ("requestable") at once.
+
+```sh
+yardlock request package-lock.json --feed staging --reason "..." --wait=20m --exit-code
+yardlock status 1234 --wait --exit-code --json > request.json
+```
+
+`request --wait` waits for each request it filed in turn. Progress lines go to stderr.
+
+## Findings
+
+`yardlock status <id>` shows one line per check with the number of findings. `--findings` adds every finding: the
+version, check, rule id (CVE, GHSA, heuristic rule), severity, location inside the artifact and title. The full
+record (description, fixed-in version, URL) is in `status --json` under `scans[].findings`.
+
+## JSON shapes
+
+`--json` prints the server's own objects (api/openapi.yaml) unchanged, so the shape differs by command:
+
+| Command | Shape |
+|---|---|
+| `request --json` | array of Request objects: one per batch of up to 500 items, so a large lockfile files several requests |
+| `status --json`, `approve --json`, `reject --json` | one Request object, the same shape as each element of `request --json` |
+| `why --json` | the version resolve object: `known`, `resolved` (`id`, `version`, `digest`, `display_version`, `state`, `expires_at`), `revocation`, `feeds[]` (`feed`, `state`, `request_id`), `can_request` |
+| `diff --json` | `{feed, summary: {approved, pending, missing}, entries[]}` |
+| `export --format json` | array of `{format, package, version, digest, tags, approved_at, expires_at}`; `tags` lists the version's aliases (OCI tags, npm dist-tags) and is left out when there are none |
+
+To treat both alike, wrap the status object in a list (`yardlock status 1234 --json | jq '[.]'`). Feed states in
+`why --json` are `approved`, `pending`, `requestable`, `unknown`, `rejected`, `expired` and `revoked`; request
+outcomes (`outcome_summary.state`) are `scanning`, `in_review`, `approved`, `partly_approved`, `rejected`, `revoked`,
+`lapsed` and `cancelled`.

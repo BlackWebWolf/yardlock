@@ -23,6 +23,8 @@ type fakeCatalog struct {
 	decisions []core.Decision
 	nextID    core.ID
 	reports   reportData
+	findings  []core.Finding
+	aliases   []core.VersionAlias
 }
 
 func newFakeCatalog() *fakeCatalog {
@@ -144,8 +146,16 @@ func (f *fakeCatalog) FeedApprovals(_ context.Context, id core.ID) ([]core.FeedA
 	return slices.Clone(f.approvals[id]), nil
 }
 
-func (f *fakeCatalog) ListAliases(context.Context, core.ID) ([]core.VersionAlias, error) {
-	return nil, nil
+func (f *fakeCatalog) ListAliases(_ context.Context, pid core.ID) ([]core.VersionAlias, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []core.VersionAlias
+	for _, a := range f.aliases {
+		if a.PackageID == pid {
+			out = append(out, a)
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeCatalog) CreateRequest(_ context.Context, r core.Request) (core.Request, error) {
@@ -177,8 +187,10 @@ func (f *fakeCatalog) GetRequest(_ context.Context, id core.ID) (core.Request, e
 func (f *fakeCatalog) ListComments(context.Context, core.ID) ([]core.Comment, error) { return nil, nil }
 
 func (f *fakeCatalog) ListScans(_ context.Context, id core.ID) ([]core.ScanVerdict, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	return []core.ScanVerdict{{VersionID: id, Scanner: "osv", Status: core.VerdictPass, Summary: "no known vulnerabilities",
-		StartedAt: t0, FinishedAt: t0}}, nil
+		Findings: slices.Clone(f.findings), StartedAt: t0, FinishedAt: t0}}, nil
 }
 
 func (f *fakeCatalog) ListDecisions(_ context.Context, vid core.ID) ([]core.Decision, error) {

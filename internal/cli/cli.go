@@ -23,6 +23,10 @@ const (
 	ExitInvalid  = 5
 	ExitConflict = 6
 	ExitServer   = 7
+	// --exit-code: the version or request is still undecided (scanning, in review, held).
+	ExitPending = 8
+	// --exit-code: decided and not installable (rejected, revoked, expired, partly approved, never requested).
+	ExitNotInstallable = 9
 )
 
 // Command is one top-level subcommand.
@@ -38,6 +42,8 @@ type Env struct {
 	HTTP   *http.Client
 	Now    func() time.Time
 	Stdin  io.Reader // yardlock mcp reads requests from it; nil = os.Stdin
+	// PollInterval is how often --wait asks the server again; zero = 5s.
+	PollInterval time.Duration
 }
 
 // Commands returns every CLI command wired to the process environment.
@@ -55,6 +61,9 @@ func (e Env) Commands() []Command {
 	}
 	if e.Stdin == nil {
 		e.Stdin = os.Stdin
+	}
+	if e.PollInterval <= 0 {
+		e.PollInterval = 5 * time.Second
 	}
 	var cmds []Command
 	for _, s := range []spec{requestSpec, statusSpec, approveSpec, rejectSpec, promoteSpec, revokeSpec,
@@ -83,6 +92,8 @@ type opts struct {
 	dryRun              bool
 	readOnly            bool
 	rng, since, until   string
+	exitCode, findings  bool
+	wait                waitFlag
 }
 
 type runner struct {

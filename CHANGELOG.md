@@ -23,6 +23,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- CLI: `request`, `status` and `why` take `--exit-code` (8 while undecided, 9 when decided and not installable, 0
+  only when approved) and `--wait[=DURATION]` (poll until decided, default timeout 30m, exit 8 on timeout). Without
+  the flags the exit codes are unchanged. See [docs/cli.md](docs/cli.md), which also documents the `--json` shapes.
+- CLI: `status --findings` lists every finding (check, rule id, severity, location, title).
+- CLI: `export --format json` adds `tags` (OCI tags and other aliases) next to the digest.
+- MCP `check_version` adds `decided` and `next_action` (`install`, `wait_for_decision`, `request`,
+  `pick_another_version`); `state` and `installable` are unchanged.
 - Audit log export to CSV for evidence: `GET /audit/events?format=csv` with the usual filters, and an
   "Export as CSV" button on the Audit page with a period. Rows are oldest first and keep each event's hash and
   previous hash. The Audit page has a Rejections tab.

@@ -4,6 +4,7 @@
 - [Configuration reference](configuration.md): every environment variable, its default and who reads it.
 - Deployment: [Kubernetes](deploy/kubernetes.md), [EKS](deploy/eks.md), [ECS Fargate (planned)](deploy/ecs-fargate.md).
 - Client setup: [Terraform](clients/terraform.md), [npm](clients/npm.md), [Docker/OCI](clients/docker.md), [raw downloads](clients/raw.md), [Go modules](clients/go.md), [AI coding agents (MCP)](clients/ai-agents.md).
+- [CLI for scripts](cli.md): exit codes, `--wait`, JSON shapes, `yardlock setup`.
 - [Notifications](notifications.md): Slack and signed webhooks, which events to route where.
 - [Compliance](compliance.md): approval evidence, SBOM per feed, where a package is used, changes in a period.
 - Runbooks: [break-glass](runbooks/break-glass.md), [digest mismatch](runbooks/digest-mismatch.md), [restore](runbooks/restore.md), [upgrade](runbooks/upgrade.md), [key rotation](runbooks/key-rotation.md), [signing key changed](runbooks/signing-key-changed.md), [local stack](runbooks/local.md), [tool provenance](runbooks/tool-provenance.md).
