@@ -29,25 +29,17 @@ const (
 	prefix       = "/api/v1"
 )
 
-// DecisionEvent describes one recorded decision; Request and Item are nil/zero for promotions.
-type DecisionEvent struct {
-	Decision core.Decision
-	Version  core.Version
-	Request  *core.Request
-	Item     core.RequestItem
-}
-
 // Hooks are the integration points for work that follows API mutations (blob promotion, scans).
 // Errors are logged and never fail the API call, so implementations must be retryable.
 type Hooks interface {
 	OnRequestCreated(ctx context.Context, r core.Request) error
-	OnDecision(ctx context.Context, e DecisionEvent) error
+	OnDecision(ctx context.Context, e core.DecisionEvent) error
 }
 
 type noHooks struct{}
 
 func (noHooks) OnRequestCreated(context.Context, core.Request) error { return nil }
-func (noHooks) OnDecision(context.Context, DecisionEvent) error      { return nil }
+func (noHooks) OnDecision(context.Context, core.DecisionEvent) error { return nil }
 
 type Options struct {
 	Catalog core.Catalog

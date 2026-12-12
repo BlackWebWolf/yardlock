@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/BlackWebWolf/yardlock/internal/api"
 	"github.com/BlackWebWolf/yardlock/internal/core"
 	"github.com/BlackWebWolf/yardlock/internal/schedule"
 )
@@ -190,7 +189,7 @@ func (p *Pipeline) decide(ctx context.Context, req core.Request, item core.Reque
 	}
 	for _, d := range res.Items {
 		r := res.Request
-		if err := p.cfg.Hooks.OnDecision(ctx, api.DecisionEvent{Decision: d.Decision, Version: d.Version, Request: &r, Item: d.Item}); err != nil {
+		if err := p.cfg.Hooks.OnDecision(ctx, core.DecisionEvent{Decision: d.Decision, Version: d.Version, Request: &r, Item: d.Item}); err != nil {
 			p.cfg.Log.ErrorContext(ctx, "decision hook", "item", d.Item.ID, "err", err)
 		}
 	}

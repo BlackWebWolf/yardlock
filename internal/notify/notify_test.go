@@ -19,7 +19,6 @@ import (
 
 	"github.com/riverqueue/river"
 
-	"github.com/BlackWebWolf/yardlock/internal/api"
 	"github.com/BlackWebWolf/yardlock/internal/core"
 	"github.com/BlackWebWolf/yardlock/internal/formats/terraform/upstream"
 	"github.com/BlackWebWolf/yardlock/internal/pinning"
@@ -76,17 +75,17 @@ func events(t *testing.T) map[string]func(*Notifier) error {
 	return map[string]func(*Notifier) error{
 		"request_created": func(n *Notifier) error { return n.OnRequestCreated(ctx, req) },
 		"decided_approved": func(n *Notifier) error {
-			return n.OnDecision(ctx, api.DecisionEvent{Version: ver, Request: &req, Decision: core.Decision{
+			return n.OnDecision(ctx, core.DecisionEvent{Version: ver, Request: &req, Decision: core.Decision{
 				ID: 9, Kind: core.DecisionApprove, Decider: bob, Feeds: []string{"staging"}, Reason: "looks fine", ExpiresAt: ver.ExpiresAt,
 			}})
 		},
 		"decided_rejected": func(n *Notifier) error {
-			return n.OnDecision(ctx, api.DecisionEvent{Version: ver, Request: &req, Decision: core.Decision{
+			return n.OnDecision(ctx, core.DecisionEvent{Version: ver, Request: &req, Decision: core.Decision{
 				ID: 10, Kind: core.DecisionReject, Decider: bob, Feeds: []string{"staging"}, Reason: "install script",
 			}})
 		},
 		"decided_promoted": func(n *Notifier) error {
-			return n.OnDecision(ctx, api.DecisionEvent{Version: ver, Decision: core.Decision{
+			return n.OnDecision(ctx, core.DecisionEvent{Version: ver, Decision: core.Decision{
 				ID: 11, Kind: core.DecisionPromotion, Decider: bob, Feeds: []string{"prod"}, SourceFeed: "staging",
 			}})
 		},

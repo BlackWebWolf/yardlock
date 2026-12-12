@@ -306,6 +306,14 @@ type Decision struct {
 	CI *CIContext
 }
 
+// DecisionEvent describes one recorded decision; Request and Item are nil/zero for promotions.
+type DecisionEvent struct {
+	Decision Decision
+	Version  Version
+	Request  *Request
+	Item     RequestItem
+}
+
 // CIContext is what a pipeline JWT says about the job that acted (F05).
 type CIContext struct {
 	ProjectPath  string

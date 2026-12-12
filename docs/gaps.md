@@ -253,6 +253,7 @@ Decided by the owner, 2026-12-12.
 - `internal/pipeline/pipeline.go:14,41` and `evaluate.go:11,198` import `internal/api` only for `api.DecisionEvent`.
 - Fix: move `DecisionEvent` to `internal/core`.
 - Acceptance: `go list -deps ./internal/pipeline | grep internal/api` is empty.
+- Done: `DecisionEvent` lives in `internal/core` (same fields); `pipeline` no longer imports `api`.
 
 ### G-UX-8 (P2) Operator first install is heavy
 - `docs/deploy/kubernetes.md` needs about 15 objects (5 DSNs, session key, OCI key, two Ed25519 keys, OIDC, owner role with `CREATEROLE`, Object Lock bucket). Only local has a generator (`cmd/devidp/secrets.go`).
