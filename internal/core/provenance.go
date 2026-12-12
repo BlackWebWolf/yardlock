@@ -20,16 +20,15 @@ const (
 	ProvGoSumDBKey      ProvenanceKind = "go_sumdb_key"
 	// ProvTFModuleSource is the JSON record of where a Terraform module archive came from (tfmodule.Source).
 	ProvTFModuleSource ProvenanceKind = "tf_module_source"
-	ProvHelmIndexEntry  ProvenanceKind = "helm_index_entry"
-	ProvHelmKeyring     ProvenanceKind = "helm_keyring"
+	ProvHelmIndexEntry ProvenanceKind = "helm_index_entry"
+	ProvHelmKeyring    ProvenanceKind = "helm_keyring"
 )
 
 func (k ProvenanceKind) Valid() bool {
 	switch k {
 	case ProvTFShasums, ProvTFShasumsSig, ProvTFSigningKey, ProvNPMVersion, ProvNPMRegistryKeys,
-		ProvRawChecksum, ProvRawSignature, ProvRawPublisherKey, ProvGoSumDBLookup, ProvGoSumDBKey, ProvTFModuleSource:
-		return true
-	case ProvHelmIndexEntry, ProvHelmKeyring:
+		ProvRawChecksum, ProvRawSignature, ProvRawPublisherKey, ProvGoSumDBLookup, ProvGoSumDBKey, ProvTFModuleSource,
+		ProvHelmIndexEntry, ProvHelmKeyring:
 		return true
 	}
 	return false

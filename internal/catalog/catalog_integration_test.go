@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/BlackWebWolf/yardlock/internal/catalog"
+	"github.com/BlackWebWolf/yardlock/internal/config"
 	"github.com/BlackWebWolf/yardlock/internal/core"
 	"github.com/BlackWebWolf/yardlock/internal/scan"
 	"github.com/BlackWebWolf/yardlock/internal/testutil"
@@ -162,6 +163,7 @@ func TestCatalog(t *testing.T) {
 		"requests by feed":            testListRequestsByFeed,
 		"open requests for version":   testOpenRequestsForVersion,
 		"oci structure":               testOCIStructure,
+		"format and kind constraints": testFormatKindConstraints,
 	}
 	for name, fn := range tests {
 		run(t, name, func(t *testing.T) { fn(t, newHarness(t)) })
@@ -278,6 +280,40 @@ func testMigrateIdempotent(t *testing.T, h *harness) {
 	}
 	if len(h.feeds) != 3 || h.feeds["prod"].PromotesFrom == nil || h.feeds["sandbox"].DefaultApprovalTTL != 30*24*time.Hour {
 		t.Fatalf("seed feeds = %+v", h.feeds)
+	}
+}
+
+// Each format migration rewrites the same CHECK constraints; after all of them every format and
+// provenance kind the code knows must still be accepted.
+func testFormatKindConstraints(t *testing.T, h *harness) {
+	def := func(table, con string) string {
+		var d string
+		ok(t, h.pool.QueryRow(ctx, `SELECT pg_get_constraintdef(oid) FROM pg_constraint
+			WHERE conrelid = $1::regclass AND conname = $2`, table, con).Scan(&d))
+		return d
+	}
+	for _, c := range [][2]string{{"packages", "packages_format_check"}, {"blocked_fetches", "blocked_fetches_format_check"}} {
+		d := def(c[0], c[1])
+		for _, f := range config.AllFormats {
+			if !core.Format(f).Valid() {
+				t.Fatalf("config.AllFormats has invalid format %q", f)
+			}
+			if !strings.Contains(d, "'"+f+"'") {
+				t.Errorf("%s does not allow format %q: %s", c[1], f, d)
+			}
+		}
+	}
+	kinds := []core.ProvenanceKind{core.ProvTFShasums, core.ProvTFShasumsSig, core.ProvTFSigningKey, core.ProvNPMVersion,
+		core.ProvNPMRegistryKeys, core.ProvRawChecksum, core.ProvRawSignature, core.ProvRawPublisherKey,
+		core.ProvGoSumDBLookup, core.ProvGoSumDBKey, core.ProvTFModuleSource, core.ProvHelmIndexEntry, core.ProvHelmKeyring}
+	d := def("version_provenance", "version_provenance_kind_check")
+	for _, k := range kinds {
+		if !k.Valid() {
+			t.Errorf("provenance kind %q is not Valid()", k)
+		}
+		if !strings.Contains(d, "'"+string(k)+"'") {
+			t.Errorf("version_provenance_kind_check does not allow %q: %s", k, d)
+		}
 	}
 }
 
