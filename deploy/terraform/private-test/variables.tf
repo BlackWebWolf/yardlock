@@ -39,14 +39,15 @@ variable "vpc_cidr" {
 }
 
 variable "instance_type" {
-  description = "t4g.* is arm64 and needs arm64 (multi-arch) release images; see the runbook."
+  description = "t4g.* is arm64 (the release images are multi-arch). t4g.large (8 GiB): k3s + gateway + jobs + scan + vuln-DB refresh + e2e clients do not fit 4 GiB with headroom (runbook, Sizing)."
   type        = string
-  default     = "t4g.medium"
+  default     = "t4g.large"
 }
 
 variable "root_volume_gb" {
-  type    = number
-  default = 30
+  description = "OS + k3s images (~5 GB) + vuln-DB PVC (5 GiB) + worker/jobs/e2e scratch (up to ~6 GB) + 5% kubelet eviction floor."
+  type        = number
+  default     = 40
 }
 
 variable "ubuntu_build" {
@@ -141,6 +142,44 @@ variable "scanner_image_digest" {
     condition     = can(regex("^sha256:[0-9a-f]{64}$", var.scanner_image_digest))
     error_message = "scanner_image_digest must be sha256:<64 hex>."
   }
+}
+
+variable "devidp_image_digest" {
+  description = "Digest of the cosign-verified yardlock-devidp image of the same release tag; required with test_identity_provider."
+  type        = string
+  default     = ""
+  validation {
+    condition     = can(regex("^sha256:[0-9a-f]{64}$", var.devidp_image_digest)) || (var.devidp_image_digest == "" && !var.test_identity_provider)
+    error_message = "devidp_image_digest must be sha256:<64 hex> (required while test_identity_provider is true)."
+  }
+}
+
+variable "test_identity_provider" {
+  description = "Deploy the dev OIDC provider (chart testIdentityProvider, environment: test) with users generated on the node, for make e2e-remote. Tailnet-only like the app."
+  type        = bool
+  default     = true
+}
+
+variable "google_client_id" {
+  description = "Google OAuth web client id (<number>-<id>.apps.googleusercontent.com); empty = no Google sign-in. Its secret is a SecureString created by hand at google_client_secret_parameter."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.google_client_id == "" || can(regex("^[0-9]+-[a-z0-9]+\\.apps\\.googleusercontent\\.com$", var.google_client_id))
+    error_message = "google_client_id must look like 123-abc.apps.googleusercontent.com."
+  }
+}
+
+variable "google_client_secret_parameter" {
+  description = "SecureString with the Google client secret, created by hand (never by Terraform, so it never enters state)."
+  type        = string
+  default     = "/yardlock/private-test/google-client-secret"
+}
+
+variable "google_allowed_emails" {
+  description = "Google accounts (personal Gmail included) that may sign in; others are refused before the access-request step."
+  type        = list(string)
+  default     = []
 }
 
 variable "anchor_retention_days" {

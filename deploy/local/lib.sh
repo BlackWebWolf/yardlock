@@ -5,6 +5,9 @@ LOCAL_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO_DIR=$(cd "$LOCAL_DIR/../.." && pwd)
 STATE_DIR="${YARDLOCK_LOCAL_STATE_DIR:-$LOCAL_DIR/.state}"
 PROJECT="${YARDLOCK_LOCAL_PROJECT:-yardlock-local}"
+# Image tag; a second stack (tests) sets its own so it does not replace the main stack's :local images.
+TAG="${YARDLOCK_LOCAL_TAG:-local}"
+case "$TAG" in *[!a-z0-9._-]* | "") echo "invalid YARDLOCK_LOCAL_TAG: $TAG" >&2; exit 1 ;; esac
 SECRETS_VOLUME="${PROJECT}_secrets"
 # Host name and public port are chosen once (env, else the saved choice, else the default) and saved in .state/.
 # LOCAL_PORT is what Caddy listens on and the Mac publishes; PUBLIC_PORT is the port in the URLs clients use
@@ -30,7 +33,7 @@ if [ "$PUBLIC_PORT" != "$LOCAL_PORT" ]; then
 fi
 export YARDLOCK_LOCAL_HOST="$LOCAL_HOST" YARDLOCK_LOCAL_PORT="$LOCAL_PORT" YARDLOCK_LOCAL_PUBLIC_PORT="$PUBLIC_PORT" \
 	YARDLOCK_PUBLIC_HOSTPORT="$PUBLIC_HOSTPORT" YARDLOCK_CADDY_SITE="$CADDY_SITE" YARDLOCK_CADDY_S3_SITE="$CADDY_S3_SITE" YARDLOCK_LOCAL_PROJECT="$PROJECT" \
-	YARDLOCK_LOCAL_STATE_DIR="$STATE_DIR"
+	YARDLOCK_LOCAL_STATE_DIR="$STATE_DIR" YARDLOCK_LOCAL_TAG="$TAG"
 # Utility image for volume chores: already pinned for the database, so nothing extra is pulled.
 UTIL_IMAGE=postgres:16-alpine@sha256:a0aa83bb6b608d6d3471e79745b6be0fd25f09d1ae6a2ad87bb4b0074816ffbf
 

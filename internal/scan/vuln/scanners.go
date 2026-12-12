@@ -12,10 +12,11 @@ import (
 	"github.com/BlackWebWolf/yardlock/internal/scan/eol"
 )
 
-// Trivy flags and OSV-Scanner flags live here only.
+// Trivy flags and OSV-Scanner flags live here only. The memory cache backend keeps trivy from opening
+// <cache>/fanal/fanal.db for writing, so the database may be mounted read-only.
 func trivyFlags(cache string) []string {
 	return []string{"--format", "json", "--quiet", "--scanners", "vuln", "--skip-db-update",
-		"--skip-java-db-update", "--offline-scan", "--disable-telemetry", "--cache-dir", cache}
+		"--skip-java-db-update", "--offline-scan", "--disable-telemetry", "--cache-backend", "memory", "--cache-dir", cache}
 }
 
 func osvScanArgs(dir string) []string {

@@ -66,15 +66,22 @@ image-local:
 		docker buildx build --platform linux/$$arch --target scanner --build-arg VERSION=$(VERSION) --load -t $(IMAGE)-scanner:$(VERSION)-$$arch .; \
 	done
 
+PRIVATE_TEST_VALUES = -f deploy/terraform/private-test/values-private-test.yaml -f deploy/terraform/private-test/values-vuln-db-egress.yaml \
+	-f deploy/helm/yardlock/ci/private-test-infra-values.yaml
+
 helm-lint:
 	helm lint deploy/helm/yardlock
 	helm lint deploy/helm/yardlock -f deploy/helm/yardlock/ci/full-values.yaml
 	helm lint deploy/helm/yardlock -f deploy/helm/yardlock/ci/vuln-db-artifact-values.yaml
+	helm lint deploy/helm/yardlock $(PRIVATE_TEST_VALUES)
+	@! helm template yardlock deploy/helm/yardlock --set testIdentityProvider.enabled=true >/dev/null 2>&1 || \
+		{ echo "helm-lint: testIdentityProvider rendered without environment: test" >&2; exit 1; }
 
 helm-template:
 	helm template yardlock deploy/helm/yardlock
 	helm template yardlock deploy/helm/yardlock -f deploy/helm/yardlock/ci/full-values.yaml
 	helm template yardlock deploy/helm/yardlock -f deploy/helm/yardlock/ci/vuln-db-artifact-values.yaml
+	helm template yardlock deploy/helm/yardlock $(PRIVATE_TEST_VALUES)
 
 .PHONY: govulncheck ci-local
 
@@ -115,3 +122,24 @@ local-logs:
 
 local-anchor:
 	bash -c '. $(LOCAL_DC) && dc run --rm audit audit anchor && dc run --rm audit audit verify --anchors'
+
+.PHONY: e2e-remote e2e-remote-cleanup e2e-local-up e2e-local e2e-local-down
+
+# Full e2e suite against a running install: docs/runbooks/private-test.md. KUBECONFIG reaches the cluster.
+e2e-remote:
+	@test -n "$(YARDLOCK_E2E_URL)" || { echo "usage: make e2e-remote YARDLOCK_E2E_URL=https://<host>.<tailnet>.ts.net"; exit 2; }
+	YARDLOCK_E2E_URL=$(YARDLOCK_E2E_URL) deploy/e2e/run.sh
+
+e2e-remote-cleanup:
+	@test -n "$(YARDLOCK_E2E_URL)" || { echo "usage: make e2e-remote-cleanup YARDLOCK_E2E_URL=..."; exit 2; }
+	YARDLOCK_E2E_URL=$(YARDLOCK_E2E_URL) YARDLOCK_E2E_CLEANUP=1 deploy/e2e/run.sh
+
+# The same suite against a separate local stack (port 9443), never the one of local-up.
+e2e-local-up:
+	deploy/e2e/local-stack.sh up
+
+e2e-local:
+	deploy/e2e/local-stack.sh test
+
+e2e-local-down:
+	deploy/e2e/local-stack.sh down

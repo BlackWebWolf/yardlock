@@ -94,7 +94,7 @@ var loginPage = template.Must(template.New("login").Parse(`<!doctype html>
 <h1 id="login-h">Yardlock</h1>
 <p class="login-tagline">The approval gateway for the packages and images your builds pull.</p>
 <p class="badge" role="note"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2 20h20L12 3z"/><path d="M12 10v4M12 17h.01"/></svg>Development identity provider &mdash; local testing only</p>
-<p class="hint">Passwords are in <code>deploy/local/.state/passwords</code>.</p>
+<p class="hint">Passwords are in <code>{{.PasswordHint}}</code>.</p>
 </section>
 <section class="card" aria-labelledby="signin-h">
 <h2 id="signin-h">Sign in</h2>

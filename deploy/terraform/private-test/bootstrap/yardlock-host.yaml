@@ -12,6 +12,7 @@ metadata:
 # The chart's egress policies allow S3 on 443 only; the AWS SDK also needs IMDSv2 (port 80) for
 # the instance-role credentials. NetworkPolicies are additive, so this only adds that one hop.
 # On EKS with IRSA this object is not needed (credentials come from the projected token + STS).
+# The vuln-DB refresh (internet egress) and the test IdP need no AWS credentials and get none.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -21,9 +22,41 @@ spec:
   podSelector:
     matchLabels:
       app.kubernetes.io/name: yardlock
+    matchExpressions:
+      - {key: app.kubernetes.io/component, operator: NotIn, values: [vuln-db-update, devidp]}
   policyTypes: [Egress]
   egress:
     - to:
         - ipBlock: {cidr: 169.254.169.254/32}
       ports:
         - {protocol: TCP, port: 80}
+---
+# E2E client Jobs (make e2e-remote) run here: they may reach only DNS and the ingress controller, never IMDS,
+# the VPC or the internet. Pods of other namespaces without a policy can reach IMDS (hop limit 2).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: yardlock-e2e
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: e2e-clients
+  namespace: yardlock-e2e
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: traefik}}
+      ports:
+        - {protocol: TCP, port: 8443}

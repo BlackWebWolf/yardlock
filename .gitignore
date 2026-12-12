@@ -12,3 +12,9 @@ deploy/terraform/**/terraform.tfvars
 deploy/terraform/**/values-infra.yaml
 deploy/terraform/**/values-keys.yaml
 deploy/terraform/**/kubeconfig*
+
+# Remote e2e results (make e2e-remote) and local e2e stack state.
+deploy/terraform/**/e2e-results/
+deploy/e2e/.state/
+web/test-results/
+web/playwright-report/

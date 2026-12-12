@@ -1,0 +1,495 @@
+// End-to-end suite against a running Yardlock (deploy/e2e/run.sh). Node 22, no dependencies.
+// Env: E2E_URL, E2E_CREDS (dir with passwords + tokens.env), E2E_RESULTS (dir), E2E_HOOK (hook.sh), E2E_CLEANUP=1
+// (revoke what the suite approved, then exit). Writes suite.junit.xml and suite.md; exit 1 on any failure.
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const URL_ = (process.env.E2E_URL || '').replace(/\/$/, '');
+const HOST = new URL(URL_).host;
+const CREDS = process.env.E2E_CREDS;
+const OUT = process.env.E2E_RESULTS;
+const HOOK = process.env.E2E_HOOK;
+const WAIT_MS = Number(process.env.E2E_WAIT_MS || 10 * 60 * 1000);
+const STATE = path.join(OUT, 'state.json'); // versions approved by earlier runs, for cleanup
+
+// Dedicated e2e package set (the local smoke uses hashicorp/null 3.2.3-3.2.4, is-number, hello-world, alpine).
+// Revoked versions can never be requested again (ADR 0004), so each slot rotates to its next candidate.
+const SLOTS = {
+  npm: { format: 'npm', name: 'ms', versions: ['2.1.3', '2.1.2', '2.1.1', '2.1.0', '2.0.0', '1.0.0', '0.7.3', '0.7.2', '0.7.1'], blocked: '0.7.0' },
+  // Each run revokes one version for good, so this slot takes every stable kleur version the catalog knows (21).
+  revoke: { format: 'npm', name: 'kleur', versions: 'catalog' },
+  tf: { format: 'terraform', name: 'hashicorp/null', versions: ['3.2.2', '3.2.1', '3.2.0', '3.1.1', '3.1.0', '3.0.0'] },
+  oci: { format: 'oci', name: 'docker.io/library/busybox', versions: ['1.37.0', '1.36.1', '1.36.0', '1.35.0', '1.34.1'] },
+};
+// End-of-life image, one platform only (linux/arm64 manifest of node:14-alpine) to keep the download small.
+const EOL = { format: 'oci', name: 'docker.io/library/node', version: 'sha256:3380ed827b250d2db2bd38c15f090af2b303b3c9ebb42f5927cb5b9adeea7a6e' };
+const REJECT = { format: 'terraform', name: 'hashicorp/time', version: '0.12.1' };
+const PREASSIGN = 'e2e-preassign@yardlock.test';
+const ALL_FEEDS = ['sandbox', 'staging', 'prod'];
+const REQUIRED = { oci: ['integrity', 'trivy'], npm: ['integrity', 'osv', 'npm-heuristics'], terraform: ['integrity'] };
+
+const readKV = (f, sep) => Object.fromEntries(fs.readFileSync(path.join(CREDS, f), 'utf8').split('\n').filter(Boolean)
+  .map((l) => { const i = l.indexOf(sep); return [l.slice(0, i).replace(/_TOKEN$/, '').toLowerCase(), l.slice(i + 1).trim()]; }));
+const tokens = readKV('tokens.env', '=');
+const passwords = readKV('passwords', ' ');
+
+// ---------------------------------------------------------------- results
+
+const cases = [];
+let current = 'setup';
+const log = (m) => process.stderr.write(`${m}\n`);
+function record(name, status, detail = '', ms = 0) {
+  cases.push({ group: current, name, status, detail: String(detail).replace(/\s+/g, ' ').slice(0, 600), ms });
+  log(`${status.padEnd(4)}  [${current}] ${name}${detail ? `  (${String(detail).slice(0, 200)})` : ''}`);
+  return status === 'PASS';
+}
+const check = (name, ok, detail) => record(name, ok ? 'PASS' : 'FAIL', detail);
+const skip = (name, why) => record(name, 'SKIP', why);
+async function group(name, fn) {
+  current = name;
+  const t0 = Date.now();
+  try { await fn(); } catch (e) { record(`${name} aborted`, 'FAIL', e?.stack || e); }
+  log(`      ${name}: ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+}
+
+// ---------------------------------------------------------------- HTTP
+
+class Jar {
+  constructor() { this.c = {}; }
+  take(res) {
+    for (const h of res.headers.getSetCookie()) {
+      const [kv, ...attrs] = h.split(';');
+      const i = kv.indexOf('=');
+      const k = kv.slice(0, i).trim();
+      const expired = attrs.some((a) => /max-age=0|expires=thu, 01 jan 1970/i.test(a.trim())) || kv.slice(i + 1) === '';
+      if (expired) delete this.c[k]; else this.c[k] = kv.slice(i + 1);
+    }
+  }
+  header() { return Object.entries(this.c).map(([k, v]) => `${k}=${v}`).join('; '); }
+}
+
+async function http(method, url, { token, jar, body, form, headers = {} } = {}) {
+  const h = { ...headers };
+  if (token) h.Authorization = `Bearer ${token}`;
+  if (jar && Object.keys(jar.c).length) h.Cookie = jar.header();
+  if (jar && method !== 'GET') h['X-Yardlock-CSRF'] = '1';
+  let payload;
+  if (body !== undefined) { h['Content-Type'] = 'application/json'; payload = JSON.stringify(body); }
+  if (form) { h['Content-Type'] = 'application/x-www-form-urlencoded'; payload = new URLSearchParams(form).toString(); }
+  const res = await fetch(url.startsWith('http') ? url : URL_ + url, { method, headers: h, body: payload, redirect: 'manual' });
+  if (jar) jar.take(res);
+  const text = await res.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch { /* not JSON */ }
+  return { status: res.status, json, text, headers: res.headers, location: res.headers.get('location') };
+}
+const api = (user, method, p, body) => http(method, `/api/v1${p}`, { token: tokens[user], body });
+const sapi = (jar, method, p, body) => http(method, `/api/v1${p}`, { jar, body });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const enc = encodeURIComponent;
+
+// OIDC authorization-code flow through the gateway and the test IdP, as a browser does it.
+async function login(user, provider = 'default', password = passwords[user]) {
+  const jar = new Jar();
+  const start = await http('GET', `/auth/login?provider=${provider}`, { jar });
+  if (start.status !== 302 || !start.location) throw new Error(`/auth/login: ${start.status}`);
+  const authz = new URL(start.location, URL_);
+  const page = await http('GET', authz.href, { jar });
+  if (page.status !== 200) throw new Error(`IdP authorize page: ${page.status}`);
+  const form = {};
+  for (const m of page.text.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)">/g)) form[m[1]] = m[2].replace(/&amp;/g, '&').replace(/&#43;/g, '+');
+  const post = await http('POST', authz.origin + authz.pathname, { jar, form: { ...form, username: user, password } });
+  if (post.status !== 302) return { jar, status: post.status, error: 'idp_refused' };
+  const cb = await http('GET', post.location, { jar });
+  const to = cb.location ? new URL(cb.location, URL_) : null;
+  return { jar, status: cb.status, error: to?.searchParams.get('login_error') || null, session: Object.keys(jar.c).some((k) => k.endsWith('yardlock_session')) };
+}
+
+// ---------------------------------------------------------------- catalog helpers
+
+async function preflight(user, s, version, feeds = ALL_FEEDS) {
+  const q = `version=${enc(version)}${feeds.map((f) => `&feed=${f}`).join('')}`;
+  const r = await api(user, 'GET', `/packages/${s.format}/${enc(s.name)}/versions/resolve?${q}`);
+  if (r.status !== 200) throw new Error(`resolve ${s.name} ${version}: ${r.status} ${r.text.slice(0, 200)}`);
+  r.json.state = Object.fromEntries(r.json.feeds.map((f) => [f.feed, f.state]));
+  return r.json;
+}
+
+// npm versions enter the catalog through the metadata crawl a client triggers (Terraform and OCI are discovered
+// upstream on request), so fetch the packument once, as a blocked `npm install` would.
+async function crawl(s) {
+  if (s.format !== 'npm') return;
+  const r = await http('GET', `/sandbox/npm/${s.name}`, { token: tokens.alice });
+  if (r.status !== 200 && !(r.status === 404 && r.json?.request_url)) throw new Error(`npm packument ${s.name}: ${r.status}`);
+}
+
+// pick returns the slot's first candidate that may still be requested (not revoked).
+async function pick(s) {
+  await crawl(s);
+  let versions = s.versions;
+  if (versions === 'catalog') {
+    const r = await api('alice', 'GET', `/packages/${s.format}/${enc(s.name)}/versions?limit=200`);
+    versions = (r.json?.items || []).filter((x) => x.state !== 'revoked' && !x.version.includes('-')).map((x) => x.version);
+  }
+  for (const v of versions) {
+    const p = await preflight('alice', s, v);
+    if (p.can_request) return { version: v, pre: p };
+  }
+  throw new Error(`every candidate of ${s.format}:${s.name} is revoked; add versions to SLOTS in deploy/e2e/suite.mjs`);
+}
+
+async function createRequest(user, feeds, items, reason) {
+  const r = await api(user, 'POST', '/requests', { items, feeds, reason });
+  if (r.status !== 201) throw new Error(`create request: ${r.status} ${r.text.slice(0, 300)}`);
+  return r.json;
+}
+
+// waitDecided polls until no item is pending; needs_review items are decided by `approver` (if given).
+async function waitDecided(id, approver, kind = 'approve') {
+  const deadline = Date.now() + WAIT_MS;
+  const decided = new Set();
+  for (;;) {
+    const r = await api('alice', 'GET', `/requests/${id}`);
+    const pending = (r.json?.items || []).filter((it) => it.status === 'pending');
+    if (pending.length === 0) return r.json;
+    const review = pending.filter((it) => it.outcome?.kind === 'needs_review' && !decided.has(it.id));
+    if (approver && review.length) {
+      const d = await api(approver, 'POST', `/requests/${id}/decision`, { kind, reason: `e2e ${kind}`, item_ids: review.map((it) => it.id) });
+      if (d.status !== 200) throw new Error(`${approver} ${kind}: ${d.status} ${d.text.slice(0, 200)}`);
+      review.forEach((it) => decided.add(it.id));
+    }
+    if (Date.now() > deadline) {
+      throw new Error(`request ${id} still pending: ${JSON.stringify(pending.map((it) => [it.version.version, it.version.state, it.outcome?.kind]))}`);
+    }
+    await sleep(2000);
+  }
+}
+
+const how = (req, it, approver) => ((req.decisions || []).some((d) => d.request_item_id === it.id && d.decider?.subject === `oidc:${approver}`)
+  ? `approved by ${approver}` : 'auto-approved by policy');
+const reasons = (it) => (it.outcome?.reasons || []).join('; ');
+
+// requireScanners checks the F11 bookkeeping in the outcome: the format's required scanners are named, and an
+// auto-approval never happens with one missing.
+function requireScanners(label, it, req, approver) {
+  const want = REQUIRED[it.version.format];
+  const r = reasons(it);
+  const m = r.match(/required: ([^;]+)/);
+  const named = m ? m[1].split(',').map((x) => x.trim()) : [];
+  check(`${label}: outcome names the required scanners (${want.join(', ')})`, want.every((s) => named.includes(s)), r);
+  if (how(req, it, approver) === 'auto-approved by policy' && it.status === 'approved') {
+    check(`${label}: auto-approved only with every required scanner run`, !/missing:/.test(r), r);
+  }
+}
+
+function loadState() { try { return JSON.parse(fs.readFileSync(STATE, 'utf8')); } catch { return { approved: [] }; } }
+function remember(id, label) {
+  const st = loadState();
+  if (!st.approved.some((a) => a.id === id)) st.approved.push({ id, label });
+  fs.writeFileSync(STATE, JSON.stringify(st, null, 2));
+}
+
+// ---------------------------------------------------------------- the suite
+
+const ctx = {};
+
+async function health() {
+  for (const p of ['/healthz', '/readyz']) {
+    const r = await http('GET', p);
+    check(`GET ${p}`, r.status === 200, r.status);
+  }
+  const prov = await http('GET', '/auth/providers');
+  const ids = (prov.json?.providers || []).map((p) => p.id);
+  ctx.strict = ids.includes('e2e-strict');
+  check('sign-in providers listed', prov.status === 200 && ids.includes('default'), ids.join(', '));
+  const feeds = await api('alice', 'GET', '/feeds');
+  const byName = Object.fromEntries((feeds.json?.items || []).map((f) => [f.name, f]));
+  check('feeds sandbox -> staging -> prod', byName.staging?.promotes_from === 'sandbox' && byName.prod?.promotes_from === 'staging',
+    Object.keys(byName).join(', '));
+}
+
+async function signIn() {
+  const expect = { alice: ['developers'], bob: ['sandbox-approvers', 'staging-approvers'], carol: ['prod-approvers'], dana: ['revokers'], eve: ['admins'], grace: ['staging-approvers', 'prod-approvers'] };
+  ctx.jars = {};
+  for (const [user, groups] of Object.entries(expect)) {
+    const l = await login(user);
+    const me = l.session ? await sapi(l.jar, 'GET', '/me') : { status: 0 };
+    const got = me.json?.groups || [];
+    check(`${user} signs in through the test IdP (OIDC code flow + PKCE)`, l.session && me.status === 200 && groups.every((g) => got.includes(g)),
+      `${l.error || ''} ${me.status} groups=${got.join(',')}`);
+    ctx.jars[user] = l.jar;
+    const t = await api(user, 'GET', '/me');
+    check(`${user} API token resolves to the same groups`, t.status === 200 && groups.every((g) => (t.json?.groups || []).includes(g)), t.status);
+  }
+  const eve = await sapi(ctx.jars.eve, 'GET', '/me');
+  check('eve is admin, dana is revoker, carol approves prod', eve.json?.admin === true
+    && (await api('dana', 'GET', '/me')).json?.revoker === true
+    && (await api('carol', 'GET', '/me')).json?.approver_feeds?.includes('prod'), '');
+  const bad = await login('alice', 'default', 'wrong-password');
+  check('wrong password is refused by the IdP', bad.status === 401 && !bad.session, bad.status);
+  const extra = await login('alice');
+  const out = await http('POST', '/auth/logout', { jar: extra.jar });
+  const after = await sapi(extra.jar, 'GET', '/me');
+  check('logout ends the session', out.status === 204 && after.status === 401, `${out.status} then ${after.status}`);
+}
+
+async function usersAndGroups() {
+  const eve = ctx.jars.eve;
+  const set = (groups, extra = {}) => sapi(eve, 'POST', '/admin/users/groups/set', { provider: 'default', email: PREASSIGN, groups, reason: 'e2e', ...extra });
+  await set([]);
+  const multi = await set(['developers', 'revokers', 'staging-approvers']);
+  check('admin assigns several groups in one change', multi.status === 200 && multi.json.added.length === 3, `${multi.status} added=${multi.json?.added}`);
+  const list = await sapi(eve, 'GET', `/admin/users?q=${enc('e2e-preassign')}`);
+  const u = (list.json?.users || []).find((x) => x.email === PREASSIGN);
+  check('pre-assignment listed as pending with every group (source assigned)', u?.pending === true && u.groups.length === 3
+    && u.groups.every((g) => g.sources.includes('assigned')), JSON.stringify(u?.groups?.map((g) => g.name)));
+  const narrow = await set(['developers']);
+  check('setting a smaller set removes the rest', narrow.status === 200 && narrow.json.removed.length === 2, `removed=${narrow.json?.removed}`);
+  const admin = await set(['developers', 'admins']);
+  check('admin grants admin to another user (audited as admin.granted)', admin.status === 200 && admin.json.added.includes('admins'), admin.status);
+  const ev = await sapi(eve, 'GET', `/admin/users/events?provider=default&email=${enc(PREASSIGN)}`);
+  check('user audit trail shows admin.granted', (ev.json?.events || []).some((e) => e.action === 'admin.granted'), (ev.json?.events || []).slice(0, 4).map((e) => e.action).join(','));
+  const clear = await set([]);
+  check('removing every assigned group (admin.revoked) works while another admin remains', clear.status === 200 && clear.json.removed.includes('admins'), clear.status);
+  const me = await sapi(eve, 'GET', '/me');
+  const self = await sapi(eve, 'POST', '/admin/users/groups/set', { provider: 'default', subject: me.json.subject, email: '', groups: [], reason: 'e2e self' });
+  check('an admin cannot change their own groups (409 self_assignment)', self.status === 409 && self.json?.code === 'self_assignment', `${self.status} ${self.json?.code}`);
+  const notAdmin = await sapi(ctx.jars.alice, 'GET', '/admin/users');
+  check('non-admins cannot manage users (403)', notAdmin.status === 403, notAdmin.status);
+  const bad = await set(['no-such-group']);
+  check('unknown groups are not assignable (400 group_not_assignable)', bad.status === 400 && bad.json?.code === 'group_not_assignable', `${bad.status} ${bad.json?.code}`);
+  skip('last admin cannot be removed (409 last_admin)', 'unreachable through the API here: the caller must be a signed-in admin of a configured provider and cannot change their own groups, so another admin always remains; covered by internal/auth/pgsession TestChangeGroupsAdminsAtomically');
+}
+
+async function waitingForAccess() {
+  if (!ctx.strict) { skip('waiting for access', 'no e2e-strict provider on this target'); return; }
+  const eve = ctx.jars.eve;
+  const subject = 'idp:e2e-strict:frank';
+  await sapi(eve, 'POST', '/admin/users/groups/set', { provider: 'e2e-strict', subject, email: '', groups: [], reason: 'e2e reset' });
+  const first = await login('frank', 'e2e-strict');
+  check('frank (no groups) gets no session but "no_groups"', !first.session && first.error === 'no_groups', `${first.error} session=${first.session}`);
+  const pend = await http('GET', '/auth/pending', { jar: first.jar });
+  check('/auth/pending shows the signed-in email', pend.status === 200 && /frank@/.test(pend.json?.email || ''), pend.status);
+  const reqs = await sapi(eve, 'GET', '/admin/users/access-requests');
+  const ar = (reqs.json?.requests || []).find((x) => x.provider === 'e2e-strict' && /frank@/.test(x.email || ''));
+  check('access request waits for an admin', !!ar, `${reqs.status} ${(reqs.json?.requests || []).length} open`);
+  if (!ar) return;
+  const grant = await sapi(eve, 'POST', '/admin/users/access-requests/grant', { provider: 'e2e-strict', subject: ar.subject, groups: ['developers'], reason: 'e2e grant' });
+  check('admin grants access (developers)', grant.status === 200 && grant.json.added.includes('developers'), grant.status);
+  const again = await login('frank', 'e2e-strict');
+  const me = again.session ? await sapi(again.jar, 'GET', '/me') : { json: {} };
+  check('frank signs in after the grant with the assigned group', again.session && (me.json.groups || []).includes('developers'), `${again.error} ${(me.json.groups || []).join(',')}`);
+  const reset = await sapi(eve, 'POST', '/admin/users/groups/set', { provider: 'e2e-strict', subject: ar.subject, email: '', groups: [], reason: 'e2e cleanup' });
+  const gone = again.session ? await sapi(again.jar, 'GET', '/me') : { json: {} };
+  check('removing the group takes effect at once in the live session', reset.status === 200 && !(gone.json?.groups || []).includes('developers'),
+    `${reset.status} live groups=${(gone.json?.groups || []).join(',')}`);
+}
+
+// sandboxFlow requests a slot version into sandbox (unless already approved there) and returns the decided item.
+async function sandboxFlow(label, s, version, pre) {
+  if (pre.state.sandbox === 'approved') {
+    record(`${label}: ${s.name} ${version} already approved in sandbox (earlier run)`, 'PASS', 'request skipped');
+    remember(pre.resolved.id, `${s.format}:${s.name}@${version}`);
+    return { versionId: pre.resolved.id, digest: pre.resolved.digest, version: pre.resolved.version };
+  }
+  const req = await createRequest('alice', ['sandbox'], [{ format: s.format, package: s.name, version }], `e2e ${label}`);
+  const pend = await preflight('alice', s, version, ['sandbox']);
+  if (pend.state.sandbox === 'pending') check(`${label}: preflight shows "pending" with the open request`, pend.feeds[0].request_id === req.id, `request ${req.id}`);
+  const done = await waitDecided(req.id, 'bob');
+  const it = done.items[0];
+  const scans = (done.scans || []).filter((v) => v.version_id === it.version.id).map((v) => `${v.scanner}=${v.status}`).join(' ');
+  check(`${label}: ${s.name} ${version} fetched, scanned, evaluated, approved in sandbox`, it.status === 'approved' && done.outcome_summary?.state === 'approved',
+    `${how(done, it, 'bob')}; ${scans}; outcome ${done.outcome_summary?.state}`);
+  requireScanners(label, it, done, 'bob');
+  if (it.status === 'approved') remember(it.version.id, `${s.format}:${s.name}@${version}`);
+  return { versionId: it.version.id, digest: it.version.digest || it.version.version, version: it.version.version };
+}
+
+// promoteStep promotes into `feed` as an approver of that feed; a promotion the policy sends to review becomes a
+// request filed by the promoter, which a second approver (grace) must decide (four-eyes).
+async function promoteStep(label, versionId, feed, by, outsider) {
+  const r = await api(by, 'POST', `/versions/${versionId}/promote`, { feed, reason: 'e2e promotion' });
+  if (r.status === 200) return check(`${label}: ${by} promotes into ${feed} (auto-approved by policy)`, true, r.json?.kind || '');
+  if (r.status !== 202) return check(`${label}: ${by} promotes into ${feed}`, false, `${r.status} ${r.json?.code || r.text.slice(0, 120)}`);
+  const own = await api(by, 'POST', `/requests/${r.json.id}/decision`, { kind: 'approve', reason: 'self' });
+  check(`${label}: ${by} cannot approve their own ${feed} promotion (403 self_approval)`, own.status === 403 && own.json?.code === 'self_approval', `${own.status} ${own.json?.code}`);
+  if (outsider) {
+    const o = await api(outsider, 'POST', `/requests/${r.json.id}/decision`, { kind: 'approve', reason: 'not my feed' });
+    check(`${label}: ${outsider} (not a ${feed} approver) cannot approve it (403)`, o.status === 403, `${o.status} ${o.json?.code}`);
+  }
+  const done = await waitDecided(r.json.id, 'grace');
+  return check(`${label}: grace approves the ${feed} promotion`, done.items.every((x) => x.status === 'approved'),
+    `${done.items[0]?.outcome?.kind} -> ${done.outcome_summary?.state}`);
+}
+
+async function promoteFlow(label, s, version, v) {
+  const before = await preflight('alice', s, version);
+  if (before.state.staging !== 'approved') {
+    check(`${label}: preflight shows staging "requestable" before promotion`, ['requestable', 'expired', 'rejected'].includes(before.state.staging), before.state.staging);
+    const alice = await api('alice', 'POST', `/versions/${v.versionId}/promote`, { feed: 'staging', reason: 'not an approver' });
+    check(`${label}: a requester cannot promote (403)`, alice.status === 403, `${alice.status} ${alice.json?.code}`);
+    const skipped = await api('carol', 'POST', `/versions/${v.versionId}/promote`, { feed: 'prod', reason: 'skip staging' });
+    check(`${label}: promotion follows promotes_from (prod straight from sandbox refused)`, skipped.status >= 400 && skipped.status !== 403,
+      `${skipped.status} ${skipped.json?.code}`);
+    await promoteStep(label, v.versionId, 'staging', 'bob', 'carol');
+  }
+  const mid = await preflight('alice', s, version);
+  if (mid.state.prod !== 'approved') await promoteStep(label, v.versionId, 'prod', 'carol', 'bob');
+  const after = await preflight('alice', s, version);
+  check(`${label}: approved in sandbox, staging and prod`, ALL_FEEDS.every((f) => after.state[f] === 'approved'), JSON.stringify(after.state));
+}
+
+
+async function packages() {
+  const npm = await pick(SLOTS.npm);
+  ctx.npm = { ...npm, ...(await sandboxFlow('npm', SLOTS.npm, npm.version, npm.pre)) };
+  await promoteFlow('npm', SLOTS.npm, npm.version, ctx.npm);
+
+  const tf = await pick(SLOTS.tf);
+  ctx.tf = { ...tf, ...(await sandboxFlow('terraform', SLOTS.tf, tf.version, tf.pre)) };
+  await promoteFlow('terraform', SLOTS.tf, tf.version, ctx.tf);
+
+  const oci = await pick(SLOTS.oci);
+  SLOTS.oci.tag = oci.version;
+  ctx.oci = { ...oci, ...(await sandboxFlow('oci', SLOTS.oci, oci.version, oci.pre)) };
+  await promoteFlow('oci', SLOTS.oci, oci.version, ctx.oci);
+}
+
+async function eolImage() {
+  const pre = await preflight('alice', EOL, EOL.version, ['prod']);
+  if (!pre.can_request) { skip('end-of-life image rejected in prod', `${EOL.name}@${EOL.version.slice(0, 19)} is revoked here`); return; }
+  const req = await createRequest('alice', ['prod'], [{ format: 'oci', package: EOL.name, version: EOL.version }], 'e2e: end-of-life image');
+  const done = await waitDecided(req.id, null);
+  const it = done.items[0];
+  check('node:14-alpine (linux/arm64) is rejected in prod by policy', it.status === 'rejected' && done.outcome_summary?.state === 'rejected',
+    `${it.status} rules=${(it.outcome?.rule_ids || []).join(',')}`);
+  // trivy also reports critical CVEs in this image, so reject-failed-scan may win over scan.eol; both reject.
+  check('the rejection comes from the scan verdict (scan.eol or reject-failed-scan)',
+    (it.outcome?.rule_ids || []).some((r) => r === 'scan.eol' || r === 'reject-failed-scan'), `${(it.outcome?.rule_ids || []).join(',')}: ${reasons(it)}`);
+  const scans = await api('alice', 'GET', `/versions/${it.version.id}/scans`);
+  const eol = (scans.json?.items?.[0]?.findings || []).filter((f) => f.id.startsWith('eol.'));
+  check('scan findings include eol.* (OS and/or runtime)', eol.length > 0, eol.map((f) => `${f.id} ${f.package || ''}`).join(', '));
+  requireScanners('eol', it, done, null);
+}
+
+async function rejection() {
+  const req = await createRequest('alice', ['staging'], [{ format: REJECT.format, package: REJECT.name, version: REJECT.version }], 'e2e: reject me');
+  const done = await waitDecided(req.id, 'bob', 'reject');
+  const it = done.items[0];
+  check(`${REJECT.name} ${REJECT.version} rejected in staging by bob`, it.status === 'rejected', `${it.outcome?.kind} -> ${it.status}`);
+  const pf = await preflight('alice', REJECT, REJECT.version, ['staging']);
+  check('preflight shows "rejected" (may be requested again)', pf.state.staging === 'rejected' && pf.can_request, JSON.stringify(pf.state));
+}
+
+async function revocation() {
+  const s = SLOTS.revoke;
+  const c = await pick(s);
+  const v = await sandboxFlow('revoke', s, c.version, c.pre);
+  const byAlice = await api('alice', 'POST', `/versions/${v.versionId}/revoke`, { reason: 'e2e' });
+  check('a requester cannot revoke (403)', byAlice.status === 403, byAlice.status);
+  const r = await api('dana', 'POST', `/versions/${v.versionId}/revoke`, { reason: 'e2e: revocation test' });
+  check(`dana (revoker) revokes ${s.name} ${c.version}`, r.status === 200 && r.json?.state === 'revoked', `${r.status} ${r.json?.state}`);
+  const pf = await preflight('alice', s, c.version);
+  check('preflight shows "revoked" with who and why, can_request false', pf.state.sandbox === 'revoked' && pf.can_request === false
+    && pf.revocation?.revoked_by === 'oidc:dana', JSON.stringify(pf.revocation));
+  const again = await api('alice', 'POST', '/requests', { items: [{ format: s.format, package: s.name, version: c.version }], feeds: ['sandbox'], reason: 'e2e: re-request' });
+  check('re-requesting a revoked version is refused (409 version_revoked, refused_items)', again.status === 409 && again.json?.code === 'version_revoked'
+    && again.json?.refused_items?.length === 1, `${again.status} ${again.json?.code}`);
+  const tgz = await http('GET', `/sandbox/npm/${s.name}/-/${s.name}-${c.version}.tgz`, { token: tokens.alice });
+  check('a revoked version is no longer served', tgz.status >= 400, tgz.status);
+  const unknown = await preflight('alice', SLOTS.npm, '0.0.0-yardlock-e2e', ['sandbox']);
+  check('preflight of a version the catalog does not hold is "unknown"', unknown.known === false && unknown.state.sandbox === 'unknown', JSON.stringify(unknown.state));
+}
+
+async function rules() {
+  const feeds = await api('alice', 'GET', '/feeds');
+  const f = Object.fromEntries((feeds.json?.items || []).map((x) => [x.name, x.require_protected_ref]));
+  check('protected refs required for pipelines in staging and prod, not sandbox', f.staging === true && f.prod === true && f.sandbox === false, JSON.stringify(f));
+  skip('pipeline from an unprotected ref cannot promote into staging/prod (403 protected_ref_required)',
+    'needs a CI JWT issuer (YARDLOCK_CI_JWT_*), which this target does not configure; covered by internal/api and internal/pipeline tests');
+  skip('missing required scanner sends the item to review',
+    'every scanner the policy requires runs on this target; needs a worker without one (internal/approval TestPromotionNeedsRequiredScanners, internal/policy tests)');
+}
+
+async function clients() {
+  if (!ctx.npm || !ctx.tf || !ctx.oci) { skip('client pulls', 'package flows did not finish'); return; }
+  const env = {
+    E2E_HOST: HOST, ALICE_TOKEN: tokens.alice,
+    NPM_PKG: SLOTS.npm.name, NPM_VER: ctx.npm.version, NPM_BLOCKED_VER: SLOTS.npm.blocked, NPM_FEEDS: 'sandbox prod',
+    TF_PKG: SLOTS.tf.name, TF_VER: ctx.tf.version, TF_FEEDS: 'sandbox prod',
+    OCI_REPO: SLOTS.oci.name.replace(/^docker\.io\//, ''), OCI_TAG: SLOTS.oci.tag, OCI_DIGEST: ctx.oci.digest, OCI_FEEDS: 'sandbox prod',
+    OCI_BLOCKED: `library/node@${EOL.version}`,
+  };
+  runHook(['clients'], env, 'clients');
+}
+
+function runHook(args, env, what) {
+  const r = spawnSync(HOOK, args, { env: { ...process.env, ...env }, encoding: 'utf8', timeout: 20 * 60 * 1000, maxBuffer: 16 << 20 });
+  const lines = (r.stdout || '').split('\n').filter((l) => l.startsWith('RESULT|'));
+  for (const l of lines) {
+    const [, st, name, detail] = l.split('|');
+    record(name, st === 'PASS' ? 'PASS' : 'FAIL', detail);
+  }
+  if (lines.length === 0) record(`${what} produced no results`, 'FAIL', (r.stderr || r.error?.message || '').slice(-400));
+}
+
+async function audit() {
+  const v = await api('eve', 'GET', '/audit/verify');
+  check('audit chain verifies (API, as eve)', v.status === 200 && v.json?.ok === true, `head ${v.json?.head_seq}`);
+  const no = await api('alice', 'GET', '/audit/verify');
+  check('audit verify is limited to audit groups (alice 403)', no.status === 403, no.status);
+  runHook(['anchor'], {}, 'anchor');
+}
+
+async function cleanup() {
+  const st = loadState();
+  let n = 0;
+  for (const a of st.approved) {
+    const r = await api('dana', 'POST', `/versions/${a.id}/revoke`, { reason: 'e2e cleanup' });
+    if (r.status === 200) n++;
+    record(`revoke ${a.label}`, r.status === 200 || r.status === 409 ? 'PASS' : 'FAIL', r.status);
+  }
+  fs.writeFileSync(STATE, JSON.stringify({ approved: [] }, null, 2));
+  log(`cleanup: ${n} revoked; next run rotates to the next candidate versions`);
+}
+
+// ---------------------------------------------------------------- report
+
+function writeReports(t0) {
+  const x = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const fails = cases.filter((c) => c.status === 'FAIL').length;
+  const skips = cases.filter((c) => c.status === 'SKIP').length;
+  const xml = [`<?xml version="1.0" encoding="UTF-8"?>`,
+    `<testsuite name="yardlock-e2e" tests="${cases.length}" failures="${fails}" skipped="${skips}" time="${((Date.now() - t0) / 1000).toFixed(1)}" timestamp="${new Date(t0).toISOString()}">`,
+    ...cases.map((c) => `  <testcase classname="e2e.${x(c.group)}" name="${x(c.name)}">${c.status === 'FAIL' ? `<failure message="${x(c.detail)}"/>` : c.status === 'SKIP' ? `<skipped message="${x(c.detail)}"/>` : ''}${c.status === 'PASS' && c.detail ? `<system-out>${x(c.detail)}</system-out>` : ''}</testcase>`),
+    '</testsuite>', ''].join('\n');
+  fs.writeFileSync(path.join(OUT, 'suite.junit.xml'), xml);
+  const md = [`## API, sign-in and client suite`, '', `Target ${URL_}, ${new Date(t0).toISOString()}: **${cases.length - fails - skips} passed, ${fails} failed, ${skips} skipped**.`, '',
+    '| Result | Group | Check | Detail |', '| --- | --- | --- | --- |',
+    ...cases.map((c) => `| ${c.status} | ${c.group} | ${c.name.replace(/\|/g, '/')} | ${c.detail.replace(/\|/g, '/').slice(0, 160)} |`), ''].join('\n');
+  fs.writeFileSync(path.join(OUT, 'suite.md'), md);
+  return fails;
+}
+
+const t0 = Date.now();
+fs.mkdirSync(OUT, { recursive: true });
+if (process.env.E2E_CLEANUP === '1') {
+  await group('cleanup', cleanup);
+} else {
+  await group('health', health);
+  await group('sign-in', signIn);
+  if (ctx.jars?.eve) {
+    await group('users-and-groups', usersAndGroups);
+    await group('waiting-for-access', waitingForAccess);
+  }
+  await group('packages', packages);
+  await group('eol', eolImage);
+  await group('reject', rejection);
+  await group('revoke', revocation);
+  await group('rules', rules);
+  await group('clients', clients);
+  await group('audit', audit);
+}
+const failed = writeReports(t0);
+process.exit(failed ? 1 : 0);

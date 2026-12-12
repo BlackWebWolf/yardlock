@@ -88,6 +88,22 @@ tls-san:
 secrets-encryption: true
 CFG
   install -m 0600 /usr/local/lib/yardlock/yardlock-host.yaml /var/lib/rancher/k3s/server/manifests/yardlock-host.yaml
+  # Pods resolve the node's MagicDNS name to Traefik, so the gateway reaches its own public URL (test IdP issuer)
+  # and in-cluster e2e clients use the same URL and certificate as people do.
+  cat >/var/lib/rancher/k3s/server/manifests/yardlock-coredns.yaml <<CM
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: coredns-custom
+  namespace: kube-system
+data:
+  yardlock.override: |
+    rewrite stop {
+      name exact ${ts_fqdn}. traefik.kube-system.svc.cluster.local.
+      answer name traefik.kube-system.svc.cluster.local. ${ts_fqdn}.
+    }
+CM
+  chmod 0600 /var/lib/rancher/k3s/server/manifests/yardlock-coredns.yaml
 
   cat >/etc/systemd/system/k3s.service <<'UNIT'
 [Unit]

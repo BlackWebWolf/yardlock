@@ -16,12 +16,12 @@ echo "$PUBLIC_PORT" >"$STATE_DIR/public_port"
 log "host name: $LOCAL_HOST (listening on 127.0.0.1:$LOCAL_PORT, public URL $PUBLIC_URL, project $PROJECT)"
 
 if [ "${SKIP_BUILD:-}" != 1 ]; then
-	log "building yardlock:local and yardlock-scanner:local (linux/$arch)"
+	log "building yardlock:$TAG and yardlock-scanner:$TAG (linux/$arch)"
 	for t in gateway:yardlock scanner:yardlock-scanner; do
 		docker buildx build --platform "linux/$arch" --target "${t%%:*}" --build-arg VERSION=local --load \
-			-t "${t#*:}:local" "$REPO_DIR"
+			-t "${t#*:}:$TAG" "$REPO_DIR"
 	done
-	log "building yardlock-devidp:local and yardlock-clients:local"
+	log "building yardlock-devidp:$TAG and yardlock-clients:$TAG"
 	dc build devidp clients
 fi
 

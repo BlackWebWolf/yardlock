@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -70,7 +71,7 @@ func serve() error {
 		return err
 	}
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	srv := &http.Server{Addr: listenAddr(), Handler: p.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: listenAddr(), Handler: mount(p.Handler(), os.Getenv("DEVIDP_BASE_PATH")), ReadHeaderTimeout: 10 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go func() {
@@ -84,6 +85,18 @@ func serve() error {
 		return err
 	}
 	return nil
+}
+
+// mount serves h under base (e.g. /idp) for ingresses that cannot strip a prefix; /healthz stays at the root.
+func mount(h http.Handler, base string) http.Handler {
+	base = strings.TrimRight(base, "/")
+	if base == "" {
+		return h
+	}
+	m := http.NewServeMux()
+	m.Handle(base+"/", http.StripPrefix(base, h))
+	m.Handle("GET /healthz", h)
+	return m
 }
 
 func healthcheck() error {

@@ -139,9 +139,21 @@ Passwords are random per install, in `deploy/local/.state/passwords`; API tokens
 | carol | prod-approvers | approve prod |
 | dana | ai-tooling, revokers | revoke |
 | eve | admins, auditors | admin, audit |
+| frank | none | nothing until an admin grants a group ("Waiting for access") |
+| grace | staging-approvers, prod-approvers | second approver, e.g. for promotions filed by bob or carol |
 
 The IdP (`cmd/devidp`, build tag `devidp`) keeps sessions and its signing key in memory: restarting it logs everyone
-out of the UI. It is never part of the `yardlock` binary or the release images (`cmd/yardlock` has a test for that).
+out of the UI. It is never part of the `yardlock` binary or the `yardlock` image (`cmd/yardlock` has a test for that);
+it ships only as the separate `yardlock-devidp` image (Dockerfile target `devidp`) for test installs. Users added to
+`users.json` appear after `make local-reset`.
+
+## Second stack for the e2e suite
+
+`make e2e-local-up` starts another stack next to this one (compose project `yl-e2e`, port 9443, image tag `e2e`, state
+in `deploy/e2e/.state/local-stack`, its own volumes; set `YARDLOCK_E2E_HOST` for another host name), with an extra
+provider `e2e-strict` that requires a group. `make e2e-local` runs the private-test e2e suite
+(`docs/runbooks/private-test.md#end-to-end-suite`) against it; `make e2e-local-down` deletes it. Image tags of any
+stack follow `YARDLOCK_LOCAL_TAG` (default `local`).
 
 ## Feeds and policy
 

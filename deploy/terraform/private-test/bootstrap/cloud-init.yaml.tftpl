@@ -17,6 +17,10 @@ write_files:
     permissions: "0755"
     encoding: gz+b64
     content: ${render_secrets}
+  - path: /usr/local/lib/yardlock/test-users.py
+    permissions: "0755"
+    encoding: gz+b64
+    content: ${test_users_py}
   - path: /usr/local/lib/yardlock/tls-cert.sh
     permissions: "0755"
     encoding: gz+b64
