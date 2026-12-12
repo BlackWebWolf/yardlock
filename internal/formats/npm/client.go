@@ -114,3 +114,10 @@ func (c *Client) Packument(ctx context.Context, name string) (body []byte, etag 
 	}
 	return body, etag, nil
 }
+
+// Cached returns the last packument of name this client saw, or nil.
+func (c *Client) Cached(name string) []byte {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.cache[name].body
+}

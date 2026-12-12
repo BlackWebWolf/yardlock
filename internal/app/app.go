@@ -42,6 +42,8 @@ type Deps struct {
 
 	sinks []notify.SinkConfig
 	def   *queue.Queue
+	// lockPool holds the cross-replica first-fetch locks apart from Pool.
+	lockPool *pgxpool.Pool
 }
 
 // Options are seams for tests and for later tasks.
@@ -64,8 +66,14 @@ func open(ctx context.Context, cfg config.Config, role config.Role, log *slog.Lo
 		return nil, err
 	}
 	d.Pool = pool
-	fail := func(err error) (*Deps, error) {
+	lc := pool.Config()
+	lc.MaxConns, lc.MinConns = fetchLockConns, 0
+	if d.lockPool, err = pgxpool.NewWithConfig(ctx, lc); err != nil {
 		pool.Close()
+		return nil, fmt.Errorf("database: %w", err)
+	}
+	fail := func(err error) (*Deps, error) {
+		d.Close()
 		return nil, err
 	}
 	qopts := []queue.Option{}
@@ -98,8 +106,16 @@ func open(ctx context.Context, cfg config.Config, role config.Role, log *slog.Lo
 	return d, nil
 }
 
-// Close releases the pool.
-func (d *Deps) Close() { d.Pool.Close() }
+// fetchLockConns caps concurrent first fetches of distinct versions per process.
+const fetchLockConns = 16
+
+// Close releases the pools.
+func (d *Deps) Close() {
+	if d.lockPool != nil {
+		d.lockPool.Close()
+	}
+	d.Pool.Close()
+}
 
 func openBlobs(ctx context.Context, cfg config.Config) (core.BlobStore, error) {
 	switch cfg.BlobBackend {

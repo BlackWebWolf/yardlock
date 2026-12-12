@@ -199,3 +199,36 @@ func (a *Adapter) reportChange(ctx context.Context, name, version string, stored
 		a.log.Error("npm: audit metadata change", "package", name, "version", version, "err", err)
 	}
 }
+
+// storedPackument builds a packument of the approved versions from the entries stored at ingest, for when
+// upstream is unavailable. Dist-tags come from the catalog's aliases; Filter drops any not approved.
+func (a *Adapter) storedPackument(ctx context.Context, name string, pkgID core.ID, approved []core.Version, upErr error) ([]byte, error) {
+	if a.pinned == nil {
+		return nil, upErr
+	}
+	versions, names := obj{}, map[core.ID]string{}
+	for _, v := range approved {
+		stored, err := a.pinned.entry(ctx, v.ID)
+		if err != nil {
+			return nil, err
+		}
+		if stored != nil {
+			versions[v.Name] = stored
+			names[v.ID] = v.Name
+		}
+	}
+	if len(versions) == 0 {
+		return nil, upErr
+	}
+	aliases, err := a.deps.Catalog.ListAliases(ctx, pkgID)
+	if err != nil {
+		return nil, err
+	}
+	tags := map[string]string{}
+	for _, al := range aliases {
+		if n, ok := names[al.VersionID]; ok {
+			tags[al.Alias] = n
+		}
+	}
+	return json.Marshal(map[string]any{"name": name, "versions": versions, "dist-tags": tags})
+}

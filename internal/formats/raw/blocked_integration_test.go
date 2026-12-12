@@ -5,6 +5,7 @@ package raw_test
 import (
 	"bytes"
 	"net/http"
+	"sync"
 	"testing"
 	"time"
 
@@ -55,6 +56,36 @@ func TestShadowServesAndLogs(t *testing.T) {
 	}
 	if v, err := e.cat.GetVersion(ctx, key("example/tool")); err != nil || v.State == core.StateApproved {
 		t.Fatalf("version = %+v %v", v, err)
+	}
+}
+
+func TestShadowDownloadsOnce(t *testing.T) {
+	e := newEnv(t)
+	body, _ := fixtureFile(t)
+	up := fakeupstream.NewFiles(t)
+	h := e.handler(e.modeAdapter(blocked.Shadow, checksumArtifact(up)))
+	const path = "/prod/raw/example/tool/1.0.0/" + fakeupstream.FileName
+	var wg sync.WaitGroup
+	codes := make([]int, 10)
+	for i := range codes {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			codes[i], _, _ = get(t, h, path)
+		}()
+	}
+	wg.Wait()
+	for _, c := range codes {
+		if c != http.StatusOK {
+			t.Fatalf("codes %v", codes)
+		}
+	}
+	up.Server.Close()
+	if code, got, _ := get(t, h, path); code != http.StatusOK || !bytes.Equal(got, body) {
+		t.Fatalf("pinned shadow file with upstream down = %d", code)
+	}
+	if n := up.Downloads.Load(); n != 1 {
+		t.Fatalf("upstream downloads = %d, want 1", n)
 	}
 }
 
