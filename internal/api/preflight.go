@@ -14,6 +14,12 @@ type OpenRequestSource interface {
 	OpenRequestsForVersion(ctx context.Context, versionID core.ID) ([]core.Request, error)
 }
 
+// RejectedFeedSource lists the feeds whose latest decision on a version was a rejection; *catalog.Catalog
+// implements it.
+type RejectedFeedSource interface {
+	RejectedFeedsForVersion(ctx context.Context, versionID core.ID) ([]string, error)
+}
+
 const (
 	feedUnknown     = "unknown"
 	feedRequestable = "requestable"
@@ -114,6 +120,13 @@ func (a *API) resolvePackageVersion(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	var rejected []string
+	if a.rejectedFeeds != nil {
+		if rejected, err = a.rejectedFeeds.RejectedFeedsForVersion(r.Context(), v.ID); err != nil {
+			a.fail(w, r, err)
+			return
+		}
+	}
 	now := a.now()
 	expired := v.State == core.StateExpired || (v.State == core.StateApproved && v.ExpiresAt != nil && !now.Before(*v.ExpiresAt))
 	perFeed(func(f core.Feed) (string, core.ID) {
@@ -130,6 +143,8 @@ func (a *API) resolvePackageVersion(w http.ResponseWriter, r *http.Request) {
 			return feedRejected, 0
 		case expired:
 			return feedExpired, 0
+		case slices.Contains(rejected, f.Name):
+			return feedRejected, 0
 		}
 		return feedRequestable, 0
 	})

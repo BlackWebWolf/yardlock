@@ -64,6 +64,32 @@ func (f *fakeCatalog) OpenRequestsForVersion(_ context.Context, vid core.ID) ([]
 	return out, nil
 }
 
+func (f *fakeCatalog) RejectedFeedsForVersion(_ context.Context, vid core.ID) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	last := map[string]core.RequestItem{}
+	for _, r := range f.requests {
+		for _, it := range r.Items {
+			if it.VersionID != vid || it.Status == core.ItemPending {
+				continue
+			}
+			for _, feed := range r.ItemFeeds(it) {
+				if prev, ok := last[feed]; !ok || it.ID > prev.ID {
+					last[feed] = it
+				}
+			}
+		}
+	}
+	var out []string
+	for feed, it := range last {
+		if it.Status == core.ItemRejected {
+			out = append(out, feed)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
 func newFakeCatalog() *fakeCatalog {
 	one, two := core.ID(1), core.ID(2)
 	return &fakeCatalog{

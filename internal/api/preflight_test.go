@@ -145,3 +145,23 @@ func TestPreflightAccessAndInput(t *testing.T) {
 		t.Fatalf("bad format: %d", res.status)
 	}
 }
+
+func TestPreflightFeedRejectedInItsStep(t *testing.T) {
+	f := newFixture(t)
+	v := f.cat.addVersion("7.0.0", core.StateApproved)
+	f.cat.approvals[[2]core.ID{1, v}] = true
+	f.cat.requests[900] = &core.Request{ID: 900, Feeds: []string{"sandbox", "prod"}, Status: core.RequestDecided, Items: []core.RequestItem{
+		{ID: 901, RequestID: 900, VersionID: v, Feed: "sandbox", Status: core.ItemApproved},
+		{ID: 902, RequestID: 900, VersionID: v, Feed: "prod", Status: core.ItemRejected},
+	}}
+	path := "/packages/npm/pkg/versions/resolve?version=7.0.0&feed=sandbox,prod"
+	if out := preflight(t, f, asUser(bob), path); out.states()["sandbox"] != "approved" || out.states()["prod"] != "rejected" || !out.CanRequest {
+		t.Fatalf("after prod rejection: %+v", out.states())
+	}
+	f.cat.requests[910] = &core.Request{ID: 910, Feeds: []string{"prod"}, Status: core.RequestDecided, Items: []core.RequestItem{
+		{ID: 911, RequestID: 910, VersionID: v, Status: core.ItemApproved},
+	}}
+	if out := preflight(t, f, asUser(bob), path); out.states()["prod"] != "requestable" {
+		t.Fatalf("a later approval clears the rejection: %+v", out.states())
+	}
+}

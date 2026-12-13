@@ -101,6 +101,7 @@ type API struct {
 	meta              MetaSource
 	scanRuns          ScanRunSource
 	openRequests      OpenRequestSource
+	rejectedFeeds     RejectedFeedSource
 	compliance        ComplianceSource
 	monitor           MonitorSource
 	publicURL         string
@@ -128,6 +129,7 @@ func New(o Options) *API {
 	a.meta, _ = o.Catalog.(MetaSource)
 	a.scanRuns, _ = o.Catalog.(ScanRunSource)
 	a.openRequests, _ = o.Catalog.(OpenRequestSource)
+	a.rejectedFeeds, _ = o.Catalog.(RejectedFeedSource)
 	a.compliance, _ = o.Catalog.(ComplianceSource)
 	a.monitor, _ = o.Catalog.(MonitorSource)
 	a.publicURL = strings.TrimRight(o.PublicURL, "/")

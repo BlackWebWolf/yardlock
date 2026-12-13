@@ -563,10 +563,11 @@ async function eolImage() {
 async function rejection() {
   const req = await createRequest('alice', null, [{ format: REJECT.format, package: REJECT.name, version: REJECT.version }], 'e2e: reject me', 'staging');
   const done = await waitDecided(req.id, 'bob', 'reject');
-  const it = done.items[0];
-  check(`${REJECT.name} ${REJECT.version} (target staging) rejected by bob in its ${it.feed} step`, it.status === 'rejected', `${it.outcome?.kind} -> ${it.status}`);
-  const pf = await preflight('alice', REJECT, REJECT.version, ['staging']);
-  check('preflight shows "rejected" (may be requested again)', pf.state.staging === 'rejected' && pf.can_request, JSON.stringify(pf.state));
+  const it = done.items.find((x) => x.status === 'rejected') || done.items[done.items.length - 1];
+  check(`${REJECT.name} ${REJECT.version} (target staging) rejected by bob in its ${it.feed} step`, it.status === 'rejected',
+    done.items.map((x) => `${x.feed}: ${x.outcome?.kind} -> ${x.status}`).join(', '));
+  const pf = await preflight('alice', REJECT, REJECT.version, [it.feed]);
+  check(`preflight shows ${it.feed} "rejected" (may be requested again)`, pf.state[it.feed] === 'rejected' && pf.can_request, JSON.stringify(pf.state));
 }
 
 // heldCandidate picks the newest HOLD version published inside the staging gate (with room left for the run) and

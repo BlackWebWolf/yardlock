@@ -118,6 +118,15 @@ func testRequestChain(t *testing.T, h *harness) {
 		}
 	})
 
+	run(t, "a rejected later step is the feed's latest decision", func(t *testing.T) {
+		req, v := h.chainRequest("3.5.0")
+		must(h.approveStep(req, reviewer))
+		must(h.cat.Decide(ctx, core.DecideInput{RequestID: req.ID, Kind: core.DecisionReject, Decider: reviewer, Reason: "no", At: h.now}))
+		if got := must(h.cat.RejectedFeedsForVersion(ctx, v.ID)); !slices.Equal(got, chainPath[1:2]) {
+			t.Fatalf("rejected feeds = %v, want %v", got, chainPath[1:2])
+		}
+	})
+
 	run(t, "target must end the chain", func(t *testing.T) {
 		v := h.version("4.0.0")
 		if _, err := h.cat.CreateRequest(ctx, core.Request{Requester: requester, Feeds: chainPath, Target: "staging",

@@ -33,6 +33,22 @@ func (c *Catalog) OpenRequestsForVersion(ctx context.Context, versionID core.ID)
 	return out, mapErr(err)
 }
 
+// RejectedFeedsForVersion lists the feeds whose latest decided item on the version was rejected.
+func (c *Catalog) RejectedFeedsForVersion(ctx context.Context, versionID core.ID) ([]string, error) {
+	rows, err := c.pool.Query(ctx, `SELECT feed FROM (
+		SELECT DISTINCT ON (f.feed) f.feed, i.status FROM request_items i
+		JOIN requests r ON r.id = i.request_id
+		CROSS JOIN LATERAL unnest(CASE WHEN i.feed IS NULL THEN r.feeds ELSE ARRAY[i.feed] END) AS f(feed)
+		WHERE i.version_id = $1 AND i.status IN ('approved', 'rejected')
+		ORDER BY f.feed, i.id DESC) last
+		WHERE status = 'rejected' ORDER BY feed`, versionID)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	return out, mapErr(err)
+}
+
 // QueueQuery selects undecided request items for an approver.
 type QueueQuery struct {
 	// Feeds are the feeds the caller approves; a chain step qualifies when its feed is among them, any other item
