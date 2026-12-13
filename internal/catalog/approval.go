@@ -195,6 +195,16 @@ func (c *Catalog) decideItem(ctx context.Context, tx pgx.Tx, in core.DecideInput
 	feeds := []string{}
 	if approve {
 		d.Feeds, d.ExpiresAt, feeds = scope, in.ExpiresAt, scope
+		if c.scanGate && in.Decider.Kind != core.PrincipalSystem {
+			scanned, err := hasCurrentVerdicts(ctx, tx, v)
+			if err != nil {
+				return res, err
+			}
+			if !scanned && !in.OverrideScans {
+				return res, fmt.Errorf("%w: item %d: no check has reported on %s@%s since it was requested", core.ErrScansMissing, it.ID, v.Ref, v.Name)
+			}
+			d.OverrideScans = !scanned
+		}
 	}
 	if d, err = c.recordDecisionTx(ctx, tx, d, feeds); err != nil {
 		return res, err
@@ -274,13 +284,32 @@ func (c *Catalog) approveFeeds(ctx context.Context, tx pgx.Tx, v core.Version, d
 	return nil
 }
 
+// hasCurrentVerdicts reports whether a scan run of v counts for its current request (core.CurrentVerdicts).
+func hasCurrentVerdicts(ctx context.Context, q querier, v core.Version) (bool, error) {
+	var since *time.Time
+	if v.RequestedAt != nil {
+		t := v.RequestedAt.Add(-core.VerdictReuseWindow)
+		since = &t
+	}
+	var ok bool
+	err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM scan_runs WHERE version_id = $1
+		AND ($2::timestamptz IS NULL OR finished_at >= $2))`, v.ID, since).Scan(&ok)
+	return ok, err
+}
+
 func (c *Catalog) closeRequestIfDecided(ctx context.Context, tx pgx.Tx, id core.ID, now time.Time) error {
+	_, err := c.closeRequest(ctx, tx, id, now)
+	return err
+}
+
+// closeRequest marks the request decided once no item is pending; closed is true when this call did it.
+func (c *Catalog) closeRequest(ctx context.Context, tx pgx.Tx, id core.ID, now time.Time) (closed bool, err error) {
 	tag, err := tx.Exec(ctx, `UPDATE requests SET status = 'decided', updated_at = $2
 		WHERE id = $1 AND status <> 'decided' AND NOT EXISTS (SELECT 1 FROM request_items WHERE request_id = $1 AND status = 'pending')`, id, now)
 	if err != nil || tag.RowsAffected() == 0 {
-		return err
+		return false, err
 	}
-	return c.emit(ctx, tx, now, catalogActor, "request.status", fmt.Sprintf("request:%d", id), map[string]any{"to": string(core.RequestDecided)})
+	return true, c.emit(ctx, tx, now, catalogActor, "request.status", fmt.Sprintf("request:%d", id), map[string]any{"to": string(core.RequestDecided)})
 }
 
 // Revoke ends an approval at once: the version becomes revoked (terminal) and every feed approval closes.

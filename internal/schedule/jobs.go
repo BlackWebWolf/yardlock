@@ -75,7 +75,7 @@ func (s *Scheduler) promoteFeed(ctx context.Context, source, target core.Feed, n
 		if newFinding(scans, a.ApprovedAt) {
 			continue
 		}
-		_, err = s.Catalog.Promote(ctx, core.Decision{
+		d, err := s.Catalog.Promote(ctx, core.Decision{
 			VersionID: a.VersionID, Kind: core.DecisionPromotion, Decider: core.SystemPrincipal,
 			Feeds: []string{target.Name}, SourceFeed: source.Name, DecidedAt: now,
 			Reason: fmt.Sprintf("auto promotion after %s in %s", target.PromotionMinAge, source.Name),
@@ -83,12 +83,25 @@ func (s *Scheduler) promoteFeed(ctx context.Context, source, target core.Feed, n
 		switch {
 		case err == nil:
 			s.log().Info("auto promoted", "version", a.VersionID, "from", source.Name, "to", target.Name)
+			s.promotionCompleted(ctx, d)
 		case errors.Is(err, core.ErrNotApproved), errors.Is(err, core.ErrAlreadyExists):
 		default:
 			errs = append(errs, fmt.Errorf("version %d: %w", a.VersionID, err))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// promotionCompleted tells the hooks about the requests whose last chain step the promotion settled.
+func (s *Scheduler) promotionCompleted(ctx context.Context, d core.Decision) {
+	for _, id := range d.Completed {
+		r, err := s.Catalog.GetRequest(ctx, id)
+		if err != nil {
+			s.log().ErrorContext(ctx, "request after promotion", "request", id, "err", err)
+			continue
+		}
+		s.completed(ctx, r)
+	}
 }
 
 func newFinding(scans []core.ScanVerdict, since time.Time) bool {

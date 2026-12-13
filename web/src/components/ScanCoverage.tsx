@@ -5,6 +5,8 @@ const INTEGRITY = 'integrity'
 
 export const RULE_HINTS: Record<string, string> = {
   'scan.required-missing': 'a required scanner did not run',
+  'pipeline.scan-timeout': 'no scan finished; approving needs an explicit override',
+  'invariant:human-rejected': 'a person rejected this version last; policy will not auto-approve it',
 }
 
 /** Reads F11 coverage fields when the server sends them; older responses have none and render as before. */

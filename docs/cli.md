@@ -14,7 +14,7 @@ rely on: exit codes, waiting for a decision and the JSON shapes, plus `yardlock 
 | 3 | not authenticated or not allowed |
 | 4 | not found |
 | 5 | invalid input |
-| 6 | conflict (already decided, not approved, digest mismatch) |
+| 6 | conflict (already decided, not approved, digest mismatch, approval without scan results) |
 | 7 | server or network error |
 | 8 | `--exit-code`: still undecided (scanning, in review, held by the release-age gate); `--wait`: timed out |
 | 9 | `--exit-code`: decided, and not installable (rejected, revoked, expired, partly approved, never requested) |
@@ -48,6 +48,14 @@ yardlock status 1234 --wait --exit-code --json > request.json
 `yardlock status <id>` shows one line per check with the number of findings. `--findings` adds every finding: the
 version, check, rule id (CVE, GHSA, heuristic rule), severity, location inside the artifact and title. The full
 record (description, fixed-in version, URL) is in `status --json` under `scans[].findings`.
+
+## Approving without scan results
+
+`yardlock approve` refuses a version no check has reported on since it was requested, typically one whose scan did
+not finish in time (rule `pipeline.scan-timeout` in `yardlock why`): the server answers 409 `scans_missing` and the CLI
+exits 6. When scan results arrive later, policy decides the item again on its own (auto-approve, reject on a failing
+scan, or review with the real reasons), so waiting is usually the answer. To approve anyway, add `--override-scans`;
+the override is recorded as `override_scans` in the decision's audit event.
 
 ## JSON shapes
 

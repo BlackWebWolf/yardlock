@@ -409,7 +409,22 @@ func (a *API) promote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.fireDecision(r, core.DecisionEvent{Decision: d, Version: v})
+	for _, rid := range d.Completed {
+		a.requestCompleted(r, rid)
+	}
 	writeJSON(w, http.StatusOK, decisionView(d))
+}
+
+// requestCompleted loads a request a promotion decided and runs the completion hooks.
+func (a *API) requestCompleted(r *http.Request, id core.ID) {
+	req, err := a.cat.GetRequest(r.Context(), id)
+	if err != nil {
+		a.log.ErrorContext(r.Context(), "request after promotion", "request", id, "err", err)
+		return
+	}
+	if err := a.hooks.OnRequestCompleted(r.Context(), req); err != nil {
+		a.log.ErrorContext(r.Context(), "OnRequestCompleted hook", "request", id, "err", err)
+	}
 }
 
 func (a *API) fireDecision(r *http.Request, e core.DecisionEvent) {
@@ -419,11 +434,12 @@ func (a *API) fireDecision(r *http.Request, e core.DecisionEvent) {
 }
 
 type decideBody struct {
-	Kind      string     `json:"kind"`
-	ItemIDs   []int64    `json:"item_ids"`
-	Feeds     []string   `json:"feeds"`
-	ExpiresAt *time.Time `json:"expires_at"`
-	Reason    string     `json:"reason"`
+	Kind          string     `json:"kind"`
+	ItemIDs       []int64    `json:"item_ids"`
+	Feeds         []string   `json:"feeds"`
+	ExpiresAt     *time.Time `json:"expires_at"`
+	Reason        string     `json:"reason"`
+	OverrideScans bool       `json:"override_scans"`
 }
 
 func (a *API) decide(w http.ResponseWriter, r *http.Request) {
@@ -445,6 +461,10 @@ func (a *API) decide(w http.ResponseWriter, r *http.Request) {
 	kind := core.DecisionKind(b.Kind)
 	if (kind != core.DecisionApprove && kind != core.DecisionReject) || b.Reason == "" {
 		a.fail(w, r, badRequest("kind must be approve or reject and reason is required"))
+		return
+	}
+	if b.OverrideScans && kind != core.DecisionApprove {
+		a.fail(w, r, badRequest("override_scans applies to approve"))
 		return
 	}
 	now := a.now().UTC()
@@ -506,7 +526,7 @@ func (a *API) decide(w http.ResponseWriter, r *http.Request) {
 		ids[i] = core.ID(id)
 	}
 	res, err := a.flow.Decide(r.Context(), core.DecideInput{RequestID: id, ItemIDs: ids, Kind: kind, Decider: p,
-		Feeds: scope, ExpiresAt: b.ExpiresAt, Reason: b.Reason, At: now})
+		Feeds: scope, ExpiresAt: b.ExpiresAt, Reason: b.Reason, At: now, OverrideScans: b.OverrideScans})
 	if err != nil {
 		a.fail(w, r, err)
 		return

@@ -310,3 +310,22 @@ func TestPromotionReviewRefusesOriginRequesters(t *testing.T) {
 		must(t, decide(*res.Pending, erin))
 	})
 }
+
+// A version a person rejected in any feed is never promoted by policy alone; a review is filed instead.
+func TestPromotionAfterHumanRejection(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	v := e.approvedInSandbox(30*24*time.Hour, nil, core.VerdictPass, "trusted")
+	req, err := e.cat.CreateRequest(ctx, core.Request{Requester: requester, Feeds: []string{"staging"}, Reason: "next",
+		Items: []core.RequestItem{{VersionID: v.ID}}})
+	must(t, err)
+	_, err = e.cat.Decide(ctx, core.DecideInput{RequestID: req.ID, Kind: core.DecisionReject, Decider: approver, Reason: "not in staging"})
+	must(t, err)
+
+	res, err := e.promotions().Promote(ctx, promotion(v.Version, approver, "staging", "sandbox"))
+	must(t, err)
+	if res.Decision != nil || e.activeIn(v.Version, "staging") || res.Pending == nil ||
+		!slices.Contains(res.Pending.Items[0].Outcome.RuleIDs, policy.InvariantHumanRejected) {
+		t.Fatalf("promotion of a human-rejected version: %+v", res)
+	}
+}

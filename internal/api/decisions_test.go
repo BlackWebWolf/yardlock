@@ -208,3 +208,39 @@ func TestRevokerGroup(t *testing.T) {
 		}
 	})
 }
+
+// An approval of a version no check reported on needs an explicit override.
+func TestDecideScansMissing(t *testing.T) {
+	f := newFixture(t)
+	f.cat.scansMissing = true
+	r := f.createLegacy(t, []string{"prod"}, "1.0.0")
+	res := decide(f, asUser(carol), r.ID, map[string]any{"kind": "approve", "reason": "ok"})
+	if res.status != 409 || errCode(t, res) != "scans_missing" || len(f.hook.decisions) != 0 {
+		t.Fatalf("without override: %d %s", res.status, res.body)
+	}
+	if res := decide(f, asUser(carol), r.ID, map[string]any{"kind": "reject", "reason": "no", "override_scans": true}); res.status != 400 {
+		t.Fatalf("override on reject: %d %s", res.status, res.body)
+	}
+	if res := decide(f, asUser(carol), r.ID, map[string]any{"kind": "approve", "reason": "checked by hand", "override_scans": true}); res.status != 200 {
+		t.Fatalf("with override: %d %s", res.status, res.body)
+	}
+	if f.cat.versions[1].State != core.StateApproved || len(f.hook.completed) != 1 {
+		t.Fatalf("state %s completed %d", f.cat.versions[1].State, len(f.hook.completed))
+	}
+}
+
+// A promotion that settles the last step of a chain request completes it like any other decision.
+func TestPromoteCompletesRequest(t *testing.T) {
+	f := newFixture(t)
+	r := f.create(t, []string{"prod"}, "1.0.0")
+	id := f.cat.addVersion("2.0.0", core.StateApproved)
+	f.cat.approvals[[2]core.ID{1, id}] = true
+	f.cat.promoteCompletes = []core.ID{core.ID(r.ID)}
+	res := f.env.do(asUser(carol), "POST", "/versions/"+itoa(int64(id))+"/promote", map[string]any{"feed": "staging", "reason": "soaked"})
+	if res.status != 200 {
+		t.Fatalf("promote: %d %s", res.status, res.body)
+	}
+	if len(f.hook.completed) != 1 || int64(f.hook.completed[0].ID) != r.ID {
+		t.Fatalf("completed hook: %+v", f.hook.completed)
+	}
+}

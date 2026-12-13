@@ -43,6 +43,19 @@ type fakeCatalog struct {
 	expireAt []time.Time
 	// inFeed lists versions approved per feed, for ApprovedVersions.
 	inFeed map[string][]core.Version
+	// completes is what Promote settles.
+	completes []core.ID
+}
+
+func (c *fakeCatalog) GetRequest(_ context.Context, id core.ID) (core.Request, error) {
+	return core.Request{ID: id, Status: core.RequestDecided}, nil
+}
+
+type completions struct{ got []core.ID }
+
+func (h *completions) OnRequestCompleted(_ context.Context, r core.Request) error {
+	h.got = append(h.got, r.ID)
+	return nil
 }
 
 func (c *fakeCatalog) ApprovedVersions(_ context.Context, feed string, _ core.ID, _ time.Time) ([]core.Version, error) {
@@ -90,7 +103,7 @@ func (c *fakeCatalog) AutoDecide(_ context.Context, in core.DecideInput) (core.D
 	v.State = core.StateApproved
 	c.versions[1] = v
 	c.approved = append(c.approved, core.FeedApproval{VersionID: v.ID})
-	return core.DecideResult{}, nil
+	return core.DecideResult{Request: core.Request{ID: in.RequestID, Status: core.RequestDecided}}, nil
 }
 func (c *fakeCatalog) ApproveInFeed(_ context.Context, a core.FeedApproval) error {
 	c.approved = append(c.approved, a)
@@ -98,6 +111,7 @@ func (c *fakeCatalog) ApproveInFeed(_ context.Context, a core.FeedApproval) erro
 }
 func (c *fakeCatalog) Promote(_ context.Context, d core.Decision) (core.Decision, error) {
 	c.promoted = append(c.promoted, d)
+	d.Completed = c.completes
 	return d, nil
 }
 func (c *fakeCatalog) ExpireApprovals(_ context.Context, now time.Time) ([]core.ID, error) {
@@ -441,5 +455,47 @@ func TestReleaseGate(t *testing.T) {
 	}
 	if ReleaseGate(v, feeds[:1]) != nil || ReleaseGate(core.Version{}, feeds) != nil {
 		t.Fatal("expected no gate")
+	}
+}
+
+func TestHoldPassesHumanRejection(t *testing.T) {
+	s, cat, _, now := holdSetup()
+	pol := &recordPolicy{}
+	s.Policy = pol
+	*now = t0.Add(7 * 24 * time.Hour)
+	cat.decided = []core.Decision{{ID: 1, Kind: core.DecisionReject, Decider: core.Principal{Subject: "oidc:bob", Kind: core.PrincipalUser}}}
+	if err := s.HandleHold(context.Background(), core.Job{Kind: core.JobRecheckHold, RequestItemID: 5}); err != nil {
+		t.Fatal(err)
+	}
+	if len(pol.got) != 1 || pol.got[0].HumanRejection == nil || pol.got[0].HumanRejection.Decider.Subject != "oidc:bob" {
+		t.Fatalf("policy input = %+v", pol.got)
+	}
+}
+
+func TestHoldApprovalCompletesRequest(t *testing.T) {
+	s, cat, _, now := holdSetup()
+	hooks := &completions{}
+	s.Hooks = hooks
+	cat.scans = map[core.ID][]core.ScanVerdict{1: {signed(core.ScanVerdict{Scanner: "osv", Status: core.VerdictPass})}}
+	*now = t0.Add(7 * 24 * time.Hour)
+	if err := s.HandleHold(context.Background(), core.Job{Kind: core.JobRecheckHold, RequestItemID: 5}); err != nil {
+		t.Fatal(err)
+	}
+	if len(hooks.got) != 1 || hooks.got[0] != 1 {
+		t.Fatalf("completed = %v", hooks.got)
+	}
+}
+
+func TestPromotionCompletesRequests(t *testing.T) {
+	s, cat, now := promoteSetup(t0)
+	hooks := &completions{}
+	s.Hooks = hooks
+	cat.completes = []core.ID{42}
+	*now = t0.Add(72 * time.Hour)
+	if err := s.PromoteDue(context.Background()); err != nil || len(cat.promoted) != 1 {
+		t.Fatalf("err=%v promoted=%d", err, len(cat.promoted))
+	}
+	if len(hooks.got) != 1 || hooks.got[0] != 42 {
+		t.Fatalf("completed = %v", hooks.got)
 	}
 }

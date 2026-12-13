@@ -25,6 +25,8 @@ type fakeCatalog struct {
 	reports   reportData
 	findings  []core.Finding
 	aliases   []core.VersionAlias
+	// scansMissing makes Decide refuse approvals without OverrideScans.
+	scansMissing bool
 }
 
 func newFakeCatalog() *fakeCatalog {
@@ -215,6 +217,9 @@ func (f *fakeCatalog) Decide(_ context.Context, in core.DecideInput) (core.Decid
 	req, ok := f.requests[in.RequestID]
 	if !ok {
 		return core.DecideResult{}, core.ErrNotFound
+	}
+	if in.Kind == core.DecisionApprove && f.scansMissing && !in.OverrideScans {
+		return core.DecideResult{}, core.ErrScansMissing
 	}
 	var res core.DecideResult
 	for i, it := range req.Items {

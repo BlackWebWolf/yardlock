@@ -273,6 +273,9 @@ type PolicyInput struct {
 	// there (Catalog.ApprovedVersions); bump rules compare against Approved[Feed.Name].
 	// A missing key means the caller did not look and the engine uses its own source.
 	Approved map[string][]Version
+	// HumanRejection is set when the latest decision a person took on Version rejects it (core.HumanRejection);
+	// policy then never auto-approves it.
+	HumanRejection *Decision
 }
 
 // PolicyEngine is pure: no I/O beyond its loaded rules, so it is trivially testable.

@@ -18,6 +18,7 @@ type PromotionStore interface {
 	GetVersionByID(ctx context.Context, id core.ID) (core.Version, error)
 	FeedApprovals(ctx context.Context, versionID core.ID) ([]core.FeedApproval, error)
 	ListScans(ctx context.Context, versionID core.ID) ([]core.ScanVerdict, error)
+	ListDecisions(ctx context.Context, versionID core.ID) ([]core.Decision, error)
 	ApprovedVersions(ctx context.Context, feed string, packageID core.ID, now time.Time) ([]core.Version, error)
 	Promote(ctx context.Context, d core.Decision) (core.Decision, error)
 	CreateRequest(ctx context.Context, r core.Request) (core.Request, error)
@@ -142,9 +143,14 @@ func (p *Promotions) evaluate(ctx context.Context, v core.Version, target core.F
 	if err != nil {
 		return core.Outcome{}, err
 	}
+	decisions, err := p.Store.ListDecisions(ctx, v.ID)
+	if err != nil {
+		return core.Outcome{}, err
+	}
 	verdicts := p.checked(latest(scans), v)
 	o, err := p.Policy.Evaluate(ctx, core.PolicyInput{Version: v, Feed: target, Requester: decider,
-		Scans: verdicts, Now: now, Approved: map[string][]core.Version{target.Name: approved}})
+		Scans: verdicts, Now: now, Approved: map[string][]core.Version{target.Name: approved},
+		HumanRejection: core.HumanRejection(decisions)})
 	if err != nil {
 		return core.Outcome{}, err
 	}

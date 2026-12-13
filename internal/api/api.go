@@ -296,6 +296,8 @@ var sentinels = []struct {
 	{core.ErrForbidden, http.StatusForbidden, "forbidden", "forbidden"},
 	{core.ErrConflict, http.StatusConflict, "conflict", "conflict with current state"},
 	{core.ErrUpstream, http.StatusBadGateway, "upstream", "upstream error"},
+	{core.ErrScansMissing, http.StatusConflict, "scans_missing",
+		"no check has reported on this version since it was requested; set override_scans (yardlock approve --override-scans) to approve without one"},
 }
 
 func writeError(w http.ResponseWriter, status int, code, msg string) {

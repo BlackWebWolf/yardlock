@@ -289,7 +289,8 @@ func (c *Catalog) Promote(ctx context.Context, d core.Decision) (core.Decision, 
 		if err := c.emit(ctx, tx, now, d.Decider.Subject, "version.promote", versionSubject(v), data); err != nil {
 			return err
 		}
-		return c.settlePromotedTx(ctx, tx, d, target.Name, now)
+		d.Completed, err = c.settlePromotedTx(ctx, tx, d, target.Name, now)
+		return err
 	})
 	if err != nil {
 		return core.Decision{}, err

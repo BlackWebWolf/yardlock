@@ -264,7 +264,7 @@ var rejectSpec = decideSpec("reject", "reject a request's items")
 func decideSpec(kind, summary string) spec {
 	usage := "<request-id> [--item ID ...] --reason TEXT [--feed NAME ...]"
 	if kind == "approve" {
-		usage += " [--expires 30d]"
+		usage += " [--expires 30d] [--override-scans]"
 	}
 	return spec{name: kind, summary: summary, usage: usage,
 		flags: func(o *opts, fs *flag.FlagSet) {
@@ -273,6 +273,7 @@ func decideSpec(kind, summary string) spec {
 			fs.StringVar(&o.reason, "reason", "", "decision reason (required)")
 			if kind == "approve" {
 				fs.StringVar(&o.expires, "expires", "", "global expiry: 30d, 12w, 720h, RFC 3339 or YYYY-MM-DD")
+				fs.BoolVar(&o.overrideScans, "override-scans", false, "approve even though no check has reported on the version (recorded in the audit log)")
 			}
 		},
 		run: func(ctx context.Context, r *runner, pos []string) error {
@@ -297,6 +298,9 @@ func decideSpec(kind, summary string) spec {
 			}
 			if len(r.o.feeds) > 0 {
 				body["feeds"] = r.o.feeds
+			}
+			if r.o.overrideScans {
+				body["override_scans"] = true
 			}
 			if r.o.expires != "" {
 				t, err := parseExpiry(r.o.expires, r.env.Now())

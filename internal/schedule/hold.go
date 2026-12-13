@@ -49,6 +49,11 @@ func (s *Scheduler) HandleHold(ctx context.Context, j core.Job) error {
 		fresh = core.LatestVerdicts(scans)
 	}
 	latest := core.TrustedVerdicts(fresh, v, s.VerifyScan)
+	decisions, err := s.Catalog.ListDecisions(ctx, v.ID)
+	if err != nil {
+		return err
+	}
+	rejected := core.HumanRejection(decisions)
 	names := req.ItemFeeds(item)
 	feeds := make([]core.Feed, 0, len(names))
 	approved := make(map[string][]core.Version, len(names))
@@ -64,7 +69,8 @@ func (s *Scheduler) HandleHold(ctx context.Context, j core.Job) error {
 	}
 	outcomes := make([]core.Outcome, 0, len(feeds))
 	for _, f := range feeds {
-		o, err := s.Policy.Evaluate(ctx, core.PolicyInput{Version: v, Feed: f, Requester: req.Requester, RequestKind: req.Kind, RequestedAt: req.CreatedAt, Scans: latest, Now: now, Approved: approved})
+		o, err := s.Policy.Evaluate(ctx, core.PolicyInput{Version: v, Feed: f, Requester: req.Requester, RequestKind: req.Kind, RequestedAt: req.CreatedAt, Scans: latest, Now: now, Approved: approved,
+			HumanRejection: rejected})
 		if err != nil {
 			return err
 		}
@@ -147,10 +153,25 @@ func (s *Scheduler) autoDecide(ctx context.Context, req core.Request, item core.
 	}
 	in := core.DecideInput{RequestID: req.ID, ItemIDs: []core.ID{item.ID}, Kind: kind, Decider: core.SystemPrincipal,
 		Feeds: req.ItemFeeds(item), ExpiresAt: expires, Reason: reason, At: now}
-	if _, err := ad.AutoDecide(ctx, in); err != nil && !errors.Is(err, core.ErrConflict) {
+	res, err := ad.AutoDecide(ctx, in)
+	if errors.Is(err, core.ErrConflict) {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
+	s.completed(ctx, res.Request)
 	return nil
+}
+
+// completed tells the hooks about a request a job decided; a request still pending is ignored.
+func (s *Scheduler) completed(ctx context.Context, r core.Request) {
+	if s.Hooks == nil || r.Status != core.RequestDecided {
+		return
+	}
+	if err := s.Hooks.OnRequestCompleted(ctx, r); err != nil {
+		s.log().ErrorContext(ctx, "request completed hook", "request", r.ID, "err", err)
+	}
 }
 
 func (s *Scheduler) transition(ctx context.Context, v core.Version, to core.VersionState, reason string) error {

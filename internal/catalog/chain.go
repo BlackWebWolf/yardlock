@@ -107,15 +107,15 @@ func (c *Catalog) advanceTx(ctx context.Context, tx pgx.Tx, h chainHeader, versi
 }
 
 // settlePromotedTx closes the pending chain steps of the version in feed after a promotion approved it there,
-// and files their next steps.
-func (c *Catalog) settlePromotedTx(ctx context.Context, tx pgx.Tx, d core.Decision, feed string, now time.Time) error {
+// and files their next steps. It returns the requests this decided.
+func (c *Catalog) settlePromotedTx(ctx context.Context, tx pgx.Tx, d core.Decision, feed string, now time.Time) ([]core.ID, error) {
 	rows, err := tx.Query(ctx, `UPDATE request_items i SET status = 'approved',
 			outcome_reasons = i.outcome_reasons || $3::text
 		FROM requests r WHERE r.id = i.request_id AND i.version_id = $1 AND i.feed = $2 AND i.status = 'pending'
 		  AND r.target_feed IS NOT NULL AND r.status <> 'cancelled'
 		RETURNING i.id, i.request_id`, d.VersionID, feed, fmt.Sprintf("promoted by %s (decision %d)", d.Decider.Subject, d.ID))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	type settled struct{ item, request core.ID }
 	done, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (s settled, err error) {
@@ -123,25 +123,30 @@ func (c *Catalog) settlePromotedTx(ctx context.Context, tx pgx.Tx, d core.Decisi
 		return s, err
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var completed []core.ID
 	for _, s := range done {
 		if err := c.emit(ctx, tx, now, d.Decider.Subject, "request.item_promoted", fmt.Sprintf("request:%d", s.request),
 			map[string]any{"request_item_id": int64(s.item), "feed": feed, "decision_id": int64(d.ID)}); err != nil {
-			return err
+			return nil, err
 		}
 		h, err := loadChainHeader(ctx, tx, s.request)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if err := c.advanceTx(ctx, tx, h, d.VersionID, feed, d.Decider.Subject, now); err != nil {
-			return err
+			return nil, err
 		}
-		if err := c.closeRequestIfDecided(ctx, tx, s.request, now); err != nil {
-			return err
+		closed, err := c.closeRequest(ctx, tx, s.request, now)
+		if err != nil {
+			return nil, err
+		}
+		if closed {
+			completed = append(completed, s.request)
 		}
 	}
-	return nil
+	return completed, nil
 }
 
 // emailOriginBlocks reports whether subject signed in with a verified email recorded as an origin requester
