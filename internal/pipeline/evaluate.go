@@ -173,6 +173,7 @@ func (p *Pipeline) apply(ctx context.Context, req core.Request, item core.Reques
 	if err := st.SetItemOutcome(ctx, item.ID, merged); err != nil {
 		return err
 	}
+	p.cfg.Metrics.outcome(ctx, v.Ref.Format, merged)
 	switch merged.Kind {
 	case core.OutcomeHold:
 		return schedule.ScheduleHold(ctx, p.cfg.Queue, item.ID, v.ID, *merged.Until)

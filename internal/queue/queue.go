@@ -149,6 +149,7 @@ type config struct {
 	queues      map[string]river.QueueConfig
 	periodic    []*river.PeriodicJob
 	jobTimeout  time.Duration
+	middleware  []rivertype.Middleware
 }
 
 type Option func(*config)
@@ -192,6 +193,7 @@ func New(pool *pgxpool.Pool, opts ...Option) (*Queue, error) {
 		Workers:      cfg.workers,
 		Queues:       cfg.queues,
 		PeriodicJobs: cfg.periodic,
+		Middleware:   cfg.middleware,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("river client: %w", err)

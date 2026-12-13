@@ -131,6 +131,7 @@ func (p *Pipeline) permanent(err error) bool {
 
 func (p *Pipeline) rejectFetch(ctx context.Context, req core.Request, item core.RequestItem, v core.Version, cause error) error {
 	reason := "upstream fetch failed: " + cause.Error()
+	p.cfg.Metrics.outcome(ctx, v.Ref.Format, core.Outcome{Kind: core.OutcomeReject, RuleIDs: []string{"pipeline.fetch"}})
 	return p.rejectItem(ctx, item, "pipeline.fetch", reason, core.Notification{Kind: core.NotifyFetchRejected, RequestID: req.ID,
 		VersionID: v.ID, Subject: fmt.Sprintf("Rejected %s@%s: upstream verification failed", v.Ref, v.Name), Body: reason})
 }

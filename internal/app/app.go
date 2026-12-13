@@ -4,6 +4,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -25,7 +26,16 @@ import (
 	"github.com/BlackWebWolf/yardlock/internal/notify"
 	"github.com/BlackWebWolf/yardlock/internal/provenance"
 	"github.com/BlackWebWolf/yardlock/internal/queue"
+	"github.com/BlackWebWolf/yardlock/internal/telemetry"
 )
+
+// ensureTelemetry returns p, or a Prometheus-only provider (no OTLP globals) for tests and embedders.
+func ensureTelemetry(ctx context.Context, p *telemetry.Provider, role config.Role) (*telemetry.Provider, error) {
+	if p != nil {
+		return p, nil
+	}
+	return telemetry.Setup(ctx, telemetry.Options{Role: string(role)})
+}
 
 // Deps are the shared components every role builds from config.
 type Deps struct {
@@ -39,6 +49,11 @@ type Deps struct {
 	Notifier   *notify.Notifier
 	Provenance *provenance.Store
 	Now        func() time.Time
+	// Telemetry owns the process metrics (Prometheus /metrics and OTLP push).
+	Telemetry *telemetry.Provider
+
+	serve     *serveMetrics
+	decisions *decisionMetrics
 
 	sinks []notify.SinkConfig
 	def   *queue.Queue
@@ -54,6 +69,8 @@ type Options struct {
 	// Blobs overrides the configured blob store.
 	Blobs core.BlobStore
 	Now   func() time.Time
+	// Telemetry is the process telemetry; nil = a Prometheus-only provider of this role.
+	Telemetry *telemetry.Provider
 }
 
 func open(ctx context.Context, cfg config.Config, role config.Role, log *slog.Logger, o Options) (*Deps, error) {
@@ -61,6 +78,11 @@ func open(ctx context.Context, cfg config.Config, role config.Role, log *slog.Lo
 	if d.Now == nil {
 		d.Now = time.Now
 	}
+	var err error
+	if d.Telemetry, err = ensureTelemetry(ctx, o.Telemetry, role); err != nil {
+		return nil, err
+	}
+	d.serve, d.decisions = newServeMetrics(d.meter()), newDecisionMetrics(d.meter(), d.Now)
 	pool, err := openPool(ctx, cfg, role, log)
 	if err != nil {
 		return nil, err
@@ -76,7 +98,10 @@ func open(ctx context.Context, cfg config.Config, role config.Role, log *slog.Lo
 		d.Close()
 		return nil, err
 	}
-	qopts := []queue.Option{}
+	if err := errors.Join(telemetry.ObservePool(d.meter(), "main", pool), telemetry.ObservePool(d.meter(), "locks", d.lockPool)); err != nil {
+		return fail(err)
+	}
+	qopts := []queue.Option{queue.WithMiddleware(queue.NewMiddleware(d.meter()))}
 	if o.Workers != nil {
 		qopts = append(qopts, queue.WithWorkers(o.Workers), queue.WithPeriodicJobs(o.Periodic...))
 	}

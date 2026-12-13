@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+	"github.com/riverqueue/river/rivertype"
 
 	"github.com/BlackWebWolf/yardlock/internal/blob"
 	"github.com/BlackWebWolf/yardlock/internal/catalog"
@@ -24,6 +25,7 @@ import (
 	"github.com/BlackWebWolf/yardlock/internal/queue"
 	"github.com/BlackWebWolf/yardlock/internal/scan"
 	"github.com/BlackWebWolf/yardlock/internal/scan/npmheur"
+	"github.com/BlackWebWolf/yardlock/internal/telemetry"
 )
 
 // openPool connects with role's DSN. Gateway and jobs warn when they own the audit log (F14).
@@ -93,7 +95,7 @@ func (w *Worker) buildScan(ctx context.Context, cfg config.Config, log *slog.Log
 	if err != nil {
 		return err
 	}
-	d := &Deps{Config: cfg, Log: log, Pool: pool, Blobs: o.Blobs, Now: o.Now}
+	d := &Deps{Config: cfg, Log: log, Pool: pool, Blobs: o.Blobs, Now: o.Now, Telemetry: o.Telemetry}
 	if d.Now == nil {
 		d.Now = time.Now
 	}
@@ -119,14 +121,19 @@ func (w *Worker) buildScan(ctx context.Context, cfg config.Config, log *slog.Log
 	if err != nil {
 		return fail(err)
 	}
-	r := &scan.Runner{Source: store, Blobs: d.Blobs, Key: key, Scanners: scanners, Timeout: cfg.ScanTimeout, Log: log, Sink: store}
+	if err := telemetry.ObservePool(d.meter(), "main", pool); err != nil {
+		return fail(err)
+	}
+	r := &scan.Runner{Source: store, Blobs: d.Blobs, Key: key, Scanners: scanners, Timeout: cfg.ScanTimeout, Log: log, Sink: store,
+		Metrics: scan.NewMetrics(d.meter())}
 	small, large := cfg.ScanLaneConcurrency()
 	if err := queue.Register(workers, core.JobScan, scanSlots(cfg.ScanConcurrency, scanSlotWait, r.Handle)); err != nil {
 		return fail(err)
 	}
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
 		MaxAttempts: queue.DefaultMaxAttempts, Workers: workers, JobTimeout: cfg.ScanTimeout + time.Minute,
-		Queues: map[string]river.QueueConfig{ScanQueue: {MaxWorkers: small}, ScanLargeQueue: {MaxWorkers: large}},
+		Queues:     map[string]river.QueueConfig{ScanQueue: {MaxWorkers: small}, ScanLargeQueue: {MaxWorkers: large}},
+		Middleware: []rivertype.Middleware{queue.NewMiddleware(d.meter())},
 		// Maintenance (cleaner, rescuer, scheduler) needs the whole river_job table; the jobs worker leads.
 		LeaderElectionDisabled: true,
 	})

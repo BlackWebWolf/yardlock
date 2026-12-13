@@ -41,6 +41,8 @@ type Options struct {
 	Routes func(r chi.Router)
 	// Registry receives the HTTP metrics; nil = a new registry.
 	Registry *prometheus.Registry
+	// Metrics serves /metrics; nil = Registry alone.
+	Metrics http.Handler
 	// NotFound answers unmatched requests (the web UI's SPA fallback).
 	NotFound http.Handler
 }
@@ -112,6 +114,9 @@ func (s *Server) Handler() http.Handler { return s.router }
 
 // MetricsHandler serves Prometheus metrics.
 func (s *Server) MetricsHandler() http.Handler {
+	if s.opts.Metrics != nil {
+		return s.opts.Metrics
+	}
 	return promhttp.HandlerFor(s.reg, promhttp.HandlerOpts{})
 }
 

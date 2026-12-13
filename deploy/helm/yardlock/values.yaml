@@ -356,11 +356,30 @@ testIdentityProvider:
     requests: {cpu: 10m, memory: 16Mi}
     limits: {memory: 64Mi}
 
+# Prometheus scraping (Prometheus Operator). Every process serves /metrics on config.metricsPort.
+# docs/observability.md lists the metrics and what to alert on.
 metrics:
   serviceMonitor:
-    enabled: false
+    enabled: false         # ServiceMonitor for the gateway and a PodMonitor for the jobs and scan workers
     interval: 30s
     labels: {}
+  prometheusRule:
+    enabled: false         # the alerts in files/prometheus-rules.yaml
+    labels: {}
+
+# OpenTelemetry OTLP/HTTP push of metrics and traces from the gateway, jobs and scan workers, for an
+# OpenTelemetry Collector, Grafana Alloy, the Datadog Agent or any OTLP backend. Off while endpoint is empty and
+# useHostIP is false; /metrics keeps working either way. Allow the egress in networkPolicy.otlp.
+telemetry:
+  otlp:
+    endpoint: ""           # e.g. http://otel-collector.monitoring:4318
+    useHostIP: false       # send to an agent on the node (Datadog Agent, Alloy DaemonSet): http://<node IP>:<port>
+    port: 4318
+    headersSecret: {name: "", key: ""}  # OTEL_EXPORTER_OTLP_HEADERS ("api-key=..."), for a SaaS endpoint
+    metricsTemporality: "" # "delta" for Datadog; empty = cumulative (Prometheus, Mimir, Grafana Cloud)
+    exportInterval: 60000  # ms between metric pushes
+    traces: true           # false sends metrics only
+  resourceAttributes: ""   # OTEL_RESOURCE_ATTRIBUTES, e.g. deployment.environment=prod
 
 # Egress targets. Empty list = that egress is not allowed.
 networkPolicy:
@@ -387,4 +406,10 @@ networkPolicy:
   # Raw egress rules added to gateway, jobs, worker and audit anchor, e.g. the cloud credential endpoint
   # (EKS Pod Identity agent 169.254.170.23/32:80, or STS for IRSA; docs/deploy/eks.md).
   extraEgress: []
+  # Gateway, jobs and scan workers: the OTLP endpoint (telemetry.otlp). Empty = no rule; with useHostIP list the
+  # node CIDRs.
+  otlp:
+    cidrs: []
+    namespaceLabels: {}    # an in-cluster collector's namespace, e.g. {kubernetes.io/metadata.name: monitoring}
+    podLabels: {}
   postgresPort: 5432

@@ -7,6 +7,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- OpenTelemetry metrics and traces for every process. Metrics are served on `/metrics` as before and pushed over
+  OTLP/HTTP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, so Prometheus/Grafana, Datadog and any OTLP backend work.
+  New metrics cover scan and per-check duration (with timeouts and failures), artifact size, job run time, queue wait
+  and backlog age, upstream fetch time and bytes, pulls served and refused per feed, policy outcomes and the rules
+  behind them, time from request to decision, the review backlog per feed, approvals about to expire, policy reloads
+  and database pool saturation. The workers now trace every job and check, and log lines carry `trace_id`. The chart
+  ships the alerts (`metrics.prometheusRule`), scrapes the workers too (`metrics.serviceMonitor`), and configures OTLP
+  push (`telemetry.otlp`, with `networkPolicy.otlp` egress). See [docs/observability.md](docs/observability.md).
+
 ### Changed
 
 - Requests target the whole promotion chain and approvers promote. A request names a target feed (`target` in

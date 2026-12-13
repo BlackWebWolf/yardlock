@@ -49,6 +49,7 @@ func (d *Deps) pinningConfig(reg prometheus.Registerer, format string) pinning.C
 	pc := pinning.Config{
 		Catalog: d.Catalog, Blobs: d.Blobs, Audit: d.Audit, Alerter: d.Notifier, Now: d.Now,
 		Registerer: prometheus.WrapRegistererWith(prometheus.Labels{"fetcher": format}, reg),
+		Meter:      d.meter(), Format: format,
 	}
 	if d.lockPool != nil {
 		pc.Locker = pinning.PGLocker{Pool: d.lockPool}
@@ -86,7 +87,7 @@ func (d *Deps) buildAdapterSet(reg prometheus.Registerer, ociAuth *oci.AuthConfi
 		out[core.FormatTerraform] = terraform.New(terraform.Config{
 			Hostname: cfg.TerraformHostname, BaseURL: cfg.PublicURL, Mode: mode,
 			Upstream: upstream.New(cfg.TerraformUpstream, keys), Provenance: d.Provenance,
-		}, deps)
+		}, d.formatDeps(deps, core.FormatTerraform))
 	}
 	if cfg.HasFormat("npm") {
 		var keys []npm.RegistryKey
@@ -99,7 +100,7 @@ func (d *Deps) buildAdapterSet(reg prometheus.Registerer, ociAuth *oci.AuthConfi
 				return nil, fmt.Errorf("npm keys: %w", err)
 			}
 		}
-		out[core.FormatNPM] = npm.New(deps, npm.Config{
+		out[core.FormatNPM] = npm.New(d.formatDeps(deps, core.FormatNPM), npm.Config{
 			Upstream: cfg.NPMUpstream, BaseURL: cfg.PublicURL, Mode: mode, Logger: d.Log, Keys: keys,
 			AllowUnsigned: cfg.NPMAllowUnsigned, Pinning: d.pinningConfig(reg, "npm"), Provenance: d.Provenance,
 			StoredProvenance: d.Catalog,
@@ -133,7 +134,7 @@ func (d *Deps) buildAdapterSet(reg prometheus.Registerer, ociAuth *oci.AuthConfi
 		if cfg.HasFormat("helm") {
 			opts = append(opts, oci.WithCharts(helmVerify.Check))
 		}
-		out[core.FormatOCI] = oci.New(deps, d.Catalog, opts...)
+		out[core.FormatOCI] = oci.New(d.formatDeps(deps, core.FormatOCI), d.Catalog, opts...)
 	}
 	if cfg.HasFormat("raw") {
 		var arts []raw.Artifact
@@ -152,14 +153,14 @@ func (d *Deps) buildAdapterSet(reg prometheus.Registerer, ociAuth *oci.AuthConfi
 		if err != nil {
 			return nil, fmt.Errorf("raw pinning: %w", err)
 		}
-		a, err := raw.New(raw.Config{Artifacts: arts, Fetcher: f, BaseURL: cfg.PublicURL, Mode: mode, Provenance: d.Provenance}, deps)
+		a, err := raw.New(raw.Config{Artifacts: arts, Fetcher: f, BaseURL: cfg.PublicURL, Mode: mode, Provenance: d.Provenance}, d.formatDeps(deps, core.FormatRaw))
 		if err != nil {
 			return nil, fmt.Errorf("raw: %w", err)
 		}
 		out[core.FormatRaw] = a
 	}
 	if cfg.HasFormat("go") {
-		a, err := d.goAdapter(reg, mode, deps)
+		a, err := d.goAdapter(reg, mode, d.formatDeps(deps, core.FormatGo))
 		if err != nil {
 			return nil, err
 		}
@@ -179,7 +180,7 @@ func (d *Deps) buildAdapterSet(reg prometheus.Registerer, ociAuth *oci.AuthConfi
 		out[core.FormatTerraformModule] = tfmodule.New(tfmodule.Config{
 			Upstream: tfmodule.NewUpstream(cfg.TerraformModuleUpstream), Fetcher: f, Provenance: d.Provenance, Sources: d.Provenance,
 			Alerter: d.Notifier, BaseURL: cfg.PublicURL, URLKey: key, DefaultFeed: cfg.TerraformModuleDefaultFeed, Mode: mode, Log: d.Log,
-		}, deps)
+		}, d.formatDeps(deps, core.FormatTerraformModule))
 	}
 	if cfg.HasFormat("helm") {
 		a, err := d.helmAdapter(reg, mode, helmVerify, out[core.FormatOCI])

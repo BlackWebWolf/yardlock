@@ -57,6 +57,8 @@ type Config struct {
 	ScanTimeout time.Duration
 	Now         func() time.Time
 	Log         *slog.Logger
+	// Metrics, when set, counts outcomes and the rules behind them.
+	Metrics *Metrics
 }
 
 type Pipeline struct{ cfg Config }

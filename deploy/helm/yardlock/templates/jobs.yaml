@@ -29,6 +29,7 @@ spec:
             - {name: metrics, containerPort: {{ .Values.config.metricsPort }}}
           env:
             {{- include "yardlock.commonEnv" . | nindent 12 }}
+            {{- with include "yardlock.telemetryEnv" . | trim }}{{ . | nindent 12 }}{{ end }}
             {{- include "yardlock.appEnv" . | nindent 12 }}
             {{- include "yardlock.secretEnv" (dict "env" "YARDLOCK_DATABASE_DSN_JOBS" "ref" .Values.secrets.jobsDatabaseDsn) | nindent 12 }}
             - {name: YARDLOCK_EXPIRE_EVERY, value: {{ .Values.config.schedule.expireEvery | quote }}}
