@@ -99,6 +99,7 @@ annotations: {{- toYaml . | nindent 2 }}
 - {name: YARDLOCK_REQUEST_TIMEOUT, value: {{ .Values.config.requestTimeout | quote }}}
 - {name: YARDLOCK_SHUTDOWN_TIMEOUT, value: {{ .Values.config.shutdownTimeout | quote }}}
 - {name: YARDLOCK_BLOB_BACKEND, value: {{ .Values.config.blobBackend | quote }}}
+- {name: YARDLOCK_BLOB_DOWNLOADS, value: {{ .Values.config.blobDownloads | quote }}}
 - {name: YARDLOCK_S3_BUCKET, value: {{ .Values.config.s3.bucket | quote }}}
 - {name: YARDLOCK_S3_REGION, value: {{ .Values.config.s3.region | quote }}}
 {{- with .Values.config.s3.endpoint }}

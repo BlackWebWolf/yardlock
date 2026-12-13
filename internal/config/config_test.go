@@ -93,6 +93,19 @@ func TestLoad(t *testing.T) {
 				}
 			}},
 		{name: "oci presign needs s3", env: map[string]string{"YARDLOCK_OCI_PRESIGN_TTL": "5m", "YARDLOCK_BLOB_BACKEND": "fs", "YARDLOCK_BLOB_FS_ROOT": "/b"}, wantErr: true},
+		{name: "blob downloads stream", env: map[string]string{"YARDLOCK_BLOB_DOWNLOADS": "stream", "YARDLOCK_BLOB_BACKEND": "s3", "YARDLOCK_S3_BUCKET": "b"},
+			check: func(t *testing.T, c Config) {
+				if c.BlobDownloads != "stream" {
+					t.Fatal(c.BlobDownloads)
+				}
+			}},
+		{name: "blob downloads default redirect", check: func(t *testing.T, c Config) {
+			if c.BlobDownloads != "redirect" {
+				t.Fatal(c.BlobDownloads)
+			}
+		}},
+		{name: "blob downloads bad", env: map[string]string{"YARDLOCK_BLOB_DOWNLOADS": "proxy"}, wantErr: true},
+		{name: "stream rules out oci presign", env: map[string]string{"YARDLOCK_BLOB_DOWNLOADS": "stream", "YARDLOCK_OCI_PRESIGN_TTL": "5m", "YARDLOCK_BLOB_BACKEND": "s3", "YARDLOCK_S3_BUCKET": "b"}, wantErr: true},
 		{name: "bad level", env: map[string]string{"YARDLOCK_LOG_LEVEL": "loud"}, wantErr: true},
 		{name: "bad addr", env: map[string]string{"YARDLOCK_LISTEN_ADDR": "nope"}, wantErr: true},
 		{name: "same addr", env: map[string]string{"YARDLOCK_LISTEN_ADDR": ":1", "YARDLOCK_METRICS_ADDR": ":1"}, wantErr: true},

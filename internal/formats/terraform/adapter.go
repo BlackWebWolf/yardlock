@@ -37,6 +37,9 @@ type Config struct {
 	// Mode is blocked.Enforce (default) or blocked.Shadow: shadow fetches unapproved versions
 	// through signature-verified pinning, serves them and records would-block entries.
 	Mode blocked.Mode
+	// URLKey signs the archive URLs handed out when the blob store cannot presign; terraform sends no
+	// credentials for archive downloads. Nil leaves them relative, for clients that do.
+	URLKey []byte
 }
 
 type Adapter struct {
@@ -216,13 +219,17 @@ func (a *Adapter) archive(w http.ResponseWriter, r *http.Request) {
 	a.refuse(w, r, t, ver)
 }
 
-// archiveURL hands out a presigned blob URL when the store supports it: terraform sends no credentials when it
-// downloads an archive from a network mirror, so a relative archives/ URL only works for clients that do.
+// archiveURL hands out a presigned blob URL when the store supports it, else a signed gateway URL: terraform
+// sends no credentials when it downloads an archive from a network mirror. The pull is logged here, where the
+// client is known.
 func (a *Adapter) archiveURL(r *http.Request, t target, v core.Version, f core.VersionFile) string {
 	ctx := r.Context()
 	u, err := a.deps.Blobs.PresignGet(ctx, f.Digest, presignTTL)
 	if err != nil {
-		return "archives/" + url.PathEscape(f.Path)
+		if len(a.cfg.URLKey) == 0 {
+			return "archives/" + url.PathEscape(f.Path)
+		}
+		u = a.signedArchiveURL(t, v, f)
 	}
 	rec := core.PullRecord{At: a.deps.Now(), Feed: t.feed, VersionID: v.ID, Digest: f.Digest, Served: true}
 	if p, ok := auth.PrincipalFrom(ctx); ok {
@@ -254,13 +261,19 @@ func (a *Adapter) serve(w http.ResponseWriter, r *http.Request, t target, v core
 		http.Redirect(w, r, u, http.StatusFound)
 		return
 	}
-	rc, info, err := a.deps.Blobs.Get(ctx, core.ZoneApproved, f.Digest)
+	a.stream(w, r, f, func() { _ = a.deps.Catalog.LogPull(ctx, rec) })
+}
+
+func (a *Adapter) stream(w http.ResponseWriter, r *http.Request, f core.VersionFile, opened func()) {
+	rc, info, err := a.deps.Blobs.Get(r.Context(), core.ZoneApproved, f.Digest)
 	if err != nil {
 		a.fail(w, err)
 		return
 	}
 	defer func() { _ = rc.Close() }()
-	_ = a.deps.Catalog.LogPull(ctx, rec)
+	if opened != nil {
+		opened()
+	}
 	w.Header().Set("Content-Type", "application/zip")
 	blob.Serve(w, r, rc, info.Size)
 }

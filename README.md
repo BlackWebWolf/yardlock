@@ -88,6 +88,14 @@ flowchart LR
   approved versions, so a semver range can never resolve to something unapproved.
 - **Pinned on first fetch.** The digest is recorded when a version is first downloaded. If upstream later serves
   different bytes for the same version, they are refused and an alert is raised.
+- **Served from Yardlock's own storage.** A version is downloaded once, when it is requested, and every client
+  gets that stored copy, never a live upstream download. Approved copies are kept by default, so an upstream
+  unpublish, a deleted tag or an outage does not break builds. Version lists (npm packuments) are read from
+  upstream and filtered, with the stored copy as fallback when upstream is down.
+- **Clients never need the object store, if you choose.** With S3, downloads redirect to short-lived presigned
+  URLs by default, so clients must reach the bucket. `YARDLOCK_BLOB_DOWNLOADS=stream` sends every download
+  through the gateway instead: clients reach only Yardlock, and the object store can change without touching
+  client networks, at the cost of gateway bandwidth.
 
 ## Features
 
@@ -170,7 +178,8 @@ See the [FAQ](docs/faq.md) for more.
 - **Not a private package host.** It proxies and gates upstream registries (public ones, plus private container
   registries you allow-list); it does not accept `npm publish` or `docker push`. Keep your existing registry for internal packages and route only public
   scopes through Yardlock.
-- **Not a build cache for speed.** Caching is a side effect; the point is control.
+- **Not a build cache for speed.** It keeps a permanent, pinned copy of everything it serves, but the point is
+  control, not speed.
 - **Not a vulnerability database.** It runs established open-source scanners and makes their verdicts part of
   an auditable decision.
 
@@ -331,7 +340,8 @@ Yardlock only helps if clients cannot go around it: `GOPROXY=...,direct`, Docker
 
 1. **Network egress:** block the public registries (npm, Go proxy and checksum database, Docker Hub, GHCR, the
    Terraform registry, Helm repositories, GitHub codeload) for laptops (secure web gateway enforced by MDM), clusters
-   (private subnets, egress allowlist, NetworkPolicies) and CI. Only Yardlock reaches upstream.
+   (private subnets, egress allowlist, NetworkPolicies) and CI. Only Yardlock reaches upstream. Clients also need
+   the blob bucket unless the gateway streams downloads (`YARDLOCK_BLOB_DOWNLOADS=stream`).
 2. **Client configuration:** ship the npmrc, `GOPROXY`, `.terraformrc`, Helm repositories and image names through MDM,
    golden images and CI base images, so the gateway is the default.
 3. **Kubernetes:** containerd on every node resolves Docker Hub through Yardlock with no fallback, and an admission

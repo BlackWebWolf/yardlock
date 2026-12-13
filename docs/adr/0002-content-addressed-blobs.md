@@ -18,6 +18,9 @@ bytes is never stored over the pin: it returns `ErrDigestMismatch`, writes an au
 - Identical bytes shared across versions/formats (OCI layers) are stored once.
 - Revocation does not delete blobs; serving is gated by the catalog (`Catalog.IsServable`), so
   presigned URL TTLs must stay short.
+- Deployments that must not expose the store to clients stream every download through the gateway
+  instead of presigning; Terraform provider archives then use signed gateway URLs, checked against the
+  catalog at download.
 - The `blob_gc` job (opt-in) deletes quarantine copies that no version references, or only rejected
   versions do, after a grace period. Approved, pending, expired and revoked versions keep theirs (re-scans
   and integrity checks read quarantine). Approved copies are deleted only with a retention window, once

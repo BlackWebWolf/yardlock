@@ -129,6 +129,9 @@ type Config struct {
 	OCIPlatforms          []string
 	// OCIPresignTTL > 0 redirects OCI blob GETs to presigned S3 URLs valid this long; clients must reach S3.
 	OCIPresignTTL time.Duration
+	// BlobDownloads is "redirect" (presigned store URLs where the backend supports them) or "stream" (every
+	// download passes through the gateway; clients never reach the store).
+	BlobDownloads string
 	// OCIDefaultFeed serves OCI names whose first element is not a feed (Docker registry-mirror use).
 	OCIDefaultFeed   string
 	RawArtifactsFile string
@@ -460,6 +463,7 @@ func load(l *loader) (Config, error) {
 		OCIAnonymousPull:           l.boolean("OCI_ANONYMOUS_PULL"),
 		OCIPlatforms:               list(l.str("OCI_PLATFORMS", "")),
 		OCIPresignTTL:              l.optDur("OCI_PRESIGN_TTL"),
+		BlobDownloads:              l.str("BLOB_DOWNLOADS", "redirect"),
 		OCIDefaultFeed:             l.str("OCI_DEFAULT_FEED", ""),
 		RawArtifactsFile:           l.str("RAW_ARTIFACTS_FILE", ""),
 		GoUpstream:                 l.str("GO_UPSTREAM", "https://proxy.golang.org"),
@@ -803,6 +807,15 @@ func (c Config) validate() []error {
 	}
 	if c.OCIPresignTTL > 0 && c.BlobBackend != "s3" {
 		add("%sOCI_PRESIGN_TTL needs the s3 blob backend", prefix)
+	}
+	switch c.BlobDownloads {
+	case "redirect":
+	case "stream":
+		if c.OCIPresignTTL > 0 {
+			add("%sOCI_PRESIGN_TTL redirects to the store, which BLOB_DOWNLOADS=stream rules out", prefix)
+		}
+	default:
+		add("%sBLOB_DOWNLOADS: must be redirect or stream, got %q", prefix, c.BlobDownloads)
 	}
 	for _, f := range c.Formats {
 		if !slices.Contains(AllFormats, f) {

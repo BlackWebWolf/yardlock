@@ -12,6 +12,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/BlackWebWolf/yardlock/internal/blob"
 	"github.com/BlackWebWolf/yardlock/internal/config"
 	"github.com/BlackWebWolf/yardlock/internal/core"
 	"github.com/BlackWebWolf/yardlock/internal/formats/blocked"
@@ -42,7 +43,11 @@ func (d *Deps) requestURL(feed string, k core.VersionKey) string {
 }
 
 func (d *Deps) adapterDeps() core.AdapterDeps {
-	return core.AdapterDeps{Catalog: d.Catalog, Blobs: d.Blobs, Queue: d.Queue, Audit: d.Audit, RequestURL: d.requestURL, Now: d.Now}
+	blobs := d.Blobs
+	if d.Config.BlobDownloads == "stream" {
+		blobs = blob.StreamOnly(blobs)
+	}
+	return core.AdapterDeps{Catalog: d.Catalog, Blobs: blobs, Queue: d.Queue, Audit: d.Audit, RequestURL: d.requestURL, Now: d.Now}
 }
 
 func (d *Deps) pinningConfig(reg prometheus.Registerer, format string) pinning.Config {
@@ -85,7 +90,7 @@ func (d *Deps) buildAdapterSet(reg prometheus.Registerer, ociAuth *oci.AuthConfi
 	if cfg.HasFormat("terraform") {
 		keys := &keyAlerter{KeyStore: provenance.NewKeyStore(d.Catalog), notifier: d.Notifier, log: d.Log}
 		out[core.FormatTerraform] = terraform.New(terraform.Config{
-			Hostname: cfg.TerraformHostname, BaseURL: cfg.PublicURL, Mode: mode,
+			Hostname: cfg.TerraformHostname, BaseURL: cfg.PublicURL, Mode: mode, URLKey: archiveURLKey(cfg),
 			Upstream: upstream.New(cfg.TerraformUpstream, keys), Provenance: d.Provenance,
 		}, d.formatDeps(deps, core.FormatTerraform))
 	}
@@ -173,10 +178,7 @@ func (d *Deps) buildAdapterSet(reg prometheus.Registerer, ociAuth *oci.AuthConfi
 		if err != nil {
 			return nil, fmt.Errorf("terraform-module pinning: %w", err)
 		}
-		key := cfg.TerraformModuleURLKey
-		if key == nil {
-			key = processModuleURLKey()
-		}
+		key := archiveURLKey(cfg)
 		out[core.FormatTerraformModule] = tfmodule.New(tfmodule.Config{
 			Upstream: tfmodule.NewUpstream(cfg.TerraformModuleUpstream), Fetcher: f, Provenance: d.Provenance, Sources: d.Provenance,
 			Alerter: d.Notifier, BaseURL: cfg.PublicURL, URLKey: key, DefaultFeed: cfg.TerraformModuleDefaultFeed, Mode: mode, Log: d.Log,
@@ -195,6 +197,15 @@ func (d *Deps) buildAdapterSet(reg prometheus.Registerer, ociAuth *oci.AuthConfi
 // processModuleURLKey is the archive URL key when none is configured: shared by the enforce and shadow
 // adapters of this process only.
 var processModuleURLKey = sync.OnceValue(ephemeralKey)
+
+// archiveURLKey signs the archive URLs handed to terraform, which sends no credentials for them: module
+// archives, and provider archives when they are not presigned.
+func archiveURLKey(cfg config.Config) []byte {
+	if cfg.TerraformModuleURLKey != nil {
+		return cfg.TerraformModuleURLKey
+	}
+	return processModuleURLKey()
+}
 
 // configureUpstreamHTTP applies the upstream allow/deny lists to every client built afterwards.
 func configureUpstreamHTTP(cfg config.Config) error {

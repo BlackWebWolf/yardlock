@@ -34,7 +34,10 @@ upgrade (runbooks/upgrade.md). Several installs on one cluster need distinct rol
 ### S3-compatible storage
 
 - **Blobs bucket** (`config.s3.bucket`): prefixes `quarantine/` and `approved/`. Versioning on, public
-  access blocked. Any S3-compatible store works (`config.s3.endpoint`, `pathStyle`).
+  access blocked. Any S3-compatible store works (`config.s3.endpoint`, `pathStyle`). By default clients
+  download approved files from presigned bucket URLs, so their network must reach the bucket (on AWS, the VPC
+  S3 endpoint covers in-cluster clients). `config.blobDownloads: stream` sends every download through the
+  gateway instead, so clients reach only Yardlock.
 - **Anchors bucket** (`config.auditAnchor.bucket`): prefix `audit-anchors/`, **Object Lock** enabled at
   creation with a default retention (ADR 0005 addendum asks for COMPLIANCE; GOVERNANCE is acceptable for a
   throwaway test install because COMPLIANCE objects cannot be deleted by anyone before they expire). Only

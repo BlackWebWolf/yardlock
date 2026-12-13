@@ -9,6 +9,7 @@ Changing one is a design change: open an issue first.
 |---|---|
 | Shape | One Go binary (`cmd/yardlock`) runs as a stateless gateway, a jobs worker and isolated scan workers; PostgreSQL holds the catalog, queue and audit log, and an S3-compatible store holds the files (ADR 0001) |
 | Storage | Files are content-addressed and pinned by digest at first fetch; quarantine and approved copies are kept apart, and only approved copies are served (ADR 0002) |
+| Downloads | Clients get approved files from presigned store URLs by default, or through the gateway only when they must not reach the store (ADR 0002) |
 | Feeds | Each environment is a feed (`sandbox`, `staging`, `prod` by default) with its own approvers, release-age gate, expiry and mode; metadata is filtered per feed, so clients see only approved versions (ADR 0003) |
 | Feed configuration | Feeds are declared in one file and applied idempotently at start or with `yardlock feeds apply`, with every change audited |
 | Routing | Every format lives under `/{feed}/{format}/...`; OCI uses `/v2/{feed}/...` with the Docker token handshake (ADR 0009) |

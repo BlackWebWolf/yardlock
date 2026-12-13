@@ -7,6 +7,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `YARDLOCK_BLOB_DOWNLOADS=stream` (chart `config.blobDownloads`): every download passes through the gateway, so
+  clients never reach the object store. The default, `redirect`, keeps presigned URLs. Terraform provider
+  archives that are not presigned (stream mode, or the `fs` backend) now get signed gateway URLs that
+  `terraform init` can download without credentials, checked against the catalog at download.
+
 ### Fixed
 
 - Preflight shows a feed as `rejected` when its latest decision there was a rejection, not only when the whole
