@@ -337,8 +337,9 @@ database (2026-12-09), hence 1536 MiB. Scans and databases use the disk-backed `
 
 ## Troubleshooting
 
-- `make local-up` stops at "gateway did not become ready": it prints the gateway and migrate logs. The gateway needs
-  the IdP discovery document at start, so check `devidp` and `caddy` first.
+- `make local-up` stops at "gateway did not become ready": it prints the gateway and migrate logs.
+- Sign-in answers 503 "sign-in provider unavailable": the gateway could not read the IdP discovery document and
+  retries it on each sign-in, so check `devidp` and `caddy`.
 - Secrets are generated once into `deploy/local/.state/secrets.tar` and copied into the `secrets` volume (colima's
   file sharing cannot give 0600 files to the container users). Delete `.state` only with `make local-reset`.
 - npm signature keys are pinned in `deploy/local/npm-keys.json` (a copy of `registry.npmjs.org/-/npm/v1/keys`,

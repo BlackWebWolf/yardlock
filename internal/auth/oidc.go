@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -90,10 +91,55 @@ type OIDCConfig struct {
 }
 
 type OIDCLogin struct {
-	cfg      OIDCConfig
+	cfg OIDCConfig
+
+	mu      sync.Mutex
+	ep      *oidcEndpoints
+	lastTry time.Time
+	lastErr error
+}
+
+// oidcEndpoints is what discovery yields; it is retried on use until it succeeds once.
+type oidcEndpoints struct {
 	oauth    oauth2.Config
 	prov     *oidc.Provider
 	verifier *oidc.IDTokenVerifier
+}
+
+const discoveryRetryAfter = 5 * time.Second
+
+// endpoints runs discovery on first use and after a failure at most every discoveryRetryAfter.
+func (l *OIDCLogin) endpoints() (*oidcEndpoints, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.ep != nil {
+		return l.ep, nil
+	}
+	if l.lastErr != nil && time.Since(l.lastTry) < discoveryRetryAfter {
+		return nil, l.lastErr
+	}
+	l.lastTry = time.Now()
+	// The provider keeps this context for JWKS fetches, so it must outlive any one request.
+	prov, err := oidc.NewProvider(oidc.ClientContext(context.Background(), l.cfg.Client), l.cfg.Issuer)
+	if err != nil {
+		l.lastErr = fmt.Errorf("auth: oidc discovery: %w", err)
+		return nil, l.lastErr
+	}
+	cfg := l.cfg
+	l.ep = &oidcEndpoints{
+		oauth: oauth2.Config{
+			ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret, RedirectURL: cfg.RedirectURL,
+			Endpoint: prov.Endpoint(), Scopes: cfg.Scopes,
+		},
+		prov: prov,
+		verifier: prov.Verifier(&oidc.Config{
+			ClientID:             cfg.ClientID,
+			SupportedSigningAlgs: []string{oidc.RS256, oidc.ES256},
+			Now:                  func() time.Time { return cfg.Sessions.Now() },
+		}),
+	}
+	l.lastErr = nil
+	return l.ep, nil
 }
 
 var _ GroupRefresher = (*OIDCLogin)(nil)
@@ -160,24 +206,10 @@ func NewOIDCLogin(ctx context.Context, cfg OIDCConfig) (*OIDCLogin, error) {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
-	// The provider keeps this client for JWKS fetches.
-	ctx = oidc.ClientContext(ctx, cfg.Client)
-	prov, err := oidc.NewProvider(ctx, cfg.Issuer)
-	if err != nil {
-		return nil, fmt.Errorf("auth: oidc discovery: %w", err)
-	}
-	l := &OIDCLogin{
-		cfg: cfg,
-		oauth: oauth2.Config{
-			ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret, RedirectURL: cfg.RedirectURL,
-			Endpoint: prov.Endpoint(), Scopes: cfg.Scopes,
-		},
-		prov: prov,
-		verifier: prov.Verifier(&oidc.Config{
-			ClientID:             cfg.ClientID,
-			SupportedSigningAlgs: []string{oidc.RS256, oidc.ES256},
-			Now:                  func() time.Time { return cfg.Sessions.Now() },
-		}),
+	l := &OIDCLogin{cfg: cfg}
+	// An unreachable IdP must not keep the gateway down: sign-in retries discovery on use.
+	if _, err := l.endpoints(); err != nil {
+		cfg.Logger.WarnContext(ctx, "oidc discovery failed; sign-in retries it on use", "provider", cfg.ID, "err", err)
 	}
 	if cfg.Sessions.Refreshers == nil {
 		cfg.Sessions.Refreshers = map[string]GroupRefresher{}
@@ -215,6 +247,12 @@ func (l *OIDCLogin) Login(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
+	ep, err := l.endpoints()
+	if err != nil {
+		l.cfg.Logger.WarnContext(r.Context(), "oidc login unavailable", "provider", l.cfg.ID, "err", err)
+		http.Error(w, "sign-in provider unavailable, try again shortly", http.StatusServiceUnavailable)
+		return
+	}
 	verifier := oauth2.GenerateVerifier()
 	flow := state + "." + nonce + "." + verifier + "." + l.cfg.ID
 	if rt := SafeReturnTo(r.URL.Query().Get("return_to")); rt != "/" {
@@ -233,7 +271,7 @@ func (l *OIDCLogin) Login(w http.ResponseWriter, r *http.Request) {
 			opts = append(opts, oauth2.SetAuthURLParam("hd", l.cfg.AllowedHostedDomains[0]))
 		}
 	}
-	http.Redirect(w, r, l.oauth.AuthCodeURL(state, opts...), http.StatusFound)
+	http.Redirect(w, r, ep.oauth.AuthCodeURL(state, opts...), http.StatusFound)
 }
 
 // flowProvider returns the provider id recorded in the flow cookie of r.
@@ -341,13 +379,17 @@ func (l *OIDCLogin) verifyCallback(r *http.Request, state, nonce, verifier strin
 	if q.Get("code") == "" {
 		return core.Principal{}, "", errors.New("auth: missing code")
 	}
+	ep, err := l.endpoints()
+	if err != nil {
+		return core.Principal{}, "", err
+	}
 	ctx := oidc.ClientContext(r.Context(), l.cfg.Client)
-	tok, err := l.oauth.Exchange(ctx, q.Get("code"), oauth2.VerifierOption(verifier))
+	tok, err := ep.oauth.Exchange(ctx, q.Get("code"), oauth2.VerifierOption(verifier))
 	if err != nil {
 		return core.Principal{}, "", classifyIdP(err, "code exchange")
 	}
 	rawID, _ := tok.Extra("id_token").(string)
-	idt, err := l.verifier.Verify(ctx, rawID)
+	idt, err := ep.verifier.Verify(ctx, rawID)
 	if err != nil {
 		return core.Principal{}, "", fmt.Errorf("auth: id token: %w", err)
 	}
@@ -487,15 +529,19 @@ func groupsFrom(claims map[string]any, claim string) []string {
 // from userinfo when the IdP returns none (or no groups claim). A 4xx from the IdP (except 408/429), a
 // subject change, a refused domain or no group left is ErrIdPRefused.
 func (l *OIDCLogin) Refresh(ctx context.Context, subject, refreshToken string) ([]string, string, error) {
+	ep, err := l.endpoints()
+	if err != nil {
+		return nil, "", err
+	}
 	ctx = oidc.ClientContext(ctx, l.cfg.Client)
-	tok, err := l.oauth.TokenSource(ctx, &oauth2.Token{RefreshToken: refreshToken}).Token()
+	tok, err := ep.oauth.TokenSource(ctx, &oauth2.Token{RefreshToken: refreshToken}).Token()
 	if err != nil {
 		return nil, "", classifyIdP(err, "token")
 	}
 	claims := map[string]any{}
 	sub := ""
 	if raw, _ := tok.Extra("id_token").(string); raw != "" {
-		idt, err := l.verifier.Verify(ctx, raw)
+		idt, err := ep.verifier.Verify(ctx, raw)
 		if err != nil {
 			return nil, "", fmt.Errorf("%w: id token: %w", ErrIdPRefused, err)
 		}
@@ -506,7 +552,7 @@ func (l *OIDCLogin) Refresh(ctx context.Context, subject, refreshToken string) (
 	}
 	_, hasGroups := claims[l.cfg.GroupsClaim]
 	if sub == "" || (l.cfg.GroupsClaim != "" && !hasGroups) {
-		ui, err := l.prov.UserInfo(ctx, oauth2.StaticTokenSource(tok))
+		ui, err := ep.prov.UserInfo(ctx, oauth2.StaticTokenSource(tok))
 		if err != nil {
 			return nil, "", classifyIdP(err, "userinfo")
 		}

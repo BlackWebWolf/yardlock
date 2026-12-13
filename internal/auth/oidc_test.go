@@ -401,3 +401,38 @@ func rsaKeyNoT() *rsa.PrivateKey {
 	})
 	return spareKey
 }
+
+func TestOIDCDiscoveryRetriedOnUse(t *testing.T) {
+	idp := newFakeIdP(t)
+	up := idp.srv.Config.Handler
+	idp.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "down", http.StatusBadGateway) })
+	sm, err := NewSessionManager(NewMemorySessionStore(), make([]byte, 32), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := NewOIDCLogin(t.Context(), OIDCConfig{
+		Issuer: idp.srv.URL, ClientID: oidcClientID, ClientSecret: oidcSecret,
+		RedirectURL: "https://yardlock.example/auth/callback", Sessions: sm,
+	})
+	if err != nil {
+		t.Fatalf("an unreachable IdP stopped startup: %v", err)
+	}
+	login := func() int {
+		w := httptest.NewRecorder()
+		l.Login(w, httptest.NewRequest(http.MethodGet, "https://yardlock.example/auth/login", nil))
+		return w.Code
+	}
+	if c := login(); c != http.StatusServiceUnavailable {
+		t.Fatalf("login with the IdP down = %d", c)
+	}
+	idp.srv.Config.Handler = up
+	if c := login(); c != http.StatusServiceUnavailable {
+		t.Fatalf("retried before discoveryRetryAfter: %d", c)
+	}
+	l.mu.Lock()
+	l.lastTry = time.Now().Add(-discoveryRetryAfter)
+	l.mu.Unlock()
+	if c := login(); c != http.StatusFound {
+		t.Fatalf("login once the IdP is up = %d", c)
+	}
+}
