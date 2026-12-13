@@ -1,0 +1,282 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $np := .Values.networkPolicy }}
+# Gateway: ingress only from the ingress controller (+ Prometheus on metrics); egress to DNS, Postgres, S3, upstream registries.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "yardlock.fullname" . }}-gateway
+  labels: {{- include "yardlock.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "yardlock.selector" (dict "ctx" . "component" "gateway") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {{- toYaml $np.ingressController.namespaceLabels | nindent 14 }}
+        {{- range $np.ingressController.cidrs }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
+      ports:
+        - {protocol: TCP, port: {{ .Values.config.listenPort }}}
+    - from:
+        - namespaceSelector:
+            matchLabels: {{- toYaml $np.prometheus.namespaceLabels | nindent 14 }}
+      ports:
+        - {protocol: TCP, port: {{ .Values.config.metricsPort }}}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {{- toYaml $np.dnsNamespaceLabels | nindent 14 }}
+          podSelector:
+            matchLabels: {{- toYaml $np.dnsPodLabels | nindent 14 }}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    {{- if $np.postgresCIDRs }}
+    - to:
+        {{- range $np.postgresCIDRs }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
+      ports:
+        - {protocol: TCP, port: {{ $np.postgresPort }}}
+    {{- end }}
+    {{- if $np.s3CIDRs }}
+    - to:
+        {{- range $np.s3CIDRs }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
+      ports:
+        - {protocol: TCP, port: 443}
+    {{- end }}
+    {{- if $np.upstreamRegistryCIDRs }}
+    - to:
+        {{- range $np.upstreamRegistryCIDRs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+            {{- if and (eq . "0.0.0.0/0") $np.upstreamRegistryExcept }}
+            except: {{- toYaml $np.upstreamRegistryExcept | nindent 14 }}
+            {{- end }}
+        {{- end }}
+      ports:
+        - {protocol: TCP, port: 443}
+    {{- end }}
+    {{- with $np.ingressController.egressPorts }}
+    - to:
+        - namespaceSelector:
+            matchLabels: {{- toYaml $np.ingressController.namespaceLabels | nindent 14 }}
+          {{- with $np.ingressController.podLabels }}
+          podSelector:
+            matchLabels: {{- toYaml . | nindent 14 }}
+          {{- end }}
+      ports:
+        {{- range . }}
+        - {protocol: TCP, port: {{ . }}}
+        {{- end }}
+    {{- end }}
+    {{- with include "yardlock.otlpEgress" . | trim }}{{ . | nindent 4 }}{{ end }}
+    {{- with $np.extraEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+---
+# Jobs worker: no ingress except Prometheus; egress to DNS, Postgres, S3, upstream registries and notification sinks.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "yardlock.fullname" . }}-jobs
+  labels: {{- include "yardlock.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "yardlock.selector" (dict "ctx" . "component" "jobs") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {{- toYaml $np.prometheus.namespaceLabels | nindent 14 }}
+      ports:
+        - {protocol: TCP, port: {{ .Values.config.metricsPort }}}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {{- toYaml $np.dnsNamespaceLabels | nindent 14 }}
+          podSelector:
+            matchLabels: {{- toYaml $np.dnsPodLabels | nindent 14 }}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    {{- if $np.postgresCIDRs }}
+    - to:
+        {{- range $np.postgresCIDRs }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
+      ports:
+        - {protocol: TCP, port: {{ $np.postgresPort }}}
+    {{- end }}
+    {{- if $np.upstreamRegistryCIDRs }}
+    - to:
+        {{- range $np.upstreamRegistryCIDRs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+            {{- if and (eq . "0.0.0.0/0") $np.upstreamRegistryExcept }}
+            except: {{- toYaml $np.upstreamRegistryExcept | nindent 14 }}
+            {{- end }}
+        {{- end }}
+      ports:
+        - {protocol: TCP, port: 443}
+    {{- end }}
+    {{- range $cidrs := list $np.s3CIDRs $np.notifyCIDRs }}
+    {{- if $cidrs }}
+    - to:
+        {{- range $cidrs }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
+      ports:
+        - {protocol: TCP, port: 443}
+    {{- end }}
+    {{- end }}
+    {{- with include "yardlock.otlpEgress" . | trim }}{{ . | nindent 4 }}{{ end }}
+    {{- with $np.extraEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+---
+# Worker: no ingress except Prometheus; egress only to DNS, Postgres, S3 and the vuln-DB mirror. No internet.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "yardlock.fullname" . }}-worker
+  labels: {{- include "yardlock.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "yardlock.selector" (dict "ctx" . "component" "worker") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {{- toYaml $np.prometheus.namespaceLabels | nindent 14 }}
+      ports:
+        - {protocol: TCP, port: {{ .Values.config.metricsPort }}}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {{- toYaml $np.dnsNamespaceLabels | nindent 14 }}
+          podSelector:
+            matchLabels: {{- toYaml $np.dnsPodLabels | nindent 14 }}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    {{- if $np.s3CIDRs }}
+    - to:
+        {{- range $np.s3CIDRs }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
+      ports:
+        - {protocol: TCP, port: 443}
+    {{- end }}
+    {{- if $np.postgresCIDRs }}
+    - to:
+        {{- range $np.postgresCIDRs }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
+      ports:
+        - {protocol: TCP, port: {{ $np.postgresPort }}}
+    {{- end }}
+    {{- if $np.vulnDbMirrorCIDRs }}
+    - to:
+        {{- range $np.vulnDbMirrorCIDRs }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
+      ports:
+        - {protocol: TCP, port: 443}
+    {{- end }}
+    {{- with include "yardlock.otlpEgress" . | trim }}{{ . | nindent 4 }}{{ end }}
+    {{- with $np.extraEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- if .Values.vulnDbUpdate.enabled }}
+---
+# Vuln-DB refresh: no ingress; egress to DNS and the upstream DB hosts only (no Postgres, no S3).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "yardlock.fullname" . }}-vuln-db-update
+  labels: {{- include "yardlock.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "yardlock.selector" (dict "ctx" . "component" "vuln-db-update") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {{- toYaml $np.dnsNamespaceLabels | nindent 14 }}
+          podSelector:
+            matchLabels: {{- toYaml $np.dnsPodLabels | nindent 14 }}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    {{- if $np.vulnDbUpdateCIDRs }}
+    - to:
+        {{- range $np.vulnDbUpdateCIDRs }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
+      ports:
+        - {protocol: TCP, port: 443}
+    {{- end }}
+{{- end }}
+{{- if .Values.testIdentityProvider.enabled }}
+---
+# Test IdP: ingress from the ingress controller only; no egress at all.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "yardlock.fullname" . }}-devidp
+  labels: {{- include "yardlock.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "yardlock.selector" (dict "ctx" . "component" "devidp") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {{- toYaml $np.ingressController.namespaceLabels | nindent 14 }}
+        {{- range $np.ingressController.cidrs }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
+      ports:
+        - {protocol: TCP, port: 9000}
+{{- end }}
+{{- if .Values.auditAnchor.enabled }}
+---
+# Audit anchor CronJob: no ingress; egress to DNS, Postgres and S3 only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "yardlock.fullname" . }}-audit-anchor
+  labels: {{- include "yardlock.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "yardlock.selector" (dict "ctx" . "component" "audit-anchor") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {{- toYaml $np.dnsNamespaceLabels | nindent 14 }}
+          podSelector:
+            matchLabels: {{- toYaml $np.dnsPodLabels | nindent 14 }}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    {{- range $cidrs := list (dict "c" $np.postgresCIDRs "p" $np.postgresPort) (dict "c" $np.s3CIDRs "p" 443) }}
+    {{- if $cidrs.c }}
+    - to:
+        {{- range $cidrs.c }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
+      ports:
+        - {protocol: TCP, port: {{ $cidrs.p }}}
+    {{- end }}
+    {{- end }}
+    {{- with $np.extraEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- end }}
+{{- end }}

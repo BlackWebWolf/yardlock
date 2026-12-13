@@ -1,0 +1,7 @@
+apiVersion: v2
+name: yardlock
+description: Yardlock approved-version package gateway (gateway + isolated scan worker)
+type: application
+version: 0.4.0
+appVersion: "0.4.0"   # release images are tagged v<appVersion>; bump both with every release (RELEASING.md)
+# No chart dependencies by design: nothing floats.

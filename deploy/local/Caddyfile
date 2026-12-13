@@ -1,0 +1,26 @@
+{
+	# Caddy's own internal CA signs both names; its root is exported to .state/ca.crt and never installed anywhere.
+	skip_install_trust
+	local_certs
+	auto_https disable_redirects
+	admin localhost:2019
+}
+
+{$YARDLOCK_CADDY_SITE} {
+	tls internal
+	handle_path /idp/* {
+		reverse_proxy devidp:9000
+	}
+	handle {
+		reverse_proxy gateway:8080
+	}
+}
+
+# Presigned blob downloads: the S3 endpoint must be reachable by clients under the same signed host.
+{$YARDLOCK_CADDY_S3_SITE} {
+	tls internal
+	request_body {
+		max_size 2GB
+	}
+	reverse_proxy seaweedfs:8333
+}

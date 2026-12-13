@@ -1,0 +1,2334 @@
+openapi: 3.1.0
+info:
+  title: Yardlock management API
+  version: 0.1.0
+  license:
+    name: Apache-2.0
+    identifier: Apache-2.0
+  description: |
+    Management API for packages, approval requests, feeds and audit. Format protocols
+    (npm, Terraform network mirror, Terraform module registry, OCI distribution, raw, GOPROXY) are served under /feeds/{feed}/{format}
+    and are not described here.
+servers:
+  - url: /api/v1
+security:
+  - bearer: []
+  - session: []
+tags:
+  - name: session
+  - name: packages
+  - name: requests
+  - name: approvals
+  - name: feeds
+  - name: audit
+  - name: stats
+  - name: reports
+    description: SBOM export, package usage and the changes report, for compliance.
+
+paths:
+  /me:
+    get:
+      tags: [session]
+      operationId: getMe
+      description: >-
+        The authenticated caller. 401 code unauthenticated when there is no session or token, or code
+        session_expired when the request's session cookie no longer resolves (expired, idle, revoked, or ended by
+        the group re-check); the cookie is then cleared.
+      responses:
+        '200':
+          description: Current principal
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        '401': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /me/sessions:
+    get:
+      tags: [session]
+      operationId: listMySessions
+      description: >-
+        The caller's active browser sessions, newest first. Only signed-in users have sessions (403 for tokens
+        and pipelines).
+      responses:
+        '200':
+          description: Active sessions
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessionList' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /me/sessions/revoke-all:
+    post:
+      tags: [session]
+      operationId: revokeMySessions
+      description: >-
+        Ends every session of the caller, including this one, and clears the cookie. Takes effect on the next
+        request of each session. Audited as session.revoke_all.
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      responses:
+        '204':
+          description: All sessions revoked
+          headers:
+            Set-Cookie: { schema: { type: string }, description: Expires yardlock_session }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /admin/sessions/revoke:
+    post:
+      tags: [session]
+      operationId: revokeSubjectSessions
+      description: >-
+        Ends every session of a subject (e.g. `oidc:<sub>`). Requires one of the groups in
+        YARDLOCK_ADMIN_GROUPS; 403 for everyone when none are configured. Audited as session.admin_revoke.
+        API tokens and pipeline credentials are unaffected.
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [subject]
+              additionalProperties: false
+              properties:
+                subject: { type: string, minLength: 1, maxLength: 512 }
+                reason: { type: string, maxLength: 512 }
+      responses:
+        '200':
+          description: Sessions ended
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revoked]
+                properties:
+                  revoked: { type: integer, minimum: 0 }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /me/tokens:
+    get:
+      tags: [session]
+      operationId: listMyTokens
+      description: >-
+        The caller's personal API tokens that are not revoked, expired ones included, newest first. Works with a
+        browser session or with one of the caller's own tokens (current marks that token). 403 for static tokens
+        and pipelines.
+      responses:
+        '200':
+          description: Tokens
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/APITokenList' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      tags: [session]
+      operationId: createMyToken
+      description: >-
+        Creates a personal API token (`ylk_` followed by 43 base62 characters). The secret is in this response only;
+        Yardlock stores its SHA-256. The token acts as the caller with the caller's groups at the time of each
+        request, never a copy taken now. Only a signed-in browser session may create tokens (403 for API tokens,
+        personal ones included, and pipelines). expires_in_days defaults to 90 (or the maximum when that is
+        shorter) and may not exceed YARDLOCK_API_TOKEN_MAX_TTL. 409 too_many_tokens when the caller already has
+        YARDLOCK_API_TOKEN_MAX_ACTIVE live tokens. Audited as token.create.
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              additionalProperties: false
+              properties:
+                name: { type: string, minLength: 1, maxLength: 100, description: "What the token is for, e.g. laptop npm." }
+                expires_in_days: { type: integer, minimum: 1 }
+      responses:
+        '201':
+          description: Token created; secret is shown once
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, secret]
+                properties:
+                  token: { $ref: '#/components/schemas/APIToken' }
+                  secret: { type: string, pattern: '^ylk_[0-9A-Za-z]{43}$' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /me/tokens/revoke:
+    post:
+      tags: [session]
+      operationId: revokeMyToken
+      description: >-
+        Revokes one of the caller's own tokens; it stops working at once. Works with a browser session or a
+        personal token (a token may revoke itself). 404 when the caller has no such unrevoked token. Audited as
+        token.revoke.
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/APITokenRevoke' }
+      responses:
+        '200':
+          description: Revoked token
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token]
+                properties:
+                  token: { $ref: '#/components/schemas/APIToken' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /admin/tokens:
+    get:
+      tags: [session]
+      operationId: listTokens
+      description: >-
+        Live personal API tokens (not revoked, not expired) of every user, or of one subject, newest first, at
+        most 500. Requires one of YARDLOCK_ADMIN_GROUPS and a browser session (403 otherwise).
+      parameters:
+        - { name: subject, in: query, schema: { type: string, maxLength: 512 } }
+      responses:
+        '200':
+          description: Tokens
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/APITokenList' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /admin/tokens/revoke:
+    post:
+      tags: [session]
+      operationId: revokeToken
+      description: >-
+        Revokes any user's personal API token. Requires one of YARDLOCK_ADMIN_GROUPS and a browser session. 404 when
+        there is no such unrevoked token. Audited as token.admin_revoke.
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/APITokenRevoke' }
+      responses:
+        '200':
+          description: Revoked token
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token]
+                properties:
+                  token: { $ref: '#/components/schemas/APIToken' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /admin/users:
+    get:
+      tags: [session]
+      operationId: listUsers
+      description: >-
+        Users seen at sign-in, users granted groups who have not signed in since, and unbound email
+        pre-assignments (pending), with their effective groups
+        and each group's source: idp (ID token / userinfo claim or Google Workspace), static (mapping file) or
+        assigned (this API). IdP and static groups are those of the last sign-in or re-check. Requires one of
+        YARDLOCK_ADMIN_GROUPS (403 otherwise).
+      parameters:
+        - { name: q, in: query, description: Substring of email or display name., schema: { type: string, maxLength: 256 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        '200':
+          description: Users
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminUserList' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /admin/users/events:
+    get:
+      tags: [session]
+      operationId: listUserEvents
+      description: >-
+        Group assignment and access-request audit events of one user, newest first, at most 100: those recorded
+        under the email and, when subject is given, under the identity. Admins only.
+      parameters:
+        - { name: provider, in: query, required: true, schema: { type: string } }
+        - { name: email, in: query, description: Required unless subject is given., schema: { type: string } }
+        - { name: subject, in: query, schema: { type: string, maxLength: 512 } }
+      responses:
+        '200':
+          description: Audit trail
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [events]
+                properties:
+                  events: { type: array, items: { $ref: '#/components/schemas/UserEvent' } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /admin/users/groups/set:
+    post:
+      tags: [session]
+      operationId: setGroups
+      description: >-
+        Sets the groups assigned here to one identity: groups is the complete desired set of assigned groups, and
+        every group not in it is removed, all in one transaction with one hash-chained audit event per added or
+        removed group (user.group_assign / user.group_remove; admin.granted / admin.revoked for admin groups),
+        all carrying the one reason. Groups from the IdP or the static file are not touched (and cannot be removed
+        here). Targets the given subject, else the one identity of this provider that signed in with this verified
+        email (409 ambiguous_email when several did), else the email pre-assignment that binds to the first
+        identity signing in with that verified email. Additions apply at the user's next sign-in or group
+        re-check (at most YARDLOCK_SESSION_GROUP_RECHECK); removals at once: the groups are dropped from the
+        user's live sessions and their re-check is forced. Only groups the configuration uses (member, feed
+        approver, revoker, CI, audit and admin groups; see AdminUserList.groups) may be added (400
+        group_not_assignable). Admins cannot change their own groups (409 self_assignment). Removing an admin
+        group fails with 409 last_admin when afterwards no identity of a configured provider would hold an admin
+        group from any source. Idempotent. Admins only.
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GroupSet' }
+      responses:
+        '200':
+          description: The user after the change and what changed
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GroupSetResult' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /admin/users/access-requests:
+    get:
+      tags: [session]
+      operationId: listAccessRequests
+      description: >-
+        Sign-ins refused because the user had no group (provider requires one), latest attempt first, at most
+        200; dismissed requests are not listed. At most 500 are kept: beyond that dismissed, then the oldest
+        requests are dropped. Nobody is notified. Admins only.
+      responses:
+        '200':
+          description: Waiting for access
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [requests]
+                properties:
+                  requests: { type: array, items: { $ref: '#/components/schemas/AccessRequest' } }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /admin/users/access-requests/grant:
+    post:
+      tags: [session]
+      operationId: grantAccess
+      description: >-
+        Assigns one or more groups to the identity (provider + subject) of an open access request and closes the
+        request, in one transaction; the user gets a session at their next sign-in. At least one group is
+        required. Same guardrails as set. One audit event per group (user.group_assign, or admin.granted for an
+        admin group) with data.access_request = true. 404 when no open request exists. Admins only.
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccessGrant' }
+      responses:
+        '200':
+          description: The user after the change and what changed
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GroupSetResult' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /admin/users/access-requests/dismiss:
+    post:
+      tags: [session]
+      operationId: dismissAccess
+      description: >-
+        Hides an open access request; later attempts by the same identity are counted but stay hidden. Audited
+        as user.access_dismiss. Admins only.
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccessDismiss' }
+      responses:
+        '204': { description: Dismissed }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /auth/providers:
+    servers: [ { url: / } ]
+    get:
+      tags: [session]
+      operationId: listAuthProviders
+      security: []
+      description: >-
+        The sign-in options for the login page, in configuration order. Unauthenticated; carries only id,
+        display name and kind (no issuer, client or domain). Empty when sign-in is not configured.
+      responses:
+        '200':
+          description: Providers
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [providers]
+                properties:
+                  providers: { type: array, items: { $ref: '#/components/schemas/AuthProvider' } }
+        default: { $ref: '#/components/responses/Error' }
+
+  /auth/login:
+    servers: [ { url: / } ]
+    get:
+      tags: [session]
+      operationId: login
+      security: []
+      description: >-
+        Starts the OIDC authorization-code flow (PKCE, state, nonce and the provider in a short-lived HttpOnly
+        cookie) and redirects to the provider. `return_to` is kept in that cookie and used after the callback.
+        Google providers ask for the scopes openid, email and profile with access_type=offline and prompt=consent
+        (refresh token) instead of offline_access.
+      parameters:
+        - name: provider
+          in: query
+          description: Provider id from /auth/providers; default `default`, else the first provider. Unknown = 400.
+          schema: { type: string, pattern: '^[a-z][a-z0-9-]{0,31}$' }
+        - name: return_to
+          in: query
+          description: >-
+            Same-origin relative path to land on after login. Must start with a single "/" and not "//"
+            or "/\", and contain no scheme or host; anything else is ignored and "/" is used.
+          schema: { type: string, pattern: '^/([^/\\]|$)', default: / }
+      responses:
+        '302':
+          description: Redirect to the IdP authorization endpoint
+          headers:
+            Location: { schema: { type: string } }
+        default: { $ref: '#/components/responses/Error' }
+
+  /auth/callback:
+    servers: [ { url: / } ]
+    get:
+      tags: [session]
+      operationId: loginCallback
+      security: []
+      description: >-
+        OIDC redirect URI of every provider. Verifies state, PKCE and nonce (and for Google the hosted domain unless
+        allow_any_account, and a verified email; allowed_emails when set), sets the session cookie and redirects to
+        return_to. A refused sign-in redirects to `/?login_error=<code>` with code login_failed,
+        domain_not_allowed, email_not_verified, no_groups (provider requires a group and the user has none: no
+        session; an access request is recorded and a short-lived cookie lets /auth/pending show the email),
+        rate_limited (too many callbacks from this client IP) or idp_unavailable; details are only logged.
+      parameters:
+        - { name: code, in: query, required: true, schema: { type: string } }
+        - { name: state, in: query, required: true, schema: { type: string } }
+      responses:
+        '302':
+          description: Logged in (redirect to the validated return_to, default "/") or refused (redirect to /?login_error=<code>)
+          headers:
+            Location: { schema: { type: string } }
+            Set-Cookie: { schema: { type: string }, description: yardlock_session (HttpOnly, Secure, SameSite=Lax) }
+        '401': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /auth/pending:
+    servers: [ { url: / } ]
+    get:
+      tags: [session]
+      operationId: pendingSignIn
+      security: []
+      description: >-
+        The verified email of the sign-in this browser just completed without any group, from a signed HttpOnly
+        cookie valid 10 minutes; 404 otherwise. Says nothing else (no groups, no request state).
+      responses:
+        '200':
+          description: Signed in without access
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [email]
+                properties:
+                  email: { type: string }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /auth/logout:
+    servers: [ { url: / } ]
+    post:
+      tags: [session]
+      operationId: logout
+      description: >-
+        Revokes the server-side session and clears the cookie. Cookie-authenticated, so it requires the
+        X-Yardlock-CSRF header (ADR 0008). Idempotent: succeeds without a session too.
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      responses:
+        '204':
+          description: Logged out
+          headers:
+            Set-Cookie: { schema: { type: string }, description: Expires yardlock_session }
+        '403': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /packages:
+    get:
+      tags: [packages]
+      operationId: searchPackages
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: format, in: query, schema: { $ref: '#/components/schemas/Format' } }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Matching packages
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Package' } }
+                  next_cursor: { type: string }
+        default: { $ref: '#/components/responses/Error' }
+
+  /packages/{format}/{name}:
+    get:
+      tags: [packages]
+      operationId: getPackage
+      parameters:
+        - { name: format, in: path, required: true, schema: { $ref: '#/components/schemas/Format' } }
+        - name: name
+          in: path
+          required: true
+          description: URL-encoded package name (e.g. hashicorp%2Faws, %40scope%2Fpkg).
+          schema: { type: string }
+      responses:
+        '200':
+          description: Package
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Package' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /packages/{format}/{name}/usage:
+    get:
+      tags: [packages, reports]
+      operationId: packageUsage
+      description: |
+        Where the package is used: served pulls grouped by version, feed and client (a GitLab project for CI
+        job tokens, the owner for API tokens), newest first. Anonymous pulls are counted with a null client.
+        Any signed-in user.
+      parameters:
+        - { name: format, in: path, required: true, schema: { $ref: '#/components/schemas/Format' } }
+        - { name: name, in: path, required: true, description: URL-encoded package name., schema: { type: string } }
+        - name: version
+          in: query
+          description: Exact versions to include (for oci also a tag); repeatable. Default every version.
+          schema: { type: array, items: { type: string } }
+          style: form
+          explode: true
+        - name: range
+          in: query
+          description: A semver constraint such as "<4.17.21"; versions that are not semver are left out.
+          schema: { type: string }
+        - { name: feed, in: query, schema: { type: string } }
+        - name: since
+          in: query
+          description: A duration back from now (90d, 12h, 2w), a date or an RFC 3339 time. Default 90d.
+          schema: { type: string }
+      responses:
+        '200':
+          description: Usage rows
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [format, name, since, clients, items]
+                properties:
+                  format: { $ref: '#/components/schemas/Format' }
+                  name: { type: string }
+                  since: { type: string, format: date-time }
+                  clients: { type: integer, description: 'Distinct clients in items; anonymous counts as one.' }
+                  items: { type: array, items: { $ref: '#/components/schemas/UsageRow' } }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /packages/{format}/{name}/versions:
+    get:
+      tags: [packages]
+      operationId: listPackageVersions
+      parameters:
+        - { name: format, in: path, required: true, schema: { $ref: '#/components/schemas/Format' } }
+        - name: name
+          in: path
+          required: true
+          description: URL-encoded package name (e.g. hashicorp%2Faws, %40scope%2Fpkg).
+          schema: { type: string }
+        - name: state
+          in: query
+          schema: { type: array, items: { $ref: '#/components/schemas/VersionState' } }
+          style: form
+          explode: false
+        - { name: feed, in: query, description: Only versions active in this feed., schema: { type: string } }
+        - name: include_children
+          in: query
+          description: >-
+            Also list OCI manifests that are platform children of an index (Version.parent_id set). By
+            default a child is listed only when it was requested itself.
+          schema: { type: boolean, default: false }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Versions with per-feed approvals, latest scan summary and the caller's actions
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Version' } }
+                  next_cursor: { type: string }
+              examples:
+                ociIndex:
+                  summary: An approved multi-platform image requested by tag, seen by a staging approver
+                  value:
+                    items:
+                      - id: 1
+                        format: oci
+                        package: docker.io/library/ruby
+                        version: sha256:5255b2f4d790efdcce180b914e57583e071992381f4ce18d521dab7ce1bd27db
+                        display_version: 4.1.0-preview2-slim-trixie
+                        tags: [4.1.0-preview2-slim-trixie]
+                        aliases: [4.1.0-preview2-slim-trixie]
+                        digest: sha256:5255b2f4d790efdcce180b914e57583e071992381f4ce18d521dab7ce1bd27db
+                        size: 9124
+                        state: approved
+                        state_changed_at: '2026-12-09T09:32:46Z'
+                        expires_at: '2027-01-08T09:32:46Z'
+                        upstream_published_at: null
+                        published_at: '2026-11-27T18:04:11Z'
+                        published_at_source: image_config
+                        parent_id: null
+                        platforms:
+                          - { os: linux, arch: amd64, digest: 'sha256:1e05173d30ed7a3c6a1b5f0f8d6c1c8e1b4b7f5a0b8f0e6d2c9a7b3e5f1d2c4a', version_id: 3 }
+                          - { os: linux, arch: arm64, variant: v8, digest: 'sha256:0bada7b20ab16f2e4d6c8a0b2d4f6e8a0c2e4f6a8b0d2f4e6a8c0e2a4c6e8a0b', version_id: 4 }
+                        feeds: [ { feed: sandbox, approved_at: '2026-12-09T09:32:46Z', promoted_from: null, revoked_at: null, active: true } ]
+                        last_pulled: null
+                        scan: { scanner: combined, status: pass, summary: integrity=pass, findings: 0, max_severity: unknown, finished_at: '2026-12-09T09:32:45Z' }
+                        actions: { promote_to: [staging], request_for: [staging, prod] }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /packages/{format}/{name}/versions/resolve:
+    get:
+      tags: [packages]
+      operationId: resolvePackageVersion
+      summary: What a request for this version into these feeds would run into
+      description: >-
+        Read-only preflight for the request form. Resolves `version` (exact version, OCI digest or OCI tag)
+        against the catalog only: a version the catalog does not hold yet is `known: false` and every feed
+        `unknown` (a request would fetch and scan it first); nothing is fetched from upstream. For a known
+        version each requested feed reports approved (servable now), pending (an open request already holds it
+        for that feed; `request_id`), rejected or expired (a new request may be filed), revoked (terminal,
+        ADR 0004; `revocation` says when, who and why) or requestable. `can_request` is false only when
+        POST /requests would refuse the version (revoked). Same access as reading the package.
+      parameters:
+        - { name: format, in: path, required: true, schema: { $ref: '#/components/schemas/Format' } }
+        - name: name
+          in: path
+          required: true
+          description: URL-encoded package name (e.g. hashicorp%2Faws, docker.io%2Flibrary%2Fnode).
+          schema: { type: string }
+        - { name: version, in: query, required: true, schema: { type: string, minLength: 1 }, description: 'Version, OCI digest or OCI tag.' }
+        - name: feed
+          in: query
+          description: Target feeds to report on, repeated or comma-separated; none = version-level answer only.
+          schema: { type: array, items: { type: string } }
+          style: form
+          explode: true
+      responses:
+        '200':
+          description: The outcome per requested feed
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VersionPreflight' }
+              examples:
+                revokedByTag:
+                  summary: A tag that resolves to a revoked digest
+                  value:
+                    format: oci
+                    package: docker.io/library/node
+                    version: '14'
+                    known: true
+                    resolved: { id: 50, version: 'sha256:5255b2f4d790efdcce180b914e57583e071992381f4ce18d521dab7ce1bd27db', digest: 'sha256:5255b2f4d790efdcce180b914e57583e071992381f4ce18d521dab7ce1bd27db', display_version: '14', state: revoked, expires_at: null }
+                    revocation: { revoked_at: '2026-12-09T10:00:00Z', revoked_by: 'oidc:dana', reason: out of date }
+                    feeds: [ { feed: sandbox, state: revoked, request_id: null } ]
+                    can_request: false
+        '400': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /requests:
+    get:
+      tags: [requests]
+      operationId: listRequests
+      parameters:
+        - { name: requester, in: query, description: 'Subject; "me" for the caller.', schema: { type: string } }
+        - { name: feed, in: query, description: 'Only requests that target this feed (404 if the feed does not exist).', schema: { type: string } }
+        - name: status
+          in: query
+          schema: { type: array, items: { $ref: '#/components/schemas/RequestStatus' } }
+          style: form
+          explode: false
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Requests, newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Request' } }
+                  next_cursor: { type: string }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      tags: [requests]
+      operationId: createRequest
+      description: >-
+        Request approval of one version or a batch into one or more feeds. To request one exact version
+        from the package page (Version.actions.request_for), send its `version` (the digest for OCI) as
+        the single item. kind break_glass needs a
+        non-empty reason and is flagged in audit (request.break_glass) and notifications; it still needs an
+        approver other than the requester. A pipeline from an unprotected ref may file normal requests
+        anywhere, but not seed or break_glass requests targeting a feed with require_protected_ref
+        (403 code protected_ref_required). A version that is revoked, named by digest or by a tag that
+        resolves to it, is never requested again (ADR 0004): the whole request is refused with 409 code
+        version_revoked, and `refused_items` lists every refused item with who revoked it, when and why.
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateRequest' }
+            examples:
+              exactVersion:
+                summary: Request the version shown on the package page into a feed from request_for
+                value:
+                  items: [ { format: oci, package: docker.io/library/ruby, version: 'sha256:5255b2f4d790efdcce180b914e57583e071992381f4ce18d521dab7ce1bd27db' } ]
+                  feeds: [prod]
+                  reason: Needed for the billing worker base image
+      responses:
+        '201':
+          description: Created; scans are enqueued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Request' }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409':
+          description: A version in the request is revoked (code version_revoked); nothing was created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /requests/parse:
+    post:
+      tags: [requests]
+      operationId: parseLockfile
+      description: >-
+        Parses a dependency manifest (package-lock.json, npm-shrinkwrap.json, .terraform.lock.hcl, Chart.lock,
+        go.sum, go.mod, yardlock-tools.yaml, Dockerfile or image YAML) with the same parser as the CLI and returns the
+        distinct items and parser warnings. Nothing is created; submit the items with createRequest
+        (at most 500 per request). The file is at most 5 MiB (413 above). Send multipart/form-data with a
+        `file` part (its filename selects the format), or the raw bytes with `filename` in the query.
+      parameters:
+        - { name: filename, in: query, description: 'Required for a raw body; fallback for a multipart file part without a filename.', schema: { type: string } }
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        '200':
+          description: Parsed items
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ParseResult' }
+        '400': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /requests/{id}:
+    parameters:
+      - $ref: '#/components/parameters/RequestID'
+    get:
+      tags: [requests]
+      operationId: getRequest
+      responses:
+        '200':
+          description: Request with items, scans, decisions and comments
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RequestDetail' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /requests/{id}/decision:
+    parameters:
+      - $ref: '#/components/parameters/RequestID'
+    post:
+      tags: [requests]
+      operationId: decideRequest
+      description: >-
+        Approve or reject items. The requester cannot decide their own request (403, code self_approval), nor can the
+        origin requesters (who asked for the version upstream, or triggered the pipeline that asked); pipelines never
+        decide (403). Approving a chain step approves the version into that feed only and files the next step.
+        Approving a version no check has reported on since it was requested (for example after a scan timeout) is
+        refused with 409 scans_missing unless override_scans is set; the override is recorded in the audit event.
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DecideRequest' }
+      responses:
+        '200':
+          description: Decisions recorded
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RequestDetail' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /requests/{id}/comments:
+    parameters:
+      - $ref: '#/components/parameters/RequestID'
+    post:
+      tags: [requests]
+      operationId: addComment
+      parameters:
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties:
+                body: { type: string, minLength: 1, maxLength: 10000 }
+      responses:
+        '201':
+          description: Comment added
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Comment' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /versions/{id}/scans:
+    get:
+      tags: [packages]
+      operationId: listVersionScans
+      description: >-
+        Every scan run of the version, newest first, with verdict signature verification (F01), finding
+        counts by severity and the first `findings_limit` findings, most severe first. Page the rest of a
+        run's findings with listScanFindings. Any authenticated principal may read it.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+        - name: findings_limit
+          in: query
+          description: Findings included per run.
+          schema: { type: integer, minimum: 0, maximum: 500, default: 100 }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Scan runs
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/ScanRun' } }
+                  next_cursor: { type: string }
+              examples:
+                runs:
+                  value:
+                    items:
+                      - id: 42
+                        version_id: 1
+                        scanner: combined
+                        status: warn
+                        summary: integrity=pass trivy=warn
+                        digest: sha256:5255b2f4d790efdcce180b914e57583e071992381f4ce18d521dab7ce1bd27db
+                        started_at: '2026-12-09T09:31:02Z'
+                        finished_at: '2026-12-09T09:32:45Z'
+                        key_id: 'ed25519:3f2a9c0d1e4b5a67'
+                        signed_at: '2026-12-09T09:32:45Z'
+                        signature_valid: true
+                        max_severity: high
+                        severity_counts: { critical: 0, high: 1, medium: 2, low: 0, info: 0, unknown: 0 }
+                        findings_total: 3
+                        error: null
+                        findings:
+                          - { id: CVE-2026-1234, severity: high, title: heap overflow in inflate, package: zlib1g, installed_version: 1:1.3.dfsg-3.1, fixed_version: 1:1.3.dfsg-3.2, url: 'https://avd.aquasec.com/nvd/cve-2026-1234' }
+                      - id: 17
+                        version_id: 1
+                        scanner: combined
+                        status: error
+                        summary: 'trivy: open …/db.tar.gz: no such file or directory'
+                        digest: sha256:5255b2f4d790efdcce180b914e57583e071992381f4ce18d521dab7ce1bd27db
+                        started_at: '2026-12-09T08:00:00Z'
+                        finished_at: '2026-12-09T08:00:03Z'
+                        key_id: 'ed25519:3f2a9c0d1e4b5a67'
+                        signed_at: '2026-12-09T08:00:03Z'
+                        signature_valid: true
+                        max_severity: unknown
+                        severity_counts: { critical: 0, high: 0, medium: 0, low: 0, info: 0, unknown: 0 }
+                        findings_total: 0
+                        error: 'trivy: open …/db.tar.gz: no such file or directory'
+                        findings: []
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /versions/{id}/scans/{scan}/findings:
+    get:
+      tags: [packages]
+      operationId: listScanFindings
+      description: >-
+        Findings of one scan run of the version, most severe first; 404 when the run belongs to another
+        version. The cursor is the run's findings_next_cursor or a previous next_cursor.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+        - { name: scan, in: path, required: true, description: ScanRun.id, schema: { type: integer, format: int64 } }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Findings
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/ScanFinding' } }
+                  next_cursor: { type: string }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /versions/{id}/revoke:
+    post:
+      tags: [packages]
+      operationId: revokeVersion
+      description: >-
+        Revoke an approved version in all feeds (e.g. after an advisory). Terminal. Allowed for approvers
+        of every feed the version is active in, and for members of the revoker groups
+        (YARDLOCK_REVOKER_GROUPS, Me.revoker) in any feed; revoker membership grants no approval rights.
+        Pipelines cannot revoke.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 1 }
+      responses:
+        '200':
+          description: Revoked
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Version' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /versions/{id}/monitor:
+    get:
+      tags: [packages]
+      operationId: getVersionMonitor
+      description: >-
+        What re-scans found on the version after its approval, per feed (only findings no verdict at or before the
+        approval there reported), the revocations still pending with their deadline, and the findings approvers
+        accepted. Each feed's `monitor` setting decides the actions. Any authenticated principal may read it.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        '200':
+          description: Monitor state
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VersionMonitor' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /versions/{id}/accepted-findings:
+    post:
+      tags: [packages]
+      operationId: acceptFinding
+      description: >-
+        Accept the risk of one finding (advisory or rule id) of an approved version in one feed: the monitor no
+        longer notifies or revokes for it there, and a pending revocation for it is cancelled. Audited as
+        `finding.accept`. Approvers of the feed only; pipelines cannot accept. 409 already_exists when it is
+        already accepted, 409 not_approved when the version is not approved.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [feed, finding, reason]
+              properties:
+                feed: { type: string }
+                finding: { type: string, minLength: 1, maxLength: 200 }
+                reason: { type: string, minLength: 1 }
+      responses:
+        '201':
+          description: Accepted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AcceptedFinding' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /versions/{id}/promote:
+    post:
+      tags: [packages]
+      operationId: promoteVersion
+      description: >-
+        Promote an approved version into `feed` from that feed's `promotes_from` feed, where it must
+        hold an active approval. No new scan; the target feed's release-age gate and policy are
+        re-checked over the version's verified verdicts. When they auto-approve, the promotion is a
+        Decision of kind `promotion` (200) and the global expiry becomes the target feed's default,
+        capped by the expires_at of the requests that approved the version. Otherwise (review, hold
+        or reject) nothing is approved: the version becomes a pending item of a new request in the
+        target feed, filed by the caller, and the request is returned (202); an open one is reused.
+        409 code not_approved if the source approval is missing. Promotion does not wait for the
+        version's blobs to be copied to the approved zone; serving in every feed does. A pending chain step of the
+        version in the target feed is the review request reused, and a promotion settles it (its request advances to
+        the next feed). Pipelines cannot promote (403): CI only asks.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [feed]
+              properties:
+                feed: { type: string, description: Target feed; must have promotes_from set. }
+                reason: { type: string, maxLength: 4000 }
+      responses:
+        '200':
+          description: Promoted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Decision' }
+        '202':
+          description: Target-feed policy or release-age gate did not approve; sent to review as a request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RequestDetail' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /approvals/queue:
+    get:
+      tags: [approvals]
+      operationId: approvalQueue
+      description: >-
+        Undecided items of requests in needs_review that the caller may decide (Me.approver_feeds): a chain step
+        in one of those feeds, or an item of an older request whose every target feed is among them; oldest item
+        first. The caller's own requests, and those whose pipeline the caller triggered (verified email), are never
+        listed. Callers who approve no feed, and pipelines, get an empty list.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Queue
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/QueueItem' } }
+                  next_cursor: { type: string }
+        '400': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /approvals/promotable:
+    get:
+      tags: [approvals]
+      operationId: promotableVersions
+      description: >-
+        Approved, unexpired versions that hold an active approval in the `promotes_from` feed of `feed`
+        and none in `feed` itself, longest in the source feed first. 403 unless the caller approves `feed`;
+        400 if `feed` has no promotes_from.
+      parameters:
+        - { name: feed, in: query, required: true, description: Target feed., schema: { type: string } }
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Promotable versions
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/PromotableVersion' } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /feeds:
+    get:
+      tags: [feeds]
+      operationId: listFeeds
+      responses:
+        '200':
+          description: All feeds
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Feed' } }
+        default: { $ref: '#/components/responses/Error' }
+
+  /feeds/{feed}:
+    get:
+      tags: [feeds]
+      operationId: getFeed
+      parameters:
+        - { name: feed, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Feed
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Feed' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /feeds/{feed}/sbom:
+    get:
+      tags: [feeds, reports]
+      operationId: feedSBOM
+      description: |
+        The feed's inventory as a CycloneDX 1.6 JSON document: one component per version that may be used from
+        the feed now (approved there, not revoked, not expired), with its purl, pinned digest and the evidence of
+        its approval as `yardlock:*` properties. Any signed-in user.
+      parameters:
+        - { name: feed, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: CycloneDX 1.6 document
+          content:
+            application/vnd.cyclonedx+json:
+              schema:
+                type: object
+                required: [bomFormat, specVersion, serialNumber, version, metadata, components]
+                properties:
+                  bomFormat: { type: string, enum: [CycloneDX] }
+                  specVersion: { type: string }
+                  serialNumber: { type: string }
+                  version: { type: integer }
+                  metadata: { type: object }
+                  components: { type: array, items: { type: object } }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /feeds/{feed}/changes:
+    get:
+      tags: [feeds, reports]
+      operationId: feedChanges
+      description: |
+        What was approved, promoted, rejected, revoked or expired in the feed during [since, until), oldest
+        first. `format=csv` returns the same rows as CSV for spreadsheets. Any signed-in user.
+      parameters:
+        - { name: feed, in: path, required: true, schema: { type: string } }
+        - name: since
+          in: query
+          description: A duration back from now (30d, 12h, 2w), a date or an RFC 3339 time. Default 30d.
+          schema: { type: string }
+        - name: until
+          in: query
+          description: Same forms as since. Default now.
+          schema: { type: string }
+        - { name: format, in: query, schema: { type: string, enum: [json, csv] } }
+      responses:
+        '200':
+          description: Changes in the period
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [feed, since, until, items]
+                properties:
+                  feed: { type: string }
+                  since: { type: string, format: date-time }
+                  until: { type: string, format: date-time }
+                  items: { type: array, items: { $ref: '#/components/schemas/FeedChange' } }
+            text/csv:
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /audit/export:
+    get:
+      tags: [audit]
+      operationId: exportAudit
+      description: Stream audit events as JSON lines, with hashes for offline chain verification.
+      parameters:
+        - { name: from_seq, in: query, schema: { type: integer, format: int64, minimum: 1 } }
+        - { name: to_seq, in: query, schema: { type: integer, format: int64, minimum: 1 } }
+      responses:
+        '200':
+          description: One AuditEvent per line
+          content:
+            application/x-ndjson:
+              schema: { $ref: '#/components/schemas/AuditEvent' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /audit/verify:
+    get:
+      tags: [audit]
+      operationId: verifyAudit
+      responses:
+        '200':
+          description: Chain verification result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, head_seq]
+                properties:
+                  ok: { type: boolean }
+                  head_seq: { type: integer, format: int64 }
+                  head_hash: { type: string, description: hex }
+                  first_bad_seq: { type: integer, format: int64 }
+        default: { $ref: '#/components/responses/Error' }
+
+  /audit/events:
+    get:
+      tags: [audit]
+      operationId: listAuditEvents
+      description: |
+        Audit events newest first, filtered; same group restriction as /audit/export. With `format=csv` every
+        matching event is returned as CSV, oldest first (limit and cursor are ignored), with columns seq, at,
+        actor, action, subject, data (JSON), prev_hash and hash, for evidence packs.
+      parameters:
+        - { name: type, in: query, description: 'Action, e.g. request.break_glass.', schema: { type: string } }
+        - { name: actor, in: query, description: Principal subject., schema: { type: string } }
+        - { name: version_id, in: query, description: Events whose subject is this version., schema: { type: integer, format: int64, minimum: 1 } }
+        - { name: request_id, in: query, description: Events whose subject is this request., schema: { type: integer, format: int64, minimum: 1 } }
+        - { name: from, in: query, description: Inclusive lower bound on at., schema: { type: string, format: date-time } }
+        - { name: to, in: query, description: Exclusive upper bound on at., schema: { type: string, format: date-time } }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - { name: format, in: query, schema: { type: string, enum: [json, csv] } }
+      responses:
+        '200':
+          description: Matching events
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/AuditEvent' } }
+                  next_cursor: { type: string }
+            text/csv:
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /stats/blocked:
+    get:
+      tags: [stats]
+      operationId: blockedStats
+      description: Most-blocked package versions ("not approved" responses from format adapters), most first.
+      parameters:
+        - { name: feed, in: query, schema: { type: string } }
+        - { name: since, in: query, schema: { type: string, format: date-time } }
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Aggregated blocked fetches
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/BlockedStat' } }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /stats/expiring:
+    get:
+      tags: [stats]
+      operationId: expiringStats
+      description: Approved versions whose global expiry falls within `within` from now, soonest first.
+      parameters:
+        - name: within
+          in: query
+          description: '"<n>d" or a Go duration such as "36h"; default 14d, at most 3650d.'
+          schema: { type: string, default: 14d }
+        - { name: feed, in: query, description: Only versions active in this feed., schema: { type: string } }
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Expiring versions
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Version' } }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /stats/scans:
+    get:
+      tags: [stats]
+      operationId: scanStats
+      description: Recent scan runs across all packages, newest first.
+      parameters:
+        - name: status
+          in: query
+          schema: { type: array, items: { type: string, enum: [pass, warn, fail, error] } }
+          style: form
+          explode: false
+        - { name: since, in: query, description: Lower bound on finished_at., schema: { type: string, format: date-time } }
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Scan runs
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/ScanRunSummary' } }
+        '400': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      description: OIDC access token, GitLab CI job JWT, or static API token.
+    session:
+      type: apiKey
+      in: cookie
+      name: yardlock_session
+      description: >-
+        Browser session set by /auth/callback; the cookie is an opaque signed id of a server-side session
+        (ADR 0008, F20). Every state-changing request (POST/PUT/PATCH/DELETE)
+        authenticated by this cookie must carry the X-Yardlock-CSRF header, else 403 code forbidden (ADR 0008).
+
+  parameters:
+    CSRF:
+      name: X-Yardlock-CSRF
+      in: header
+      description: Required on cookie-authenticated state-changing requests (ADR 0008); any non-empty value, the UI sends "1".
+      schema: { type: string, minLength: 1 }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 500, default: 50 }
+    Cursor:
+      name: cursor
+      in: query
+      schema: { type: string }
+    RequestID:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer, format: int64 }
+
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
+  schemas:
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          description: Stable machine code mapped from core sentinel errors.
+          enum: [not_found, already_exists, invalid, invalid_transition, not_approved,
+                 digest_mismatch, self_approval, unauthenticated, forbidden, protected_ref_required,
+                 conflict, upstream, internal, unavailable, version_revoked, session_expired, self_assignment,
+                 group_not_assignable, ambiguous_email, last_admin, scans_missing, held, step_not_open, too_many_tokens]
+        message: { type: string }
+        request_id:
+          type: string
+          description: Correlates with the server log entry for this error.
+        refused_items:
+          type: array
+          description: Present with code version_revoked, one entry per refused request item.
+          items:
+            type: object
+            required: [index, format, package, version, message]
+            properties:
+              index: { type: integer, description: Position in the submitted items. }
+              format: { $ref: '#/components/schemas/Format' }
+              package: { type: string }
+              version: { type: string }
+              message: { type: string, description: 'Names the package and version, when, who and the revoke reason.' }
+
+    Format:
+      type: string
+      enum: [terraform, npm, oci, raw, go, terraform-module, helm]
+    VersionState:
+      type: string
+      enum: [discovered, requested, quarantined, needs_review, approved, rejected, expired, revoked]
+    RequestStatus:
+      type: string
+      description: Lifecycle only; `decided` says nothing about approval. See Request.outcome_summary.
+      enum: [open, scanning, needs_review, decided, cancelled]
+    OutcomeKind:
+      type: string
+      enum: [auto_approve, needs_review, reject, hold]
+    Severity:
+      type: string
+      enum: [unknown, info, low, medium, high, critical]
+
+    Principal:
+      type: object
+      required: [subject, kind]
+      properties:
+        subject: { type: string }
+        display: { type: string }
+        kind: { type: string, enum: [user, pipeline, token, system] }
+
+    Me:
+      type: object
+      required: [subject, kind, groups, approver_feeds, revoker]
+      properties:
+        subject: { type: string }
+        display: { type: string }
+        kind: { type: string, enum: [user, pipeline, token, system] }
+        groups: { type: array, items: { type: string }, description: IdP groups / roles of the caller. }
+        approver_feeds:
+          type: array
+          items: { type: string }
+          description: Feeds whose approver_groups intersect groups; the caller may approve or promote into these.
+        revoker: { type: boolean, description: "Member of a revoker group: may revoke in any feed (never approve). Always false for pipelines." }
+        admin: { type: boolean, description: "Signed-in member of YARDLOCK_ADMIN_GROUPS: may manage users and group assignments. False through a personal API token: admin endpoints need a browser session." }
+
+    AuthProvider:
+      type: object
+      required: [id, name, kind]
+      properties:
+        id: { type: string }
+        name: { type: string, description: Display name for the sign-in button. }
+        kind: { type: string, enum: [oidc, google] }
+
+    GroupSet:
+      type: object
+      required: [provider, email, groups, reason]
+      additionalProperties: false
+      properties:
+        provider: { type: string, description: Provider id (see /auth/providers). }
+        email: { type: string, maxLength: 320, description: "The user's email at that provider (case-insensitive); may be empty when subject is given." }
+        subject: { type: string, maxLength: 512, description: The identity to change; see the operation for how an email alone resolves. }
+        groups:
+          type: array
+          maxItems: 64
+          uniqueItems: true
+          description: The complete desired set of assigned groups; empty removes every assigned group.
+          items: { type: string, minLength: 1, maxLength: 256 }
+        reason: { type: string, minLength: 1, maxLength: 512, description: One reason for the whole change. }
+
+    GroupSetResult:
+      type: object
+      required: [user, added, removed]
+      properties:
+        user: { $ref: '#/components/schemas/AdminUser' }
+        added: { type: array, items: { type: string }, description: Groups this change assigned. }
+        removed: { type: array, items: { type: string }, description: Groups this change removed. }
+
+    GroupInfo:
+      type: object
+      required: [name, grants, admin]
+      properties:
+        name: { type: string }
+        grants:
+          type: array
+          items: { type: string }
+          description: What membership grants, one short phrase per role the configuration gives the group.
+        admin: { type: boolean, description: "One of YARDLOCK_ADMIN_GROUPS: members may grant any group, admin included." }
+
+    AdminUserGroup:
+      type: object
+      required: [name, sources]
+      properties:
+        name: { type: string }
+        sources: { type: array, items: { type: string, enum: [idp, static, assigned] } }
+        assigned_by: { type: string, description: Present when assigned. }
+        assigned_at: { type: string, format: date-time }
+        reason: { type: string }
+
+    AdminUser:
+      type: object
+      required: [provider, email, email_verified, pending, groups]
+      properties:
+        provider: { type: string }
+        email: { type: string }
+        subject: { type: string, description: Absent when pending. }
+        display: { type: string }
+        email_verified: { type: boolean, description: Static groups and email pre-assignments apply only to verified emails. }
+        pending: { type: boolean, description: "Has not signed in since being granted groups (subject set) or an unbound email pre-assignment (no subject)." }
+        last_seen_at: { type: string, format: date-time, description: Last sign-in or group re-check. }
+        groups: { type: array, items: { $ref: '#/components/schemas/AdminUserGroup' } }
+
+    AdminUserList:
+      type: object
+      required: [users, groups, providers]
+      properties:
+        users: { type: array, items: { $ref: '#/components/schemas/AdminUser' } }
+        groups:
+          type: array
+          description: The assignable groups, sorted by name.
+          items: { $ref: '#/components/schemas/GroupInfo' }
+        providers: { type: array, items: { $ref: '#/components/schemas/AuthProvider' } }
+
+    AccessRequest:
+      type: object
+      required: [provider, subject, first_attempt_at, last_attempt_at, attempts]
+      properties:
+        provider: { type: string }
+        subject: { type: string }
+        email: { type: string, description: Verified email; absent when the provider did not verify one. }
+        display: { type: string }
+        first_attempt_at: { type: string, format: date-time }
+        last_attempt_at: { type: string, format: date-time }
+        attempts: { type: integer, minimum: 1 }
+
+    AccessGrant:
+      type: object
+      required: [provider, subject, groups, reason]
+      additionalProperties: false
+      properties:
+        provider: { type: string }
+        subject: { type: string, minLength: 1, maxLength: 512 }
+        groups:
+          type: array
+          minItems: 1
+          maxItems: 64
+          uniqueItems: true
+          items: { type: string, minLength: 1, maxLength: 256 }
+        reason: { type: string, minLength: 1, maxLength: 512 }
+
+    AccessDismiss:
+      type: object
+      required: [provider, subject]
+      additionalProperties: false
+      properties:
+        provider: { type: string }
+        subject: { type: string, minLength: 1, maxLength: 512 }
+        reason: { type: string, maxLength: 512 }
+
+    APIToken:
+      type: object
+      required: [id, name, prefix, subject, created_at, expires_at, current]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        prefix: { type: string, description: "The first characters of the token (ylk_ plus 6), to tell tokens apart." }
+        subject: { type: string, description: The owner. }
+        display: { type: string }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        last_used_at: { type: string, format: date-time, description: Updated at most once a minute. }
+        revoked_at: { type: string, format: date-time }
+        current: { type: boolean, description: This request authenticated with this token. }
+
+    APITokenList:
+      type: object
+      required: [tokens]
+      properties:
+        tokens: { type: array, items: { $ref: '#/components/schemas/APIToken' } }
+
+    APITokenRevoke:
+      type: object
+      required: [id]
+      additionalProperties: false
+      properties:
+        id: { type: integer, format: int64, minimum: 1 }
+        reason: { type: string, maxLength: 512 }
+
+    UserEvent:
+      type: object
+      required: [seq, at, actor, action, data]
+      properties:
+        seq: { type: integer, format: int64 }
+        at: { type: string, format: date-time }
+        actor: { type: string }
+        action: { type: string, enum: [user.group_assign, user.group_remove, admin.granted, admin.revoked, user.access_dismiss] }
+        subject: { type: string }
+        data: { type: object, additionalProperties: true }
+
+    SessionList:
+      type: object
+      required: [sessions]
+      properties:
+        sessions:
+          type: array
+          items:
+            type: object
+            required: [created_at, last_seen_at, expires_at, user_agent, current]
+            properties:
+              created_at: { type: string, format: date-time }
+              last_seen_at: { type: string, format: date-time }
+              expires_at: { type: string, format: date-time, description: Absolute end of the session. }
+              user_agent: { type: string }
+              current: { type: boolean, description: This request's own session. }
+
+    Package:
+      type: object
+      required: [id, format, name, upstream]
+      properties:
+        id: { type: integer, format: int64 }
+        format: { $ref: '#/components/schemas/Format' }
+        name: { type: string }
+        upstream: { type: string }
+        created_at: { type: string, format: date-time }
+
+    FeedApproval:
+      type: object
+      description: Per-feed approval row. No own expiry; see Version.expires_at.
+      required: [feed, approved_at, active]
+      properties:
+        feed: { type: string }
+        approved_at: { type: string, format: date-time }
+        promoted_from: { type: [string, 'null'], description: Source feed when the row came from a promotion. }
+        revoked_at: { type: [string, 'null'], format: date-time }
+        active: { type: boolean }
+
+    VersionMonitor:
+      type: object
+      required: [findings, pending_revocations, accepted]
+      properties:
+        findings: { type: array, items: { $ref: '#/components/schemas/MonitorFinding' } }
+        pending_revocations:
+          type: array
+          items:
+            type: object
+            required: [feed, deadline, findings]
+            properties:
+              feed: { type: string }
+              deadline: { type: string, format: date-time, description: The feed approval is revoked then unless the findings are accepted. }
+              findings: { type: array, items: { type: string } }
+        accepted: { type: array, items: { $ref: '#/components/schemas/AcceptedFinding' } }
+
+    MonitorFinding:
+      type: object
+      required: [feed, id, severity, first_seen_at, accepted, pending]
+      properties:
+        feed: { type: string }
+        id: { type: string, description: Advisory or rule id. }
+        severity: { type: string, enum: [unknown, info, low, medium, high, critical] }
+        title: { type: string }
+        first_seen_at: { type: string, format: date-time }
+        notified_at: { type: [string, 'null'], format: date-time }
+        revoke_due_at: { type: [string, 'null'], format: date-time }
+        would_revoke_at: { type: [string, 'null'], format: date-time, description: Shadow-mode feed; nothing was revoked. }
+        revoked_at: { type: [string, 'null'], format: date-time }
+        accepted: { type: boolean }
+        pending: { type: boolean, description: Revocation still due. }
+
+    AcceptedFinding:
+      type: object
+      required: [feed, finding, reason, accepted_by, accepted_at]
+      properties:
+        feed: { type: string }
+        finding: { type: string }
+        reason: { type: string }
+        accepted_by: { type: string }
+        accepted_at: { type: string, format: date-time }
+
+    VersionPreflight:
+      type: object
+      required: [format, package, version, known, resolved, revocation, feeds, can_request]
+      properties:
+        format: { $ref: '#/components/schemas/Format' }
+        package: { type: string }
+        version: { type: string, description: The version as asked (a tag stays a tag). }
+        known: { type: boolean, description: The catalog holds the version; false = a request fetches and scans it first. }
+        resolved:
+          description: The catalog version the asked version resolves to; null when not known.
+          oneOf:
+            - type: object
+              required: [id, version, digest, display_version, state, expires_at]
+              properties:
+                id: { type: integer, format: int64 }
+                version: { type: string, description: Version string or OCI digest. }
+                digest: { type: [string, 'null'] }
+                display_version: { type: string }
+                state: { $ref: '#/components/schemas/VersionState' }
+                expires_at: { type: [string, 'null'], format: date-time }
+            - type: 'null'
+        revocation:
+          description: Set when the version is revoked.
+          oneOf:
+            - type: object
+              required: [revoked_at, revoked_by, reason]
+              properties:
+                revoked_at: { type: string, format: date-time }
+                revoked_by: { type: [string, 'null'], description: Subject of the revoker; null if not recorded. }
+                reason: { type: string }
+            - type: 'null'
+        feeds:
+          type: array
+          description: One entry per requested feed, in request order.
+          items:
+            type: object
+            required: [feed, state, request_id]
+            properties:
+              feed: { type: string }
+              state:
+                type: string
+                enum: [unknown, requestable, pending, approved, rejected, expired, revoked]
+                description: >-
+                  unknown = not in the catalog yet; requestable = known, not approved in this feed, no open request;
+                  pending = an open request holds it for this feed; approved = servable in this feed now;
+                  rejected / expired = may be requested again; revoked = can never be requested.
+              request_id: { type: [integer, 'null'], format: int64, description: The open request when state is pending. }
+              pending_revocation:
+                description: Approved versions only; a re-scan found new findings and the feed revokes at the deadline unless they are accepted.
+                oneOf:
+                  - type: object
+                    required: [deadline, findings]
+                    properties:
+                      deadline: { type: string, format: date-time }
+                      findings: { type: array, items: { type: string } }
+                  - type: 'null'
+              accepted_findings: { type: array, items: { type: string }, description: Approved versions only; finding ids approvers accepted in this feed. }
+        can_request: { type: boolean, description: False when POST /requests would refuse the version (revoked). }
+
+    Version:
+      type: object
+      required: [id, format, package, version, state]
+      properties:
+        id: { type: integer, format: int64 }
+        format: { $ref: '#/components/schemas/Format' }
+        package: { type: string }
+        version: { type: string }
+        digest: { type: [string, 'null'], examples: ['sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08'] }
+        size: { type: [integer, 'null'], format: int64 }
+        upstream_published_at: { type: [string, 'null'], format: date-time }
+        state: { $ref: '#/components/schemas/VersionState' }
+        state_changed_at: { type: string, format: date-time }
+        expires_at:
+          type: [string, 'null']
+          format: date-time
+          description: Global approval expiry; at this time the version becomes expired and leaves every feed.
+        feeds: { type: array, items: { $ref: '#/components/schemas/FeedApproval' } }
+        aliases: { type: array, items: { type: string } }
+        tags:
+          type: array
+          items: { type: string }
+          description: Current tags (OCI) or dist-tags (npm) pointing at this version, sorted; same as aliases.
+        display_version:
+          type: string
+          description: >-
+            Human-readable version: for OCI the first tag, else "sha256:" and the first 12 hex digits of
+            the digest; for other formats the version.
+          examples: [4.1.0-preview2-slim-trixie, 'sha256:5255b2f4d790']
+        platforms:
+          type: array
+          items: { $ref: '#/components/schemas/Platform' }
+          description: >-
+            For an OCI image index, its platform manifests in index order (Docker attestation manifests
+            omitted); empty otherwise. Platforms of indexes fetched before this field existed are empty
+            strings until the index is fetched again.
+        parent_id:
+          type: [integer, 'null']
+          format: int64
+          description: For an OCI manifest that is a child of an index, the id of the (oldest) index; else null.
+        published_at:
+          type: [string, 'null']
+          format: date-time
+          description: Upstream publish time when known (see published_at_source).
+        published_at_source:
+          type: [string, 'null']
+          enum: [registry, image_config, null]
+          description: >-
+            registry = from registry metadata (upstream_published_at; feeds the release-age gate).
+            image_config = the OCI image config `created` time, set by the publisher and unverified;
+            display only, never used by the release-age gate. null when unknown.
+        actions:
+          description: What the caller may do with this version now (listPackageVersions only).
+          $ref: '#/components/schemas/VersionActions'
+        last_pulled:
+          description: Most recent served pull from any feed; null if never pulled.
+          oneOf: [ { $ref: '#/components/schemas/PullSummary' }, { type: 'null' } ]
+        scan:
+          description: Latest finished scan (listPackageVersions, approvalQueue and promotableVersions only); null if never scanned.
+          oneOf: [ { $ref: '#/components/schemas/ScanSummary' }, { type: 'null' } ]
+
+    Platform:
+      type: object
+      required: [os, arch, digest, version_id]
+      properties:
+        os: { type: string }
+        arch: { type: string }
+        variant: { type: string }
+        digest: { type: string }
+        version_id: { type: integer, format: int64, description: The child manifest's Version.id. }
+
+    VersionActions:
+      type: object
+      required: [promote_to, request_for]
+      properties:
+        promote_to:
+          type: array
+          items: { type: string }
+          description: >-
+            Feeds the caller may promote this version into now with promoteVersion: the version is
+            approved and unexpired, active in the feed's promotes_from and not in the feed, the caller
+            approves the feed, and a pipeline has a protected ref where the feed requires one (F05).
+            The target-feed gate (F09) may still answer 202 with a pending request.
+        request_for:
+          type: array
+          items: { type: string }
+          description: >-
+            Feeds this version is not served in (an expired version is served nowhere, even where its
+            approval row is not revoked), where the caller may file a normal request with createRequest
+            (any authenticated principal); empty for revoked versions. May overlap promote_to.
+
+    ScanRun:
+      type: object
+      required: [id, version_id, scanner, status, started_at, finished_at, signature_valid, severity_counts,
+        max_severity, findings_total, findings]
+      properties:
+        id: { type: integer, format: int64 }
+        version_id: { type: integer, format: int64 }
+        scanner: { type: string }
+        status: { type: string, enum: [pass, warn, fail, error] }
+        summary: { type: string, description: For error runs the same sanitised text as error. }
+        digest: { type: [string, 'null'] }
+        started_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
+        key_id: { type: [string, 'null'], description: Scan worker key that signed the verdict. }
+        signed_at: { type: [string, 'null'], format: date-time }
+        signature_valid:
+          type: boolean
+          description: The verdict signature verifies against a configured scan key (F01); false when unsigned.
+        max_severity: { $ref: '#/components/schemas/Severity' }
+        severity_counts:
+          type: object
+          required: [critical, high, medium, low, info, unknown]
+          properties:
+            critical: { type: integer }
+            high: { type: integer }
+            medium: { type: integer }
+            low: { type: integer }
+            info: { type: integer }
+            unknown: { type: integer }
+        findings_total: { type: integer }
+        findings:
+          type: array
+          items: { $ref: '#/components/schemas/ScanFinding' }
+          description: The first findings_limit findings, most severe first.
+        findings_next_cursor: { type: string, description: Cursor for listScanFindings when more findings exist. }
+        error:
+          type: [string, 'null']
+          description: For status error, the scanner's error with absolute paths shortened to their last element; else null.
+
+    ScanFinding:
+      type: object
+      required: [id, severity, title]
+      properties:
+        id: { type: string, description: Advisory or rule id. }
+        severity: { $ref: '#/components/schemas/Severity' }
+        title: { type: string }
+        package: { type: string, description: 'Affected package (vulnerability findings).' }
+        installed_version: { type: string }
+        fixed_version: { type: string }
+        url: { type: string }
+        description: { type: string }
+
+    UsageRow:
+      type: object
+      required: [version_id, version, feed, client, client_name, first_pulled_at, last_pulled_at, pulls]
+      properties:
+        version_id: { type: integer, format: int64 }
+        version: { type: string }
+        feed: { type: string }
+        client: { type: [string, 'null'], description: 'Principal subject; null for anonymous pulls.' }
+        client_name: { type: [string, 'null'], description: 'Readable name, for example the GitLab project path.' }
+        first_pulled_at: { type: string, format: date-time }
+        last_pulled_at: { type: string, format: date-time }
+        pulls: { type: integer, format: int64 }
+    FeedChange:
+      type: object
+      required: [at, change, version_id, format, package, version, digest, actor, actor_name, reason, request_id, source_feed]
+      properties:
+        at: { type: string, format: date-time }
+        change: { type: string, enum: [approved, promoted, rejected, revoked, expired] }
+        version_id: { type: integer, format: int64 }
+        format: { $ref: '#/components/schemas/Format' }
+        package: { type: string }
+        version: { type: string }
+        digest: { type: [string, 'null'] }
+        actor: { type: [string, 'null'], description: 'Subject of the decider; null for expiry.' }
+        actor_name: { type: [string, 'null'] }
+        reason: { type: string }
+        request_id: { type: [integer, 'null'], format: int64 }
+        request_url: { type: string }
+        source_feed: { type: [string, 'null'], description: Promotions only. }
+
+    PullSummary:
+      type: object
+      required: [at, feed, principal]
+      properties:
+        at: { type: string, format: date-time }
+        feed: { type: string }
+        principal: { type: [string, 'null'], description: Subject of the puller; null for anonymous. }
+
+    ScanSummary:
+      type: object
+      required: [scanner, status, findings, max_severity, finished_at]
+      properties:
+        scanner: { type: string }
+        status: { type: string, enum: [pass, warn, fail, error] }
+        summary: { type: string }
+        findings: { type: integer, description: Number of findings. }
+        max_severity: { $ref: '#/components/schemas/Severity' }
+        finished_at: { type: string, format: date-time }
+
+    ScanRunSummary:
+      allOf:
+        - $ref: '#/components/schemas/ScanSummary'
+        - type: object
+          required: [version_id, format, package, version]
+          properties:
+            version_id: { type: integer, format: int64 }
+            format: { $ref: '#/components/schemas/Format' }
+            package: { type: string }
+            version: { type: string }
+
+    BlockedStat:
+      type: object
+      required: [feed, format, package, version, count, principals, first_at, last_at]
+      properties:
+        feed: { type: string }
+        format: { $ref: '#/components/schemas/Format' }
+        package: { type: string }
+        version: { type: string, description: As requested; empty for metadata requests. }
+        count: { type: integer, format: int64 }
+        principals: { type: integer, format: int64, description: Distinct authenticated callers. }
+        first_at: { type: string, format: date-time }
+        last_at: { type: string, format: date-time }
+
+    RequestKind:
+      type: string
+      description: >-
+        seed is evaluated as normal unless the target feed's policy seed gate admits it. renewal requests are
+        filed by the renewal job only (createRequest refuses them): approving an item extends the expiry of the
+        already approved version, with no new fetch or scan.
+      enum: [normal, seed, break_glass, renewal]
+
+    VersionRef:
+      type: object
+      required: [format, package, version]
+      properties:
+        format: { $ref: '#/components/schemas/Format' }
+        package: { type: string }
+        version: { type: string, description: "Version string, OCI digest or tag (tags resolve to a digest)." }
+
+    CreateRequest:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, minItems: 1, maxItems: 500, items: { $ref: '#/components/schemas/VersionRef' } }
+        feeds:
+          type: array
+          items: { type: string }
+          description: >-
+            Feeds the request is about; they pick the promotion chain. Without `target` the request targets the end of
+            the chain the deepest of them leads to (normally prod); they must all lie on one chain. A fork in the
+            chain, or several chains with no feeds named, need an explicit `target` (400).
+        target:
+          type: string
+          description: >-
+            Last feed the versions should reach. The request is decided in the head of its promotes_from chain first
+            (or the first feed of the chain the version is not yet approved in) and advances feed by feed: each feed's
+            policy (release-age gate, scans, auto-approve rules) and approvers decide its step, and no feed is skipped.
+            Use it for the rare staging-only (or sandbox-only) packages. A pipeline from an unprotected ref may only
+            target a chain without require_protected_ref feeds (403 protected_ref_required).
+        reason: { type: string, maxLength: 4000, description: Required (non-blank) for kind break_glass. }
+        kind: { $ref: '#/components/schemas/RequestKind' }
+        expires_at:
+          type: [string, 'null']
+          format: date-time
+          description: >-
+            Upper bound for the global expiry of approvals from this request (seed plans set it); the
+            earliest target-feed default still wins when sooner. Must be in the future.
+
+    Outcome:
+      type: object
+      required: [kind]
+      properties:
+        kind: { $ref: '#/components/schemas/OutcomeKind' }
+        until: { type: [string, 'null'], format: date-time }
+        expires_at: { type: [string, 'null'], format: date-time }
+        reasons: { type: array, items: { type: string } }
+        rule_ids: { type: array, items: { type: string } }
+
+    RequestItem:
+      type: object
+      description: >-
+        Decided individually; rejecting one item does not block the others. In a request with a `target` there is one
+        item per version and chain step (`feed`); the next step's item appears when the previous feed approves.
+      required: [id, version, status]
+      properties:
+        id: { type: integer, format: int64 }
+        status: { type: string, enum: [pending, approved, rejected] }
+        feed: { type: [string, 'null'], description: The chain step this item decides; null = every feed of the request (requests filed before promotion chains). }
+        version: { $ref: '#/components/schemas/Version' }
+        outcome: { oneOf: [ { $ref: '#/components/schemas/Outcome' }, { type: 'null' } ] }
+
+    ChainStep:
+      type: object
+      required: [feed, state, item_id, until, approver_groups]
+      properties:
+        feed: { type: string }
+        state:
+          type: string
+          enum: [approved, evaluating, held, in_review, rejected, waiting, stopped]
+          description: >-
+            approved (also when the version was approved there before the request), evaluating (policy runs), held (the
+            release-age gate holds it until `until`), in_review (waiting for this feed's approvers), rejected, waiting
+            (an earlier feed has not approved yet) or stopped (an earlier feed rejected it).
+        item_id: { type: [integer, 'null'], format: int64 }
+        until: { type: [string, 'null'], format: date-time }
+        approver_groups: { type: array, items: { type: string } }
+
+    RequestChain:
+      type: object
+      required: [version_id, steps]
+      properties:
+        version_id: { type: integer, format: int64 }
+        steps: { type: array, items: { $ref: '#/components/schemas/ChainStep' } }
+
+    RequestOutcome:
+      type: string
+      description: >-
+        What the request means for the requester now, from its items: approved (every item approved and in force),
+        partly_approved, rejected (none approved), revoked or lapsed (approved, but no longer in force), scanning or
+        in_review (an item is still pending), cancelled. Show this, not the lifecycle `status`.
+      enum: [scanning, in_review, approved, partly_approved, rejected, revoked, lapsed, cancelled]
+
+    OutcomeSummary:
+      type: object
+      description: >-
+        Item counts behind `state`. `approved` counts items approved and still in force; an approved item whose version
+        was revoked since counts in `revoked`, one no longer approved for another reason in `lapsed`.
+      required: [state, total, approved, rejected, pending, revoked, lapsed]
+      properties:
+        state: { $ref: '#/components/schemas/RequestOutcome' }
+        total: { type: integer }
+        approved: { type: integer }
+        rejected: { type: integer }
+        pending: { type: integer }
+        revoked: { type: integer }
+        lapsed: { type: integer }
+
+    Request:
+      type: object
+      required: [id, requester, feeds, status, outcome_summary, items, created_at]
+      properties:
+        id: { type: integer, format: int64 }
+        requester: { $ref: '#/components/schemas/Principal' }
+        reason: { type: string }
+        feeds: { type: array, items: { type: string }, description: "With a target: the promotion chain from its head to the target. Without (older requests): target feeds shared by all items." }
+        target: { type: [string, 'null'], description: Last feed of the chain; null for requests filed before promotion chains. }
+        chains: { type: array, items: { $ref: '#/components/schemas/RequestChain' }, description: "Per version, where it stands in each feed of the chain; only with a target." }
+        status: { $ref: '#/components/schemas/RequestStatus' }
+        outcome_summary: { $ref: '#/components/schemas/OutcomeSummary' }
+        kind: { $ref: '#/components/schemas/RequestKind' }
+        expires_at: { type: [string, 'null'], format: date-time, description: See CreateRequest.expires_at. }
+        items: { type: array, items: { $ref: '#/components/schemas/RequestItem' } }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    ParseWarning:
+      type: object
+      required: [message]
+      properties:
+        source: { type: string, description: 'Entry the warning is about, when known.' }
+        message: { type: string }
+
+    ParseResult:
+      type: object
+      required: [filename, items, warnings]
+      properties:
+        filename: { type: string }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/VersionRef' }
+          description: Distinct items; may exceed the 500-item limit of createRequest, so split before submitting.
+        warnings: { type: array, items: { $ref: '#/components/schemas/ParseWarning' } }
+
+    QueueItem:
+      type: object
+      description: One undecided request item with its request context; item.version.scan and item.outcome hold the evidence.
+      required: [request_id, requester, kind, feeds, created_at, item]
+      properties:
+        request_id: { type: integer, format: int64 }
+        requester: { $ref: '#/components/schemas/Principal' }
+        kind: { $ref: '#/components/schemas/RequestKind' }
+        reason: { type: string }
+        feeds: { type: array, items: { type: string }, description: Feeds a decision on this item approves (its chain step). }
+        target: { type: [string, 'null'] }
+        expires_at: { type: [string, 'null'], format: date-time }
+        created_at: { type: string, format: date-time }
+        item: { $ref: '#/components/schemas/RequestItem' }
+
+    PromotableVersion:
+      type: object
+      required: [version, source_feed, in_source_since]
+      properties:
+        version: { $ref: '#/components/schemas/Version' }
+        source_feed: { type: string }
+        in_source_since: { type: string, format: date-time, description: When the version was approved in the source feed. }
+
+    Finding:
+      type: object
+      required: [id, severity]
+      properties:
+        id: { type: string }
+        severity: { $ref: '#/components/schemas/Severity' }
+        title: { type: string }
+        description: { type: string }
+        location: { type: string }
+        fixed_in: { type: string }
+        url: { type: string }
+
+    ScanVerdict:
+      type: object
+      required: [version_id, scanner, status, started_at, finished_at]
+      properties:
+        version_id: { type: integer, format: int64 }
+        digest: { type: [string, 'null'], description: Pinned version digest the scan ran against; signed. }
+        scanner: { type: string }
+        status:
+          type: string
+          enum: [pass, warn, fail, error]
+          description: "Policy mapping (ADR 0006): fail -> reject, warn/error -> needs_review, pass -> eligible for other rules."
+        summary: { type: string }
+        findings: { type: array, items: { $ref: '#/components/schemas/Finding' } }
+        started_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
+        key_id: { type: [string, 'null'], description: "Scan worker key, \"ed25519:\" + hex(SHA-256(pub)[:8])." }
+        signed_at: { type: [string, 'null'], format: date-time }
+        signature: { type: [string, 'null'], contentEncoding: base64, description: "Ed25519 over the JCS signing bytes (ADR 0006); null = unsigned, treated as error." }
+        signature_valid: { type: boolean, description: Verified by the gateway against the configured scan keys when served. }
+
+    Decision:
+      type: object
+      required: [id, version_id, kind, decider, decided_at]
+      properties:
+        id: { type: integer, format: int64 }
+        request_item_id: { type: [integer, 'null'], format: int64 }
+        version_id: { type: integer, format: int64 }
+        kind: { type: string, enum: [approve, reject, revoke, promotion] }
+        decider: { $ref: '#/components/schemas/Principal' }
+        feeds: { type: array, items: { type: string } }
+        source_feed: { type: [string, 'null'], description: Set only for kind promotion. }
+        reason: { type: string }
+        expires_at: { type: [string, 'null'], format: date-time }
+        decided_at: { type: string, format: date-time }
+
+    Comment:
+      type: object
+      required: [id, author, body, created_at]
+      properties:
+        id: { type: integer, format: int64 }
+        author: { $ref: '#/components/schemas/Principal' }
+        body: { type: string }
+        created_at: { type: string, format: date-time }
+
+    RequestDetail:
+      allOf:
+        - $ref: '#/components/schemas/Request'
+        - type: object
+          properties:
+            scans: { type: array, items: { $ref: '#/components/schemas/ScanVerdict' } }
+            decisions: { type: array, items: { $ref: '#/components/schemas/Decision' } }
+            comments: { type: array, items: { $ref: '#/components/schemas/Comment' } }
+
+    DecideRequest:
+      type: object
+      required: [kind, reason]
+      properties:
+        kind: { type: string, enum: [approve, reject] }
+        item_ids:
+          type: array
+          items: { type: integer, format: int64 }
+          description: Items to decide; omitted = all undecided items.
+        feeds:
+          type: array
+          items: { type: string }
+          description: >-
+            Subset of the request's feeds; omitted = all. In a request with a target each item approves only its own
+            chain step, so this picks the steps to decide (without item_ids: every pending step in these feeds).
+        expires_at: { type: [string, 'null'], format: date-time, description: "Explicit global expiry; default = earliest default TTL of the decided feeds." }
+        reason: { type: string, minLength: 1 }
+        override_scans:
+          type: boolean
+          description: >-
+            Approve even though no check has reported on the version since it was requested (409 scans_missing
+            otherwise). Recorded as override_scans in the decision's audit event. Approve only.
+
+    Feed:
+      type: object
+      required: [id, name, min_release_age_seconds]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        min_release_age_seconds: { type: integer, format: int64 }
+        default_approval_ttl_seconds: { type: [integer, 'null'], format: int64 }
+        promotes_from: { type: [string, 'null'], description: Source feed name for promotion. }
+        promotion_mode: { type: string, enum: [manual, auto] }
+        promotion_min_age_seconds: { type: integer, format: int64, description: For auto promotion. }
+        approver_groups: { type: array, items: { type: string }, description: Groups allowed to approve or promote into this feed; empty = nobody. }
+        monitor:
+          type: object
+          description: What a re-scan finding something new on an approved version does (feeds file `monitor`).
+          required: [notify_at, revoke_at, revoke_after_seconds]
+          properties:
+            notify_at: { type: string, enum: [none, low, medium, high, critical] }
+            revoke_at: { type: string, enum: [none, low, medium, high, critical] }
+            revoke_after_seconds: { type: integer, format: int64 }
+        require_protected_ref: { type: boolean, description: "Pipelines may file requests whose chain includes this feed only from a protected ref (GitLab ref_protected=true); people are unaffected. Pipelines never promote or decide." }
+        created_at: { type: string, format: date-time }
+
+    AuditEvent:
+      type: object
+      required: [seq, at, actor, action, prev_hash, hash]
+      properties:
+        seq: { type: integer, format: int64 }
+        at: { type: string, format: date-time }
+        actor: { type: string }
+        action: { type: string }
+        subject: { type: string }
+        data: { type: object, additionalProperties: true }
+        prev_hash: { type: string, description: hex SHA-256 }
+        hash: { type: string, description: "hex SHA-256(prev_hash || RFC 8785 JCS of {seq, at, actor, action, subject, data})" }

@@ -1,0 +1,25 @@
+{
+  "schema": "yardlock.event.v1",
+  "id": "a5012fb7d24fe87a",
+  "kind": "version.vulnerable",
+  "severity": "critical",
+  "occurred_at": "2026-12-08T10:00:00Z",
+  "title": "Approved version vulnerable: revocation pending",
+  "package": "npm:lodash",
+  "version": "4.17.21",
+  "feeds": [
+    "prod"
+  ],
+  "reason": "new findings: GHSA-aaaa (critical), CVE-2026-1 (high)",
+  "version_id": 7,
+  "details": {
+    "action": "revoke_pending",
+    "approver_groups": "prod-approvers",
+    "findings": "GHSA-aaaa (critical), CVE-2026-1 (high)",
+    "notify_at": "high",
+    "revoke_at": "critical",
+    "revoke_due_at": "2026-12-11T10:00:00Z",
+    "used_by": "group/app, group/api"
+  },
+  "url": "https://yardlock.example.com/versions/7"
+}

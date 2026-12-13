@@ -1,0 +1,51 @@
+{
+  "blocks": [
+    {
+      "text": {
+        "emoji": true,
+        "text": ":rotating_light: CRITICAL: Digest mismatch: upstream bytes changed",
+        "type": "plain_text"
+      },
+      "type": "header"
+    },
+    {
+      "fields": [
+        {
+          "text": "*Package*\nnpm:lodash@4.17.21",
+          "type": "mrkdwn"
+        }
+      ],
+      "type": "section"
+    },
+    {
+      "text": {
+        "text": "*actual_digest*: `sha256:bbbb`\n*expected_digest*: `sha256:aaaa`\n*format*: `npm`\n*path*: `lodash-4.17.21.tgz`",
+        "type": "mrkdwn"
+      },
+      "type": "section"
+    },
+    {
+      "elements": [
+        {
+          "text": {
+            "text": "Open in Yardlock",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "url": "https://yardlock.example.com/versions/7"
+        }
+      ],
+      "type": "actions"
+    },
+    {
+      "elements": [
+        {
+          "text": "critical | blob.digest_mismatch | 2026-12-08T10:00:00Z",
+          "type": "mrkdwn"
+        }
+      ],
+      "type": "context"
+    }
+  ],
+  "text": ":rotating_light: CRITICAL: Digest mismatch: upstream bytes changed"
+}

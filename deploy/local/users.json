@@ -1,0 +1,13 @@
+{
+  "public_url": "https://yardlock.localhost:8443",
+  "client_id": "yardlock-local",
+  "users": [
+    {"username": "alice", "name": "Alice (requester, seeder)", "email": "alice@yardlock.localhost", "groups": ["developers", "yardlock-seeders"]},
+    {"username": "bob", "name": "Bob (sandbox + staging approver)", "email": "bob@yardlock.localhost", "groups": ["developers", "sandbox-approvers", "staging-approvers"]},
+    {"username": "carol", "name": "Carol (prod approver)", "email": "carol@yardlock.localhost", "groups": ["prod-approvers"]},
+    {"username": "dana", "name": "Dana (AI tooling, revoker)", "email": "dana@yardlock.localhost", "groups": ["ai-tooling", "revokers"]},
+    {"username": "eve", "name": "Eve (admin)", "email": "eve@yardlock.localhost", "groups": ["admins", "auditors"]},
+    {"username": "frank", "name": "Frank (no groups yet)", "email": "frank@yardlock.localhost", "groups": []},
+    {"username": "grace", "name": "Grace (second staging + prod approver)", "email": "grace@yardlock.localhost", "groups": ["staging-approvers", "prod-approvers"]}
+  ]
+}

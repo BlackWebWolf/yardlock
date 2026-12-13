@@ -1,0 +1,62 @@
+{
+  "blocks": [
+    {
+      "text": {
+        "emoji": true,
+        "text": ":rotating_light: CRITICAL: Approved version vulnerable: revocation pending",
+        "type": "plain_text"
+      },
+      "type": "header"
+    },
+    {
+      "fields": [
+        {
+          "text": "*Package*\nnpm:lodash@4.17.21",
+          "type": "mrkdwn"
+        },
+        {
+          "text": "*Feeds*\nprod",
+          "type": "mrkdwn"
+        }
+      ],
+      "type": "section"
+    },
+    {
+      "text": {
+        "text": "new findings: GHSA-aaaa (critical), CVE-2026-1 (high)",
+        "type": "mrkdwn"
+      },
+      "type": "section"
+    },
+    {
+      "text": {
+        "text": "*action*: `revoke_pending`\n*approver_groups*: `prod-approvers`\n*findings*: `GHSA-aaaa (critical), CVE-2026-1 (high)`\n*notify_at*: `high`\n*revoke_at*: `critical`\n*revoke_due_at*: `2026-12-11T10:00:00Z`\n*used_by*: `group/app, group/api`",
+        "type": "mrkdwn"
+      },
+      "type": "section"
+    },
+    {
+      "elements": [
+        {
+          "text": {
+            "text": "Open in Yardlock",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "url": "https://yardlock.example.com/versions/7"
+        }
+      ],
+      "type": "actions"
+    },
+    {
+      "elements": [
+        {
+          "text": "critical | version.vulnerable | 2026-12-08T10:00:00Z",
+          "type": "mrkdwn"
+        }
+      ],
+      "type": "context"
+    }
+  ],
+  "text": ":rotating_light: CRITICAL: Approved version vulnerable: revocation pending"
+}

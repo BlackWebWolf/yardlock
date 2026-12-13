@@ -1,0 +1,72 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "yardlock.fullname" . }}-jobs
+  labels: {{- include "yardlock.labels" . | nindent 4 }}
+    app.kubernetes.io/component: jobs
+spec:
+  replicas: {{ .Values.jobs.replicas }}
+  selector:
+    matchLabels: {{- include "yardlock.selector" (dict "ctx" . "component" "jobs") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "yardlock.selector" (dict "ctx" . "component" "jobs") | nindent 8 }}
+      {{- include "yardlock.appPodAnnotations" (dict "ctx" . "extra" .Values.jobs.podAnnotations) | nindent 6 }}
+    spec:
+      serviceAccountName: {{ include "yardlock.gatewaySA" . }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: {{- include "yardlock.podSecurityContext" . | nindent 8 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: jobs
+          image: {{ include "yardlock.image" (dict "img" .Values.image.gateway "ctx" .) | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: {{- toYaml .Values.jobs.args | nindent 12 }}
+          ports:
+            - {name: metrics, containerPort: {{ .Values.config.metricsPort }}}
+          env:
+            {{- include "yardlock.commonEnv" . | nindent 12 }}
+            {{- with include "yardlock.telemetryEnv" . | trim }}{{ . | nindent 12 }}{{ end }}
+            {{- include "yardlock.appEnv" . | nindent 12 }}
+            {{- include "yardlock.secretEnv" (dict "env" "YARDLOCK_DATABASE_DSN_JOBS" "ref" .Values.secrets.jobsDatabaseDsn) | nindent 12 }}
+            - {name: YARDLOCK_EXPIRE_EVERY, value: {{ .Values.config.schedule.expireEvery | quote }}}
+            - {name: YARDLOCK_PROMOTE_EVERY, value: {{ .Values.config.schedule.promoteEvery | quote }}}
+            - {name: YARDLOCK_RECHECK_HOUR, value: {{ .Values.config.schedule.recheckHour | quote }}}
+            - {name: YARDLOCK_RECHECK_INTERVAL, value: {{ .Values.config.schedule.recheckInterval | default "24h" | quote }}}
+            - {name: YARDLOCK_RENEWAL_WINDOW, value: {{ .Values.config.schedule.renewalWindow | quote }}}
+            - {name: YARDLOCK_RENEWAL_EVERY, value: {{ .Values.config.schedule.renewalEvery | quote }}}
+            - {name: YARDLOCK_BLOB_GC_ENABLED, value: {{ .Values.config.blobGC.enabled | quote }}}
+            - {name: YARDLOCK_BLOB_GC_EVERY, value: {{ .Values.config.blobGC.every | quote }}}
+            - {name: YARDLOCK_BLOB_GC_GRACE, value: {{ .Values.config.blobGC.gracePeriod | quote }}}
+            {{- with .Values.config.blobGC.approvedRetention }}
+            - {name: YARDLOCK_BLOB_GC_APPROVED_RETENTION, value: {{ . | quote }}}
+            {{- end }}
+          livenessProbe:
+            httpGet: {path: /healthz, port: metrics}
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: {path: /readyz, port: metrics}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          securityContext: {{- include "yardlock.containerSecurityContext" . | nindent 12 }}
+          resources: {{- toYaml .Values.jobs.resources | nindent 12 }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            {{- include "yardlock.appVolumeMounts" . | nindent 12 }}
+      terminationGracePeriodSeconds: 45
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 1Gi}
+        {{- include "yardlock.appVolumes" . | nindent 8 }}
+      {{- with .Values.jobs.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.jobs.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.jobs.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}

@@ -1,0 +1,48 @@
+# Policy for `make try`: works with the lite check set (integrity, npm malware heuristics, end of life), so the
+# first start needs no vulnerability databases. NOT for production: nothing here looks for known
+# vulnerabilities. Use standard.yaml or strict-prod.yaml for a real install.
+
+required_scanners:
+  oci: [integrity, eol]
+  npm: [integrity, malware]
+  terraform: [integrity]
+  raw: [integrity]
+  go: [integrity]
+  terraform-module: [integrity]
+  helm: [integrity]
+
+rules:
+  - id: reject-failed-scan
+    when:
+      scan: {status: [fail]}
+    action: reject
+    reason: a check reported fail
+
+  - id: sandbox-open
+    when:
+      feed: [sandbox]
+      scan: {status: [pass], max_severity: {max: medium}}
+    action: auto-approve
+    expires_in: 30d
+    reason: sandbox has no release-age gate
+
+  - id: hold-young-release
+    when:
+      feed: [staging, prod]
+      age: {max: feed}
+    action: hold
+    reason: younger than the feed release-age gate
+
+  - id: patch-minor-clean
+    when:
+      feed: [staging, prod]
+      bump: [patch, minor]
+      prerelease: false
+      age: {min: feed}
+      scan: {status: [pass], max_severity: {max: medium}}
+    action: auto-approve
+    reason: non-major stable release past the age gate with a clean scan
+
+default:
+  action: review
+  reason: needs a human decision

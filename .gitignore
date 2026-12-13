@@ -1,0 +1,22 @@
+bin/
+.claude/
+
+# Terraform: never commit state, plans or provider caches.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfplan.json
+crash.log
+kubeconfig*
+# Retired private-test module: local leftovers (tfvars, state, kubeconfig, values) stay out of Git.
+deploy/terraform/
+
+# Remote e2e results (make e2e-remote) and local e2e stack state.
+deploy/e2e/results/
+deploy/e2e/.state/
+web/test-results/
+web/playwright-report/
+
+# CLI release archives (make release-local).
+dist/

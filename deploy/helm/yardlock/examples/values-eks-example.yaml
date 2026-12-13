@@ -1,0 +1,107 @@
+# EKS example (docs/deploy/eks.md). Replace every <placeholder>; nothing here is tied to a real account.
+#   helm install yardlock deploy/helm/yardlock -n yardlock \
+#     -f examples/values-eks-example.yaml -f examples/values-vuln-db-egress.yaml -f my-values.yaml
+# Assumes: AWS Load Balancer Controller (internal ALB, IP targets), the VPC CNI with network policy enforcement,
+# a gp3 StorageClass, EKS Pod Identity associations for the three service accounts (or IRSA, see below).
+
+image:
+  # Release images by index digest (multi-arch; Graviton nodes pull arm64). Verify with cosign first.
+  gateway: {repository: ghcr.io/blackwebwolf/yardlock, digest: "sha256:<gateway-index-digest>"}
+  scanner: {repository: ghcr.io/blackwebwolf/yardlock-scanner, digest: "sha256:<scanner-index-digest>"}
+  pullPolicy: IfNotPresent
+
+config:
+  publicUrl: https://yardlock.example.com
+  formats: [terraform, npm, oci, raw, go, terraform-module, helm]   # the policy needs a required_scanners entry for each
+  blobBackend: s3
+  s3:
+    bucket: <blobs-bucket>              # quarantine/ + approved/
+    region: <region>
+  auditAnchor:
+    bucket: <anchors-bucket>            # Object Lock enabled, default retention set on the bucket
+    retention: ""                       # set only for COMPLIANCE per-object retention (cannot be shortened)
+  oidc:
+    issuer: https://<your-idp>
+    clientId: yardlock
+    displayName: Single sign-on
+  scan:
+    # Covers examples/policy/standard.yaml for every format above: eol for oci, trivy-config (misconfiguration) for
+    # helm. A required check that is not listed here means nothing of that format auto-approves.
+    scanners: [integrity, npm-heuristics, eol, trivy, osv, trivy-config, helm-images]
+    concurrency: 1                      # one scan peaks at ~590 MiB
+    trustedKeys: ["<scan-signing-public-key-hex>"]
+  trustedProxies: ["<vpc-cidr>"]        # the ALB forwards X-Forwarded-For
+  # Group names exactly as your IdP sends them in the groups claim (config.oidc.groupsClaim).
+  adminGroups: [admins]
+  memberGroups: [developers]
+  revokerGroups: [revokers]
+  auditGroups: [admins, auditors]
+  # Feeds and who approves in each; without approver_groups nobody can approve there. Matches the feed names of
+  # examples/policy/standard.yaml (the policy ConfigMap, docs/deploy/kubernetes.md).
+  feeds:
+    sandbox: {approver_groups: [sandbox-approvers], default_ttl: 30d, min_release_age: "0", mode: enforce, require_protected_ref: false}
+    staging: {approver_groups: [staging-approvers], default_ttl: 365d, min_release_age: 7d, promotes_from: sandbox, mode: enforce, require_protected_ref: true}
+    prod: {approver_groups: [prod-approvers], default_ttl: 365d, min_release_age: 7d, promotes_from: staging, mode: enforce, require_protected_ref: true}
+  extraEnv:
+    # The gateway and jobs must never fetch from the VPC or the pod network (RFC 1918 is denied by default;
+    # list the ranges anyway so the intent survives a default change).
+    - {name: YARDLOCK_UPSTREAM_DENY_CIDRS, value: "<vpc-cidr>"}
+
+secrets:
+  apiTokens: {name: yardlock-tokens, key: tokens.json}
+
+gateway:
+  replicas: 2
+  serviceAccount:
+    annotations: {}                     # IRSA only: {eks.amazonaws.com/role-arn: arn:aws:iam::<account-id>:role/<gateway-role>}
+  ingress:
+    enabled: true
+    className: alb
+    annotations:
+      alb.ingress.kubernetes.io/scheme: internal
+      alb.ingress.kubernetes.io/target-type: ip
+      alb.ingress.kubernetes.io/group.name: yardlock
+      alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS":443}]'
+      alb.ingress.kubernetes.io/certificate-arn: arn:aws:acm:<region>:<account-id>:certificate/<certificate-id>
+      alb.ingress.kubernetes.io/ssl-policy: ELBSecurityPolicy-TLS13-1-2-2021-06
+      alb.ingress.kubernetes.io/healthcheck-path: /readyz
+    hosts:
+      - host: yardlock.example.com
+        paths: [/]
+    tls: []                             # TLS ends at the ALB (ACM certificate above)
+
+worker:
+  replicas: 1
+  serviceAccount:
+    annotations: {}                     # IRSA only: role with read access to quarantine/ only
+  resources:
+    requests: {cpu: 250m, memory: 640Mi, ephemeral-storage: 1Gi}
+    limits: {cpu: "1", memory: 1280Mi, ephemeral-storage: 4Gi}
+
+jobs:
+  resources:
+    requests: {cpu: 100m, memory: 160Mi, ephemeral-storage: 256Mi}
+    limits: {memory: 512Mi, ephemeral-storage: 2Gi}   # OCI blobs pass through /tmp on fetch/promote
+
+auditAnchor:
+  serviceAccount:
+    annotations: {}                     # IRSA only: role that may write audit-anchors/ and nothing else
+
+vulnDbUpdate:
+  enabled: true                         # CronJob + post-install seed Job fill the PVC; the worker mounts it read-only
+  persistence:
+    size: 5Gi
+    storageClassName: gp3
+
+networkPolicy:
+  enabled: true
+  ingressController:
+    namespaceLabels: {kubernetes.io/metadata.name: kube-system}
+    cidrs: ["<vpc-cidr>"]               # ALB in IP mode connects from its ENIs in the VPC
+  postgresCIDRs: ["<rds-subnet-cidr-a>", "<rds-subnet-cidr-b>"]
+  s3CIDRs: ["<s3-prefix-list-cidr>"]    # aws ec2 describe-managed-prefix-lists (com.amazonaws.<region>.s3)
+  upstreamRegistryCIDRs: [0.0.0.0/0]    # public registries; the app-level deny list above still applies
+  extraEgress:
+    # EKS Pod Identity agent (node-local). For IRSA allow STS instead (VPC endpoint CIDRs or 0.0.0.0/0 on 443).
+    - to: [{ipBlock: {cidr: 169.254.170.23/32}}]
+      ports: [{protocol: TCP, port: 80}]

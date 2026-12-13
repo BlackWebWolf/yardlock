@@ -1,0 +1,22 @@
+{
+  "entries": [
+    {
+      "format": "npm",
+      "package": "@scope/util",
+      "version": "2.0.0",
+      "status": "approved"
+    },
+    {
+      "format": "npm",
+      "package": "left-pad",
+      "version": "1.3.0",
+      "status": "approved"
+    }
+  ],
+  "feed": "prod",
+  "summary": {
+    "approved": 2,
+    "missing": 0,
+    "pending": 0
+  }
+}

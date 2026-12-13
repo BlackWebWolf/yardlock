@@ -1,0 +1,72 @@
+# Release-age gate per feed (7d default), patch/minor auto-approve after a clean (pass) scan,
+# everything else to a human. Sandbox has no age gate and a short expiry.
+
+# Auto-approval needs a trusted verdict for every requirement; integrity alone only proves the bytes match.
+# Entries are check kinds (any check of that kind counts: trivy or grype for vulnerability) or exact check names
+# (docs/checks.md). No vulnerability check reads terraform providers or raw binaries; a Helm chart is checked for
+# misconfigurations (trivy-config renders it); the images it deploys are oci packages of their own. Modules are their
+# own format (terraform-module), so a misconfiguration check can be required for them alone.
+required_scanners:
+  oci: [integrity, vulnerability, eol]
+  npm: [integrity, vulnerability, malware]
+  terraform: [integrity]
+  raw: [integrity]
+  go: [integrity, vulnerability]
+  terraform-module: [integrity]
+  helm: [integrity, misconfiguration]
+
+# End-of-life OS or runtime (findings eol.*) is a warn everywhere (review); prod rejects it.
+#
+# Day-one import: `yardlock seed` files what is already in use as kind seed. A seed request is treated as
+# normal unless the feed's seed gate admits it: filed by a member of one of `groups` and/or before the end of
+# `until` (UTC). Uncomment for the import, then remove the gate again.
+feeds:
+  prod:
+    eol: fail
+    # seed: {groups: [yardlock-seeders], until: 2027-01-31}
+  # staging:
+  #   seed: {groups: [yardlock-seeders], until: 2027-01-31}
+
+rules:
+  - id: reject-failed-scan
+    when:
+      scan: {status: [fail]}
+    action: reject
+    reason: a scanner reported fail
+
+  - id: sandbox-open
+    when:
+      feed: [sandbox]
+      scan: {status: [pass], max_severity: {max: medium}}
+    action: auto-approve
+    expires_in: 30d
+    reason: sandbox has no release-age gate
+
+  - id: hold-young-release
+    when:
+      feed: [staging, prod]
+      age: {max: feed}
+    action: hold
+    reason: younger than the feed release-age gate
+
+  - id: seed-baseline
+    when:
+      kind: [seed]
+      age: {min: feed}
+      scan: {status: [pass], max_severity: {max: medium}}
+    action: auto-approve
+    reason: admitted seed of a version already in use, past the age gate, clean scan
+
+  - id: patch-minor-clean
+    when:
+      feed: [staging, prod]
+      bump: [patch, minor]
+      prerelease: false
+      age: {min: feed}
+      scan: {status: [pass], max_severity: {max: medium}}
+    action: auto-approve
+    reason: non-major stable release past the age gate with a clean scan
+
+default:
+  action: review
+  reason: needs a human decision

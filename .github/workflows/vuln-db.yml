@@ -1,0 +1,117 @@
+name: vuln-db
+
+on:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: vuln-db
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io # placeholder registry
+  ORAS_VERSION: 1.2.3
+  MEDIA_TYPE: application/vnd.yardlock.vuln-db.v1.tar+gzip
+  ARTIFACT_TYPE: application/vnd.yardlock.vuln-db.v1
+
+jobs:
+  publish:
+    # For operators who build their own artifact (docs/runbooks/vuln-db-artifact.md): runs only in a repository
+    # that sets the Actions variable YARDLOCK_VULN_DB_PUBLISH=true. The Yardlock repository does not publish one.
+    # Scheduled runs always use the default branch; keep manual runs there too so the signing identity stays fixed.
+    if: vars.YARDLOCK_VULN_DB_PUBLISH == 'true' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      # OCI repository names must be lowercase; github.repository keeps the owner's case.
+      - name: Image name
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}-vuln-db" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oras-project/setup-oras@22ce207df3b08e061f537244349aac6ae1d214f6 # v1.2.4
+        with:
+          version: ${{ env.ORAS_VERSION }}
+      # Versions and sha256 pins come from hack/tools.env; hack/fetch-tools.sh also verifies the upstream signatures.
+      - name: Install pinned Trivy and OSV-Scanner (verified)
+        run: |
+          set -euo pipefail
+          sh hack/fetch-tools.sh amd64 "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      # Upstream DBs are unsigned (no cosign signature or referrers), so the moving tag is resolved once and the DB is
+      # pulled by that digest; the digest is recorded in SOURCES and as an artifact annotation.
+      - name: Download databases
+        id: dbs
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/db"
+          mkdir -p "$root/trivy" "$root/osv" "$RUNNER_TEMP/stub"
+          tdb=$(oras resolve "ghcr.io/aquasecurity/trivy-db:2")
+          [[ "$tdb" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "bad trivy-db digest: $tdb" >&2; exit 1; }
+          trivy image --download-db-only --quiet --disable-telemetry --cache-dir "$root/trivy" \
+            --db-repository "ghcr.io/aquasecurity/trivy-db@${tdb}"
+          # One npm package and one Go module, as in `yardlock vuln-db update`: osv-scanner downloads the database of
+          # each ecosystem it sees (none: exit 128, nothing downloaded).
+          printf '{"name":"yardlock-self","lockfileVersion":3,"requires":true,"packages":{"":{"name":"yardlock-self","dependencies":{"yardlock-db-refresh":"0.0.0"}},"node_modules/yardlock-db-refresh":{"version":"0.0.0"}}}\n' > "$RUNNER_TEMP/stub/package-lock.json"
+          mkdir -p "$RUNNER_TEMP/stub/go"
+          printf 'module example.com/yardlock-self\n\ngo 1.21\n\nrequire example.com/yardlock-db-refresh v0.0.0\n' > "$RUNNER_TEMP/stub/go/go.mod"
+          rc=0
+          OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY="$root/osv" osv-scanner scan source --format json --verbosity error \
+            --offline-vulnerabilities --download-offline-databases -r "$RUNNER_TEMP/stub" >/dev/null || rc=$?
+          [ "$rc" -le 1 ] || exit "$rc"
+          test -n "$(ls -A "$root/trivy")"
+          for eco in npm Go; do test -n "$(find "$root/osv" -path "*/$eco/*.zip" -print -quit)" || { echo "no OSV $eco database" >&2; exit 1; }; done
+          cp deploy/vuln-db/NOTICE "$root/NOTICE"
+          printf 'trivy-db: ghcr.io/aquasecurity/trivy-db@%s\n' "$tdb" > "$root/SOURCES"
+          echo "trivy_db=${tdb}" >> "$GITHUB_OUTPUT"
+          tar --sort=name --owner=0 --group=0 --numeric-owner -C "$root" -czf "$RUNNER_TEMP/vuln-db.tar.gz" NOTICE SOURCES trivy osv
+      - name: Log in to registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push OCI artifact
+        id: push
+        env:
+          TRIVY_DB: ${{ steps.dbs.outputs.trivy_db }}
+        run: |
+          set -euo pipefail
+          tag=$(date -u +%Y-%m-%d)
+          cd "$RUNNER_TEMP"
+          oras push --artifact-type "$ARTIFACT_TYPE" \
+            --annotation "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --annotation "io.yardlock.vuln-db.trivy-db=ghcr.io/aquasecurity/trivy-db@${TRIVY_DB}" \
+            "${IMAGE}:${tag}" "vuln-db.tar.gz:${MEDIA_TYPE}"
+          digest=$(oras resolve "${IMAGE}:${tag}")
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "bad digest: $digest" >&2; exit 1; }
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+          echo "Pushed ${IMAGE}@${digest} (tag ${tag})" >> "$GITHUB_STEP_SUMMARY"
+      # Package visibility is a GHCR setting, not workflow state: an anonymous pull must fail, or the run fails.
+      - name: Assert package is private
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          set -euo pipefail
+          repo="${IMAGE#ghcr.io/}"
+          tok=$(curl -fsS "https://ghcr.io/token?scope=repository:${repo}:pull" | jq -r '.token // empty')
+          code=$(curl -sS -o /dev/null -w '%{http_code}' ${tok:+-H "Authorization: Bearer ${tok}"} \
+            -H 'Accept: application/vnd.oci.image.manifest.v1+json' "https://ghcr.io/v2/${repo}/manifests/${DIGEST}")
+          [ "$code" != 200 ] || { echo "::error::${IMAGE} is publicly readable; set the package to private (docs/runbooks/vuln-db-artifact.md)"; exit 1; }
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Sign artifact (keyless, by digest)
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          cosign sign --yes "${IMAGE}@${DIGEST}"
+          cosign verify \
+            --certificate-identity "${GITHUB_SERVER_URL}/${GITHUB_WORKFLOW_REF}" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            "${IMAGE}@${DIGEST}" >/dev/null

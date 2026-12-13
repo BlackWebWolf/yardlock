@@ -1,0 +1,289 @@
+{{- include "yardlock.validateDatabaseSecrets" . }}
+{{- if and .Values.config.oci.anonymousPull .Values.config.oci.anonymousPullCIDRs }}
+{{- fail "config.oci.anonymousPullCIDRs cannot be combined with config.oci.anonymousPull, which admits every network" }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "yardlock.fullname" . }}-gateway
+  labels: {{- include "yardlock.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+spec:
+  {{- if not .Values.gateway.autoscaling.enabled }}
+  replicas: {{ .Values.gateway.replicas }}
+  {{- end }}
+  selector:
+    matchLabels: {{- include "yardlock.selector" (dict "ctx" . "component" "gateway") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "yardlock.selector" (dict "ctx" . "component" "gateway") | nindent 8 }}
+      {{- include "yardlock.appPodAnnotations" (dict "ctx" . "extra" .Values.gateway.podAnnotations) | nindent 6 }}
+    spec:
+      serviceAccountName: {{ include "yardlock.gatewaySA" . }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: {{- include "yardlock.podSecurityContext" . | nindent 8 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: gateway
+          image: {{ include "yardlock.image" (dict "img" .Values.image.gateway "ctx" .) | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["serve"]
+          ports:
+            - {name: http, containerPort: {{ .Values.config.listenPort }}}
+            - {name: metrics, containerPort: {{ .Values.config.metricsPort }}}
+          env:
+            {{- include "yardlock.commonEnv" . | nindent 12 }}
+            {{- with include "yardlock.telemetryEnv" . | trim }}{{ . | nindent 12 }}{{ end }}
+            {{- include "yardlock.appEnv" . | nindent 12 }}
+            {{- include "yardlock.secretEnv" (dict "env" "YARDLOCK_DATABASE_DSN_GATEWAY" "ref" .Values.secrets.databaseDsn) | nindent 12 }}
+            {{- with .Values.config.webDir }}
+            - {name: YARDLOCK_WEB_DIR, value: {{ . | quote }}}
+            {{- end }}
+            {{- with .Values.config.auditGroups }}
+            - {name: YARDLOCK_AUDIT_GROUPS, value: {{ join "," . | quote }}}
+            {{- end }}
+            {{- with .Values.config.trustedProxies }}
+            - {name: YARDLOCK_TRUSTED_PROXIES, value: {{ join "," . | quote }}}
+            {{- end }}
+            {{- with .Values.config.adminGroups }}
+            - {name: YARDLOCK_ADMIN_GROUPS, value: {{ join "," . | quote }}}
+            {{- end }}
+            {{- with .Values.config.memberGroups }}
+            - {name: YARDLOCK_MEMBER_GROUPS, value: {{ join "," . | quote }}}
+            {{- end }}
+            - {name: YARDLOCK_REQUIRE_PROTECTED_REF_FEEDS, value: {{ join "," (.Values.config.requireProtectedRefFeeds | default (list "none")) | quote }}}
+            {{- with .Values.config.revokerGroups }}
+            - {name: YARDLOCK_REVOKER_GROUPS, value: {{ join "," . | quote }}}
+            {{- end }}
+            - {name: YARDLOCK_OCI_ANONYMOUS_PULL, value: {{ .Values.config.oci.anonymousPull | quote }}}
+            {{- with .Values.config.oci.anonymousPullCIDRs }}
+            - {name: YARDLOCK_OCI_ANONYMOUS_PULL_CIDRS, value: {{ join "," . | quote }}}
+            {{- end }}
+            {{- with .Values.config.oci.anonymousPullFeeds }}
+            - {name: YARDLOCK_OCI_ANONYMOUS_PULL_FEEDS, value: {{ join "," . | quote }}}
+            {{- end }}
+            {{- with .Values.config.oci.presignTTL }}
+            - {name: YARDLOCK_OCI_PRESIGN_TTL, value: {{ . | quote }}}
+            {{- end }}
+            {{- with .Values.config.oci.defaultFeed }}
+            - {name: YARDLOCK_OCI_DEFAULT_FEED, value: {{ . | quote }}}
+            {{- end }}
+            {{- if .Values.config.oidc.issuer }}
+            - {name: YARDLOCK_OIDC_ISSUER, value: {{ .Values.config.oidc.issuer | quote }}}
+            - {name: YARDLOCK_OIDC_CLIENT_ID, value: {{ .Values.config.oidc.clientId | quote }}}
+            - {name: YARDLOCK_OIDC_GROUPS_CLAIM, value: {{ .Values.config.oidc.groupsClaim | quote }}}
+            {{- with .Values.config.oidc.scopes }}
+            - {name: YARDLOCK_OIDC_SCOPES, value: {{ join "," . | quote }}}
+            {{- end }}
+            {{- with .Values.config.oidc.displayName }}
+            - {name: YARDLOCK_OIDC_DISPLAY_NAME, value: {{ . | quote }}}
+            {{- end }}
+            - name: YARDLOCK_OIDC_CLIENT_SECRET
+              valueFrom: {secretKeyRef: {name: {{ .Values.secrets.oidcClientSecret.name }}, key: {{ .Values.secrets.oidcClientSecret.key }}}}
+            {{- end }}
+            {{- if .Values.config.ciJwt.issuer }}
+            - {name: YARDLOCK_CI_JWT_ISSUER, value: {{ .Values.config.ciJwt.issuer | quote }}}
+            - {name: YARDLOCK_CI_JWT_AUDIENCE, value: {{ .Values.config.ciJwt.audience | quote }}}
+            - {name: YARDLOCK_CI_JWT_NAMESPACES, value: {{ join "," (required "config.ciJwt.namespaces is required with config.ciJwt.issuer" .Values.config.ciJwt.namespaces) | quote }}}
+            {{- with .Values.config.ciJwt.groups }}
+            - {name: YARDLOCK_CI_JWT_GROUPS, value: {{ join "," . | quote }}}
+            {{- end }}
+            {{- end }}
+            {{- with .Values.config.githubOidc }}
+            {{- if .audience }}
+            {{- if not .repositories }}{{ fail "config.githubOidc.repositories is required with config.githubOidc.audience" }}{{ end }}
+            - {name: YARDLOCK_GITHUB_OIDC_AUDIENCE, value: {{ .audience | quote }}}
+            - {name: YARDLOCK_GITHUB_OIDC_REPOSITORIES, value: {{ join "," .repositories | quote }}}
+            {{- with .issuer }}
+            - {name: YARDLOCK_GITHUB_OIDC_ISSUER, value: {{ . | quote }}}
+            {{- end }}
+            {{- with .protectedRefs }}
+            - {name: YARDLOCK_GITHUB_OIDC_PROTECTED_REFS, value: {{ join "," . | quote }}}
+            {{- end }}
+            {{- with .protectedEnvironments }}
+            - {name: YARDLOCK_GITHUB_OIDC_PROTECTED_ENVIRONMENTS, value: {{ join "," . | quote }}}
+            {{- end }}
+            {{- with .actorEmails }}
+            {{- $pairs := list }}
+            {{- range $login, $email := . }}
+            {{- $pairs = append $pairs (printf "%s=%s" $login $email) }}
+            {{- end }}
+            - {name: YARDLOCK_GITHUB_OIDC_ACTOR_EMAILS, value: {{ join "," $pairs | quote }}}
+            {{- end }}
+            {{- with .groups }}
+            - {name: YARDLOCK_GITHUB_OIDC_GROUPS, value: {{ join "," . | quote }}}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            - name: YARDLOCK_SESSION_KEY
+              valueFrom: {secretKeyRef: {name: {{ .Values.secrets.sessionKey.name }}, key: {{ .Values.secrets.sessionKey.key }}, optional: true}}
+            - name: YARDLOCK_SESSION_KEYS_PREVIOUS
+              valueFrom: {secretKeyRef: {name: {{ .Values.secrets.sessionKeysPrevious.name }}, key: {{ .Values.secrets.sessionKeysPrevious.key }}, optional: true}}
+            {{- if has "terraform-module" .Values.config.formats }}
+            - name: YARDLOCK_TERRAFORM_MODULE_URL_KEY
+              valueFrom: {secretKeyRef: {name: {{ .Values.secrets.terraformModuleUrlKey.name }}, key: {{ .Values.secrets.terraformModuleUrlKey.key }}, optional: true}}
+            {{- with .Values.config.terraformModule.defaultFeed }}
+            - {name: YARDLOCK_TERRAFORM_MODULE_DEFAULT_FEED, value: {{ . | quote }}}
+            {{- end }}
+            {{- end }}
+            {{- if not .Values.config.oci.anonymousPull }}
+            - name: YARDLOCK_OCI_TOKEN_KEY
+              valueFrom: {secretKeyRef: {name: {{ .Values.secrets.ociTokenKey.name }}, key: {{ .Values.secrets.ociTokenKey.key }}}}
+            {{- end }}
+            {{- if .Values.secrets.apiTokens.name }}
+            - {name: YARDLOCK_API_TOKENS_FILE, value: /var/run/yardlock/tokens/tokens.json}
+            {{- end }}
+            {{- if .Values.config.authProviders }}
+            - {name: YARDLOCK_AUTH_PROVIDERS_FILE, value: /etc/yardlock/auth/providers.yaml}
+            {{- end }}
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 3
+          startupProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 2
+            failureThreshold: 30
+          securityContext: {{- include "yardlock.containerSecurityContext" . | nindent 12 }}
+          resources: {{- toYaml .Values.gateway.resources | nindent 12 }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            {{- include "yardlock.appVolumeMounts" . | nindent 12 }}
+            {{- if .Values.secrets.apiTokens.name }}
+            - {name: api-tokens, mountPath: /var/run/yardlock/tokens, readOnly: true}
+            {{- end }}
+            {{- include "yardlock.authVolumeMounts" . | nindent 12 }}
+      terminationGracePeriodSeconds: 45
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 256Mi}
+        {{- include "yardlock.appVolumes" . | nindent 8 }}
+        {{- with .Values.secrets.apiTokens }}{{ if .name }}
+        - name: api-tokens
+          secret: {secretName: {{ .name }}, defaultMode: 0400, items: [{key: {{ .key }}, path: tokens.json}]}
+        {{- end }}{{ end }}
+        {{- include "yardlock.authVolumes" . | nindent 8 }}
+      {{- with .Values.gateway.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.gateway.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.gateway.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.gateway.topologySpreadConstraints }}
+      topologySpreadConstraints: {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "yardlock.fullname" . }}-gateway
+  labels: {{- include "yardlock.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+spec:
+  type: {{ .Values.gateway.service.type }}
+  selector: {{- include "yardlock.selector" (dict "ctx" . "component" "gateway") | nindent 4 }}
+  ports:
+    - {name: http, port: {{ .Values.gateway.service.port }}, targetPort: http}
+---
+# Metrics are served on a separate port and kept off the public Service/Ingress.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "yardlock.fullname" . }}-gateway-metrics
+  labels: {{- include "yardlock.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway-metrics
+spec:
+  clusterIP: None
+  selector: {{- include "yardlock.selector" (dict "ctx" . "component" "gateway") | nindent 4 }}
+  ports:
+    - {name: metrics, port: {{ .Values.config.metricsPort }}, targetPort: metrics}
+{{- if .Values.gateway.autoscaling.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "yardlock.fullname" . }}-gateway
+  labels: {{- include "yardlock.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: {{ include "yardlock.fullname" . }}-gateway}
+  minReplicas: {{ .Values.gateway.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.gateway.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: {type: Utilization, averageUtilization: {{ .Values.gateway.autoscaling.targetCPUUtilizationPercentage }}}
+{{- end }}
+{{- if .Values.gateway.pdb.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "yardlock.fullname" . }}-gateway
+  labels: {{- include "yardlock.labels" . | nindent 4 }}
+spec:
+  minAvailable: {{ .Values.gateway.pdb.minAvailable }}
+  selector:
+    matchLabels: {{- include "yardlock.selector" (dict "ctx" . "component" "gateway") | nindent 6 }}
+{{- end }}
+{{- if .Values.gateway.ingress.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "yardlock.fullname" . }}
+  labels: {{- include "yardlock.labels" . | nindent 4 }}
+  {{- with .Values.gateway.ingress.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.gateway.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with .Values.gateway.ingress.tls }}
+  tls: {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    {{- range .Values.gateway.ingress.hosts }}
+    - host: {{ .host | quote }}
+      http:
+        paths:
+          {{- range .paths }}
+          - path: {{ . }}
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "yardlock.fullname" $ }}-gateway
+                port: {name: http}
+          {{- end }}
+    {{- end }}
+{{- end }}
+{{- if .Values.metrics.serviceMonitor.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "yardlock.fullname" . }}-gateway
+  labels: {{- include "yardlock.labels" . | nindent 4 }}
+    {{- with .Values.metrics.serviceMonitor.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: gateway-metrics
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  endpoints:
+    - {port: metrics, path: /metrics, interval: {{ .Values.metrics.serviceMonitor.interval }}}
+{{- end }}

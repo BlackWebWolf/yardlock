@@ -1,0 +1,423 @@
+# Every environment variable these values map to is described in docs/configuration.md.
+nameOverride: ""
+fullnameOverride: ""
+# "test" marks a throwaway test install; testIdentityProvider refuses to render without it.
+environment: ""
+
+# Release images (docs/deploy/kubernetes.md#images). Prefer digests in production: `digest: sha256:...` wins over
+# `tag`. An empty tag means v<appVersion> of this chart (Chart.yaml), the release the chart came from.
+image:
+  gateway:
+    repository: ghcr.io/blackwebwolf/yardlock
+    tag: ""
+    digest: ""
+  scanner:
+    repository: ghcr.io/blackwebwolf/yardlock-scanner
+    tag: ""
+    digest: ""
+  # Vulnerability DBs for the scan worker. Unused with vulnDbUpdate.enabled. With
+  # worker.vulnDbArtifact it is the signed OCI artifact (docs/runbooks/vuln-db-artifact.md). Otherwise it is an image
+  # you build and host that copies the DBs from your internal mirror into the --dest of worker.vulnDbArgs; no
+  # release image exists for that, so the chart refuses to render without a repository.
+  vulnDb:
+    repository: ""
+    tag: ""
+    digest: ""
+  devidp:                                # testIdentityProvider only
+    repository: ghcr.io/blackwebwolf/yardlock-devidp
+    tag: ""
+    digest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Non-secret configuration -> YARDLOCK_* env (internal/config). Unknown YARDLOCK_ names fail `make test`.
+config:
+  logLevel: info
+  listenPort: 8080
+  metricsPort: 9090
+  requestTimeout: 60s
+  shutdownTimeout: 30s
+  publicUrl: ""           # required: external origin, e.g. https://yardlock.example.com
+  webDir: /usr/local/share/yardlock/web
+  # Enabled formats. Also available: go, terraform-module, helm; each enabled format needs a required_scanners
+  # entry in the policy (examples/policy/standard.yaml), so add the entry before listing the format here.
+  formats: [terraform, npm, oci, raw]
+  blobBackend: s3         # s3 or fs; fs only for single-replica test installs
+  s3:
+    bucket: ""            # one bucket holds approved/ and quarantine/; the scan worker's IAM role reads quarantine/ only
+    endpoint: ""          # empty = AWS S3
+    region: us-east-1
+    pathStyle: ""         # "" = path style when endpoint is set
+  oidc:
+    issuer: ""
+    clientId: ""
+    groupsClaim: groups
+    scopes: []            # empty = openid, profile, email, offline_access (the refresh token drives group re-checks)
+    displayName: ""       # login button label of this (`default`) provider; "" = "Single sign-on"
+  # More sign-in providers (YARDLOCK_AUTH_PROVIDERS_FILE, docs/runbooks/google-sign-in.md), rendered into a ConfigMap.
+  # Per provider: id, name, kind (oidc|google), client_id, client_secret_file, issuer (oidc; google defaults to
+  # accounts.google.com), scopes, require_group (default true for google), groups: {claim (oidc), static_file,
+  # google_workspace: {credentials_file, groups: {group-email: yardlock-group}}}, allowed_emails. kind google
+  # needs exactly one of allowed_hosted_domains (Workspace) or allow_any_account: true (any Google account; groups
+  # alone decide access, group-less sign-ins wait in "Waiting for access"). Files from secrets.authProviders are under /var/run/yardlock/auth/, staticGroups is
+  # /etc/yardlock/auth/static-groups.yaml. Example:
+  #   - {id: google, name: Google, kind: google, client_id: "123-abc.apps.googleusercontent.com",
+  #      client_secret_file: /var/run/yardlock/auth/google-client-secret, allowed_hosted_domains: [example.com],
+  #      groups: {static_file: /etc/yardlock/auth/static-groups.yaml}}
+  # A provider whose client_secret_file is missing or empty is skipped with a WARN; startup fails only if no sign-in method is left.
+  authProviders: []
+  # Optional seed group mapping (shown as source "static"): {users: {email: [groups]}, domains: {domain: [groups]}}.
+  # Admins assign groups in the UI (Users & groups); that is the default source for Google.
+  staticGroups: {}
+  session:
+    ttl: 12h              # absolute lifetime, at most 24h
+    idleTimeout: 1h       # at most ttl
+    groupRecheck: 5m      # IdP group re-check interval, at most idleTimeout
+  apiTokens:              # personal API tokens that signed-in users create in the UI (API tokens page)
+    maxTTL: 8760h         # longest lifetime a user may choose (365 days); new tokens default to 90 days
+    maxActive: 20         # live tokens per user
+  trustedProxies: []      # CIDRs of the ingress/load balancer whose X-Forwarded-For names the client (per-IP sign-in limit, oci.anonymousPullCIDRs)
+  adminGroups: []         # may end sessions and assign any group, admin included (/api/v1/admin/...); empty = nobody
+  memberGroups: []        # basic access only (sign in, read, request); assignable, so require_group providers can admit people
+  ciJwt:
+    issuer: ""
+    audience: ""
+    namespaces: []        # required with issuer: GitLab group/project paths allowed to authenticate
+    groups: []            # granted to every pipeline (pipelines never approve or promote)
+  githubOidc:             # GitHub Actions OIDC; audience turns it on
+    audience: ""
+    issuer: ""            # default https://token.actions.githubusercontent.com
+    repositories: []      # required with audience: owners (acme) or repositories (acme/app), optional :id pin
+    protectedRefs: []     # full refs counted as protected, e.g. [refs/heads/main, "refs/tags/v*"]
+    protectedEnvironments: []  # environment claims counted as protected
+    actorEmails: {}       # GitHub login -> sign-in email, so the actor cannot approve the run's request
+    groups: []
+  # Pipeline requests whose chain reaches these feeds need a protected ref (GitLab ref_protected=true, GitHub
+  # githubOidc.protectedRefs/protectedEnvironments); people are unaffected. [] = no feed requires it.
+  requireProtectedRefFeeds: [staging, prod]
+  revokerGroups: []       # incident responders: may revoke a version in any feed, never approve
+  auditGroups: []         # empty = API default (auditor, admin)
+  feedModes: {}           # feed -> enforce|shadow for feeds whose feeds-file mode is unset, e.g. {sandbox: shadow}. Feeds must exist
+  allowShadowProtected: false  # true lets prod/staging run in shadow, which serves unapproved bytes there
+  # Declarative feeds (YARDLOCK_FEEDS_FILE): rendered into a ConfigMap and applied by the gateway at start, audited as
+  # feed.update with before/after. Feeds missing here are kept (removal only via `yardlock feeds apply --prune`).
+  # mode is stored with the feed: `yardlock feeds apply` changes it live, but a restart re-applies this file, so keep
+  # it in step. mode/require_protected_ref must agree with feedModes/requireProtectedRefFeeds.
+  # Keys per feed: approver_groups (required), default_ttl (required, e.g. 365d or never), min_release_age (required),
+  # promotes_from, promotion_mode, promotion_min_age, mode, require_protected_ref, monitor; reader_groups is reserved.
+  # monitor: {notify_at: high, revoke_at: none, revoke_after: 0} (the defaults) decides what a re-scan finding a new
+  # advisory on an approved version does; revoke_at is opt-in because it breaks builds (docs/product.md).
+  feeds: {}
+  terraform:
+    hostname: registry.terraform.io
+    upstream: https://registry.terraform.io
+  terraformModule:
+    # Module registry (or https://registry.opentofu.org). Archives come from where it points: GitHub sources from
+    # codeload.github.com, others from their https archive hosts; networkPolicy.upstreamRegistryCIDRs must reach them.
+    upstream: https://registry.terraform.io
+    defaultFeed: ""       # feed advertised at /.well-known/terraform.json for sources naming the gateway host
+  npm:
+    upstream: https://registry.npmjs.org
+    allowUnsigned: false
+  go:
+    upstream: https://proxy.golang.org
+    # Checksum database ("<verifier key> [<url>]", GOSUMDB syntax) every module version is verified against.
+    sumdb: "sum.golang.org+033de0ae+Ac4zctda0e5eza+HJyk9SxEdh+s3Ux18htTTAD8OuAn8 https://sum.golang.org"
+  oci:
+    anonymousPull: false  # true serves pulls without credentials (explicit opt-out of auth)
+    # Anonymous pull for cluster nodes only (containerd hosts.toml cannot carry credentials): CIDRs of the node
+    # subnets get pull tokens valid from their network, logged as anonymous:<cidr>. No source NAT may sit in front
+    # of the gateway and every proxy must be in trustedProxies (docs/securing-your-environment.md). Not with anonymousPull.
+    anonymousPullCIDRs: []
+    anonymousPullFeeds: []  # feeds anonymous pulls may read; [] = all
+    endpoints: {}         # logical registry host -> dialled host (mirrors); keys are also the registries allowed besides
+                          # docker.io, ghcr.io, quay.io, registry.k8s.io, gcr.io, public.ecr.aws, mcr.microsoft.com ("host=host" admits one)
+    platforms: []         # os/arch[/variant] allow-list for image indexes
+    presignTTL: ""        # e.g. 5m: redirect blob GETs (307) to presigned S3 URLs; clients must reach S3. Needs blobBackend s3
+    defaultFeed: ""       # feed serving names whose first element is not a feed, for Docker registry-mirrors (docs/clients/docker.md)
+  helm:
+    repositories: {}      # alias -> upstream chart repository URL (the one holding index.yaml), e.g. {bitnami: https://charts.bitnami.com/bitnami};
+                          # OCI charts use the oci settings above (docs/clients/helm.md)
+  scan:
+    # Checks the scan worker runs (docs/checks.md): must satisfy the policy's required_scanners (names or kinds),
+    # or nothing of that format auto-approves. grype can replace or join trivy (its DB adds ~3.5 GB under vulnDbUpdate).
+    # noop is refused by the chart: it never satisfies a requirement.
+    scanners: [integrity, npm-heuristics, eol, trivy, osv, trivy-config, helm-images]
+    # External checks (docs/checks.md#external-checks-no-code): entries of the checks file, rendered into one ConfigMap
+    # and mounted as YARDLOCK_CHECKS_FILE on the gateway, jobs and scan workers and the vuln-db job. Trusted config:
+    # it chooses commands the scan worker runs. Name them in `scanners` to run them.
+    checks: []
+    # Check settings for the scan worker only (docs/configuration.md#scanning), key without or with the YARDLOCK_
+    # prefix, e.g. {TRIVY_CONFIG_FAIL_SEVERITY: high, GRYPE_DB_MAX_AGE: 72h}. Unknown keys fail the render.
+    settings: {}
+    trustedKeys: []       # hex Ed25519 public keys of scan workers the gateway trusts
+    timeout: 5m
+    # Two queues (lanes): scans of large versions (largeMinSize, or a format in largeFormats) run in
+    # scan_large with largeConcurrency workers, everything else in scan with concurrency - largeConcurrency (at
+    # least 1), so a multi-GB image or provider never blocks npm or lockfile scans.
+    concurrency: 2
+    largeConcurrency: 1
+    largeMinSize: 64Mi
+    largeFormats: [oci, helm]
+  # PostgreSQL roles, one per component (ADR 0005/0006). `yardlock migrate` runs as the schema owner
+  # (secrets.migrateDatabaseDsn) and creates/grants these roles; every component connects as its own.
+  # Use distinct names per database when several installs share one PostgreSQL cluster.
+  database:
+    manageRoles: true      # false = roles managed by the DBA (`yardlock migrate --print-roles` prints the SQL)
+    setPasswords: true     # migrate sets each role's password from its DSN Secret (as a SCRAM verifier)
+    roles:
+      gateway: yardlock_gateway
+      jobs: yardlock_jobs
+      scan: yardlock_scan
+      audit: yardlock_audit
+  auditAnchor:
+    trustedKeys: []        # hex Ed25519 public keys of anchor signers (current + retired) for `audit verify --anchors`
+    bucket: ""             # Object Lock bucket for audit-anchors/; empty = config.s3.bucket
+    retention: ""          # e.g. 9000h: per-object COMPLIANCE retention; empty = the bucket's default retention
+  schedule:
+    expireEvery: 5m
+    promoteEvery: 15m
+    recheckHour: 2        # UTC hour the re-scan of approved versions is anchored at
+    recheckInterval: 24h  # re-scan cadence from recheckHour: a divisor of 24h (6h, 12h) or whole days (48h); min 1h
+    renewalWindow: 720h   # file renewal requests this long before an approval expires; "0" = off
+    renewalEvery: 1h
+  # blob_gc job (jobs role): deletes quarantine blobs that only rejected versions reference, or none, after
+  # gracePeriod. Approved, pending, expired and revoked versions keep their quarantine copies.
+  blobGC:
+    enabled: false
+    every: 6h
+    gracePeriod: 168h
+    approvedRetention: ""  # e.g. 2160h: also delete approved/ copies of versions all rejected/expired/revoked that long; empty = keep
+  extraEnv: []            # env entries for gateway and jobs only (e.g. YARDLOCK_OCI_DOCKER_IO_USERNAME); scan worker: worker.extraEnv
+
+# Policy rules (YAML) from a pre-existing ConfigMap; required, hot-reloaded. It must set required_scanners for every
+# format (examples/policy/standard.yaml); the gateway and jobs refuse to start on unknown or inapplicable names.
+policy:
+  configMap: {name: yardlock-policy, key: policy.yaml}
+
+# Optional ConfigMaps mounted as files.
+files:
+  rawArtifacts: {name: "", key: artifacts.json}   # raw adapter tool definitions
+  npmKeys: {name: "", key: keys.json}             # pinned /-/npm/v1/keys document
+  helmKeyring: {name: "", key: pubring.gpg}       # chart publisher PGP keys; set = every .prov must verify
+
+# References to pre-existing Secrets. Secret values never live in this chart.
+# Each DB role has its own Secret; the chart refuses to render if two of them share a Secret key.
+secrets:
+  migrateDatabaseDsn:  {name: yardlock-db-owner, key: dsn}         # schema owner (DDL); migrate Job only
+  databaseDsn:         {name: yardlock-db, key: dsn}               # gateway role (config.database.roles.gateway)
+  jobsDatabaseDsn:     {name: yardlock-jobs-db, key: dsn}          # jobs-worker role
+  scanDatabaseDsn:     {name: yardlock-scan-db, key: dsn}          # scan role only (ADR 0006)
+  auditDatabaseDsn:    {name: yardlock-audit-db, key: dsn}         # read-only audit role (anchor CronJob)
+  auditAnchorKey:      {name: yardlock-audit-anchor-key, key: key} # Ed25519 seed (hex) signing audit anchors
+  oidcClientSecret:    {name: yardlock-oidc, key: client-secret}
+  authProviders:       {name: ""}                                  # optional: every key mounted under /var/run/yardlock/auth/
+  sessionKey:          {name: yardlock-session, key: key}          # base64, >= 32 bytes
+  sessionKeysPrevious: {name: yardlock-session, key: previous}     # optional, comma-separated
+  ociTokenKey:         {name: yardlock-oci, key: token-key}        # base64, >= 32 bytes; required unless config.oci.anonymousPull
+  terraformModuleUrlKey: {name: yardlock-terraform-module, key: url-key} # optional, read only with terraform-module enabled: base64, >= 32 bytes; signs module archive URLs; without it each gateway pod has its own key (fine for 1 replica)
+  apiTokens:           {name: "", key: tokens.json}                # optional: hashed static API tokens
+  notifySinks:         {name: "", key: sinks.json}                 # optional: Slack/webhook sinks incl. secrets
+  scanSigningKey:      {name: yardlock-scan-signing-key, key: key} # hex Ed25519 seed, an env var on the scan worker only
+
+gateway:
+  replicas: 2
+  serviceAccount:
+    create: true
+    name: ""
+    annotations: {}       # IRSA: eks.amazonaws.com/role-arn (docs/deploy/eks.md); not needed for EKS Pod Identity
+    labels: {}
+  resources:
+    requests: {cpu: 250m, memory: 256Mi, ephemeral-storage: 256Mi}
+    limits: {memory: 1Gi, ephemeral-storage: 1Gi}
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  topologySpreadConstraints: []
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 70
+  pdb:
+    enabled: true
+    minAvailable: 1
+  service:
+    type: ClusterIP
+    port: 80
+  ingress:
+    enabled: false
+    className: ""
+    annotations: {}
+    hosts:
+      - host: yardlock.example.com
+        paths: [/]
+    tls: []
+
+worker:
+  replicas: 2
+  serviceAccount:
+    create: true
+    name: ""
+    annotations: {}       # IRSA role with read-only access to quarantine/ only
+    labels: {}
+  args: ["worker", "--role=scan"]
+  # Env entries for the scan worker only, e.g. HTTPS_PROXY for an external check's env allow-list; YARDLOCK_*
+  # names are refused (check settings go in config.scan.settings).
+  extraEnv: []
+  resources:
+    requests: {cpu: 500m, memory: 512Mi, ephemeral-storage: 1Gi}
+    limits: {cpu: "2", memory: 2Gi, ephemeral-storage: 4Gi}
+  tmpSizeLimit: 4Gi
+  vulnDbSizeLimit: 2Gi
+  vulnDbArgs: ["--dest=/var/cache/yardlock/vuln"]
+  # Alternative to the mirror init container: pull the daily signed OCI artifact published by
+  # .github/workflows/vuln-db.yml (docs/runbooks/vuln-db-artifact.md). Needs image.vulnDb.repository + digest.
+  vulnDbArtifact:
+    enabled: false
+    toolsImage: {repository: "", digest: ""}   # digest-pinned image with sh, tar, oras and cosign 3.x
+    certificateIdentity: ""                    # https://github.com/<org>/<repo>/.github/workflows/vuln-db.yml@refs/heads/main
+    certificateOidcIssuer: https://token.actions.githubusercontent.com
+    registryAuthSecret: ""                     # optional kubernetes.io/dockerconfigjson Secret for a private registry
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  pdb:
+    enabled: true
+    minAvailable: 1
+  keda:
+    enabled: false
+    minReplicaCount: 1
+    maxReplicaCount: 10
+    pollingInterval: 30
+    # Queue depth of both scan lanes (Yardlock keeps its job queue in PostgreSQL).
+    postgres:
+      query: "SELECT count(*) FROM river_job WHERE state = 'available' AND queue IN ('scan', 'scan_large')"
+      targetQueryValue: "5"
+      connectionFromEnv: YARDLOCK_DATABASE_DSN_SCAN  # RLS: the scan role sees only the scan lanes
+    authenticationRef: ""   # name of an existing KEDA TriggerAuthentication (optional)
+
+migrations:
+  enabled: true
+  args: ["migrate"]
+  backoffLimit: 1
+  activeDeadlineSeconds: 600
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {memory: 256Mi}
+
+# Jobs worker: periodic jobs (expiry, hold re-check, auto promotion, advisory re-check), blob promotion
+# and notification delivery. Gateway image and credentials; leader election makes replicas safe.
+jobs:
+  replicas: 1
+  args: ["worker", "--role=jobs"]
+  resources:
+    requests: {cpu: 100m, memory: 128Mi, ephemeral-storage: 256Mi}
+    limits: {memory: 512Mi, ephemeral-storage: 1Gi}
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# Audit anchoring (ADR 0005 addendum): `yardlock audit anchor` verifies the chain against the stored
+# anchors, then writes a signed {seq, hash} of the head to audit-anchors/ in the (Object Lock) bucket.
+# A failed run means the chain no longer matches an anchor: treat it as tampering (runbooks/restore.md).
+auditAnchor:
+  enabled: true
+  schedule: "17 * * * *"
+  args: ["audit", "anchor"]
+  serviceAccount:
+    create: true
+    name: ""
+    annotations: {}       # IRSA role: s3:PutObject/GetObject on audit-anchors/* and ListBucket; no delete
+    labels: {}
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {memory: 256Mi}
+
+# In-cluster vulnerability DB refresh: a CronJob runs `yardlock vuln-db update` (scanner image) into a PVC that the
+# scan worker mounts read-only instead of the vuln-db init container. Only these pods reach the DB hosts
+# (networkPolicy.vulnDbUpdateCIDRs); the worker stays offline. A post-install hook Job seeds the PVC once.
+vulnDbUpdate:
+  enabled: false
+  schedule: "41 4 * * *"
+  args: ["vuln-db", "update", "--cache-dir=/var/cache/yardlock/vuln"]
+  seedOnInstall: true
+  activeDeadlineSeconds: 1800
+  persistence:
+    size: 5Gi              # trivy + osv npm DB ~2.2 GB, plus room for a refresh; grype needs ~3.5 GB more
+    storageClassName: ""   # "" = cluster default StorageClass
+  resources:
+    requests: {cpu: 100m, memory: 256Mi, ephemeral-storage: 512Mi}
+    limits: {memory: 1536Mi, ephemeral-storage: 3Gi}   # osv-scanner peaks near 900 MiB while unpacking
+
+# Dev OIDC provider (cmd/devidp) for automated end-to-end tests of throwaway test installs. Never enable it
+# anywhere else: users and passwords come from a pre-created Secret, and anyone with a password signs in with
+# that user's groups. Renders only with environment: test. Served under <first gateway ingress host><basePath>.
+testIdentityProvider:
+  enabled: false
+  basePath: /idp
+  configSecret: {name: yardlock-devidp, key: config.json}
+  resources:
+    requests: {cpu: 10m, memory: 16Mi}
+    limits: {memory: 64Mi}
+
+# Prometheus scraping (Prometheus Operator). Every process serves /metrics on config.metricsPort.
+# docs/observability.md lists the metrics and what to alert on.
+metrics:
+  serviceMonitor:
+    enabled: false         # ServiceMonitor for the gateway and a PodMonitor for the jobs and scan workers
+    interval: 30s
+    labels: {}
+  prometheusRule:
+    enabled: false         # the alerts in files/prometheus-rules.yaml
+    labels: {}
+
+# OpenTelemetry OTLP/HTTP push of metrics and traces from the gateway, jobs and scan workers, for an
+# OpenTelemetry Collector, Grafana Alloy, the Datadog Agent or any OTLP backend. Off while endpoint is empty and
+# useHostIP is false; /metrics keeps working either way. Allow the egress in networkPolicy.otlp.
+telemetry:
+  otlp:
+    endpoint: ""           # e.g. http://otel-collector.monitoring:4318
+    useHostIP: false       # send to an agent on the node (Datadog Agent, Alloy DaemonSet): http://<node IP>:<port>
+    port: 4318
+    headersSecret: {name: "", key: ""}  # OTEL_EXPORTER_OTLP_HEADERS ("api-key=..."), for a SaaS endpoint
+    metricsTemporality: "" # "delta" for Datadog; empty = cumulative (Prometheus, Mimir, Grafana Cloud)
+    exportInterval: 60000  # ms between metric pushes
+    traces: true           # false sends metrics only
+  resourceAttributes: ""   # OTEL_RESOURCE_ATTRIBUTES, e.g. deployment.environment=prod
+
+# Egress targets. Empty list = that egress is not allowed.
+networkPolicy:
+  enabled: true
+  dnsNamespaceLabels: {kubernetes.io/metadata.name: kube-system}
+  dnsPodLabels: {k8s-app: kube-dns}
+  ingressController:
+    namespaceLabels: {kubernetes.io/metadata.name: ingress-nginx}
+    podLabels: {}          # narrows the controller pods (egress rule below)
+    egressPorts: []        # gateway may call the controller (its own public URL, e.g. the test IdP) on these pod ports
+    cidrs: []              # extra ingress sources outside the cluster, e.g. the VPC CIDR for an AWS ALB in IP target mode
+  prometheus:
+    namespaceLabels: {kubernetes.io/metadata.name: monitoring}
+  postgresCIDRs: []
+  s3CIDRs: []            # VPC endpoint prefix-list ranges or MinIO
+  upstreamRegistryCIDRs: [] # gateway and jobs: npm/OCI/Terraform/Go/Helm chart repository upstreams, incl. the Go checksum database, module archive hosts incl. codeload.github.com (use 0.0.0.0/0 only knowingly)
+  # Excluded from a 0.0.0.0/0 upstream entry, so "the internet" does not include the cluster, the VPC or the
+  # metadata endpoint. List an internal mirror's CIDR in upstreamRegistryCIDRs to reach it. IPv6 (::/0) gets no
+  # exclusions.
+  upstreamRegistryExcept: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 127.0.0.0/8]
+  vulnDbMirrorCIDRs: []  # worker only: internal vulnerability DB mirror
+  vulnDbUpdateCIDRs: []  # vulnDbUpdate pods only: upstream trivy/osv DB hosts (443)
+  notifyCIDRs: []        # jobs only: Slack/webhook endpoints
+  # Raw egress rules added to gateway, jobs, worker and audit anchor, e.g. the cloud credential endpoint
+  # (EKS Pod Identity agent 169.254.170.23/32:80, or STS for IRSA; docs/deploy/eks.md).
+  extraEgress: []
+  # Gateway, jobs and scan workers: the OTLP endpoint (telemetry.otlp). Empty = no rule; with useHostIP list the
+  # node CIDRs.
+  otlp:
+    cidrs: []
+    namespaceLabels: {}    # an in-cluster collector's namespace, e.g. {kubernetes.io/metadata.name: monitoring}
+    podLabels: {}
+  postgresPort: 5432

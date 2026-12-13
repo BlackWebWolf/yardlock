@@ -1,0 +1,124 @@
+name: image
+
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths: ['Dockerfile', '.dockerignore', 'deploy/**', 'hack/**', 'web/**', 'go.*', 'cmd/**', 'internal/**', '.github/workflows/image.yml']
+
+permissions: {}
+
+env:
+  REGISTRY: ghcr.io # placeholder registry
+
+jobs:
+  # Pull requests only prove the images build: read-only token, nothing is pushed or signed.
+  build:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [gateway, scanner, devidp]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          target: ${{ matrix.target }}
+          platforms: linux/amd64,linux/arm64
+          push: false
+          build-args: VERSION=pr
+          cache-from: type=gha,scope=${{ matrix.target }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.target }}
+
+  # Tag builds hold the write permissions: clean build without the GHA cache (cache-poisoning vector), then
+  # keyless cosign signature by index digest. Go is cross-compiled on the runner (no QEMU). The index is signed
+  # and so is each platform manifest; each platform manifest carries its own SBOM attestation, because a syft
+  # scan of the index would describe only the runner's platform.
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: gateway, suffix: ''}
+          - {target: scanner, suffix: '-scanner'}
+          # Dev OIDC provider for throwaway test installs only (chart testIdentityProvider; ADR in docs/decisions.md).
+          - {target: devidp, suffix: '-devidp'}
+    steps:
+      # OCI repository names must be lowercase; github.repository keeps the owner's case.
+      - name: Image name
+        env:
+          SUFFIX: ${{ matrix.suffix }}
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}${SUFFIX}" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Log in to registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push (no build cache)
+        id: build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          target: ${{ matrix.target }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          no-cache: true
+          tags: ${{ env.IMAGE }}:${{ github.ref_name }}
+          build-args: VERSION=${{ github.ref_name }}
+          provenance: mode=max
+          sbom: true
+      - name: Resolve platform manifest digests
+        id: platforms
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          raw=$(docker buildx imagetools inspect --raw "${IMAGE}@${DIGEST}")
+          for arch in amd64 arm64; do
+            d=$(jq -r --arg a "$arch" '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == $a) | .digest] | first // empty' <<<"$raw")
+            [[ "$d" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "no linux/${arch} manifest in ${IMAGE}@${DIGEST}" >&2; exit 1; }
+            echo "${arch}=${d}" >> "$GITHUB_OUTPUT"
+          done
+      - name: SBOM linux/amd64 (syft)
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ env.IMAGE }}@${{ steps.platforms.outputs.amd64 }}
+          format: spdx-json
+          output-file: sbom-${{ matrix.target }}-amd64.spdx.json
+          artifact-name: sbom-${{ matrix.target }}-amd64.spdx.json
+      - name: SBOM linux/arm64 (syft)
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ env.IMAGE }}@${{ steps.platforms.outputs.arm64 }}
+          format: spdx-json
+          output-file: sbom-${{ matrix.target }}-arm64.spdx.json
+          artifact-name: sbom-${{ matrix.target }}-arm64.spdx.json
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Sign index and platform manifests, attach SBOM attestations (keyless, by digest)
+        env:
+          INDEX: ${{ steps.build.outputs.digest }}
+          AMD64: ${{ steps.platforms.outputs.amd64 }}
+          ARM64: ${{ steps.platforms.outputs.arm64 }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          cosign sign --yes "${IMAGE}@${INDEX}" "${IMAGE}@${AMD64}" "${IMAGE}@${ARM64}"
+          cosign attest --yes --type spdxjson --predicate "sbom-${TARGET}-amd64.spdx.json" "${IMAGE}@${AMD64}"
+          cosign attest --yes --type spdxjson --predicate "sbom-${TARGET}-arm64.spdx.json" "${IMAGE}@${ARM64}"

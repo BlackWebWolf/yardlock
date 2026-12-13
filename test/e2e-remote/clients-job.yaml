@@ -1,0 +1,61 @@
+# Client Job of the e2e suite (deploy/e2e/hook.sh clients). __NAME__ is replaced per run; the ConfigMap
+# __NAME__ holds clients/*.sh (+ ca.crt), __NAME__-env the client settings, Secret __NAME__ the API token.
+# Images pinned by digest: node and golang as in the Dockerfile, terraform and helm as in hack/tools.env.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: __NAME__
+  labels: {app.kubernetes.io/name: yardlock-e2e-clients}
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 900
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: yardlock-e2e-clients}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: npm
+          image: node:26-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e
+          command: ["sh", "/scripts/npm.sh"]
+          envFrom: &env
+            - configMapRef: {name: __NAME__-env}
+            - secretRef: {name: __NAME__}
+          securityContext: &sc {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: &res {requests: {cpu: 100m, memory: 128Mi, ephemeral-storage: 256Mi}, limits: {memory: 512Mi, ephemeral-storage: 1Gi}}
+          volumeMounts: &mounts [{name: scripts, mountPath: /scripts}, {name: tmp, mountPath: /tmp}]
+        - name: terraform
+          image: hashicorp/terraform:1.14.6@sha256:47767069b0be3969e5dfaf1c5b01030ce4510002dec43b68380ba7c0799c7f31
+          command: ["sh", "/scripts/terraform.sh"]
+          envFrom: *env
+          securityContext: *sc
+          resources: *res
+          volumeMounts: *mounts
+        - name: crane
+          image: gcr.io/go-containerregistry/crane:debug@sha256:e78770b31258a3846f878036d9c1f63fbe4c871f9f56990bf77fd95c013e3c1b
+          command: ["sh", "/scripts/crane.sh"]
+          envFrom: *env
+          securityContext: *sc
+          resources: *res
+          volumeMounts: *mounts
+        - name: go
+          image: golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1
+          command: ["sh", "/scripts/go.sh"]
+          envFrom: *env
+          securityContext: *sc
+          resources: {requests: {cpu: 250m, memory: 256Mi, ephemeral-storage: 256Mi}, limits: {memory: 1Gi, ephemeral-storage: 1Gi}}
+          volumeMounts: *mounts
+        - name: helm
+          image: alpine/helm:4.3.3@sha256:7a67b35df96f2ebc295072d4748a82853224c8ea70eed5aaddc107482d0589ba
+          command: ["sh", "/scripts/helm.sh"]
+          envFrom: *env
+          securityContext: *sc
+          resources: *res
+          volumeMounts: *mounts
+      volumes:
+        - {name: scripts, configMap: {name: __NAME__}}
+        - {name: tmp, emptyDir: {sizeLimit: 1Gi}}

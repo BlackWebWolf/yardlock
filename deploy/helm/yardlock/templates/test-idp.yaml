@@ -1,0 +1,92 @@
+{{- if .Values.testIdentityProvider.enabled }}
+{{- if ne .Values.environment "test" }}
+{{- fail "testIdentityProvider is for throwaway test installs only: it also needs environment: test" }}
+{{- end }}
+{{- if not .Values.gateway.ingress.enabled }}
+{{- fail "testIdentityProvider is served on the gateway ingress host: enable gateway.ingress" }}
+{{- end }}
+{{- $t := .Values.testIdentityProvider }}
+{{- if not (regexMatch "^/[a-z0-9-]+$" $t.basePath) }}
+{{- fail "testIdentityProvider.basePath must look like /idp" }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "yardlock.fullname" . }}-devidp
+  labels: {{- include "yardlock.labels" . | nindent 4 }}
+    app.kubernetes.io/component: devidp
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {{- include "yardlock.selector" (dict "ctx" . "component" "devidp") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "yardlock.selector" (dict "ctx" . "component" "devidp") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: {{- include "yardlock.podSecurityContext" . | nindent 8 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: devidp
+          image: {{ include "yardlock.image" (dict "img" .Values.image.devidp "ctx" .) | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["serve"]
+          env:
+            - {name: DEVIDP_CONFIG, value: /var/run/devidp/config.json}
+            - {name: DEVIDP_BASE_PATH, value: {{ $t.basePath | quote }}}
+          ports:
+            - {name: http, containerPort: 9000}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+          securityContext: {{- include "yardlock.containerSecurityContext" . | nindent 12 }}
+          resources: {{- toYaml $t.resources | nindent 12 }}
+          volumeMounts:
+            - {name: config, mountPath: /var/run/devidp, readOnly: true}
+      volumes:
+        - name: config
+          secret:
+            secretName: {{ $t.configSecret.name }}
+            defaultMode: 0400
+            items:
+              - {key: {{ $t.configSecret.key }}, path: config.json}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "yardlock.fullname" . }}-devidp
+  labels: {{- include "yardlock.labels" . | nindent 4 }}
+spec:
+  selector: {{- include "yardlock.selector" (dict "ctx" . "component" "devidp") | nindent 4 }}
+  ports:
+    - {name: http, port: 80, targetPort: http}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "yardlock.fullname" . }}-devidp
+  labels: {{- include "yardlock.labels" . | nindent 4 }}
+  {{- with .Values.gateway.ingress.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.gateway.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with .Values.gateway.ingress.tls }}
+  tls: {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    - host: {{ (first .Values.gateway.ingress.hosts).host | quote }}
+      http:
+        paths:
+          - path: {{ $t.basePath }}
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "yardlock.fullname" . }}-devidp
+                port: {name: http}
+{{- end }}

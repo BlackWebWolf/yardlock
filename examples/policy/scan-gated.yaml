@@ -1,0 +1,39 @@
+# Wait for scan results instead of sending an unscanned version to review;
+# the built-in invariants (no auto-approval without passing scans) still apply.
+
+# Exact check names pin the tool; standard.yaml requires kinds instead.
+required_scanners:
+  oci: [integrity, trivy]
+  npm: [integrity, osv, npm-heuristics]
+  terraform: [integrity]
+  raw: [integrity]
+  go: [integrity, osv]
+  terraform-module: [integrity]
+  helm: [integrity, trivy-config]
+
+feeds:
+  prod: {eol: fail}
+
+rules:
+  - id: wait-for-scan
+    when:
+      scan: {missing: true}
+    action: hold
+    hold_for: 15m
+    reason: scan results not in yet
+
+  - id: reject-npm-heuristics-fail
+    when:
+      format: [npm]
+      scan: {scanner: npm-heuristics, status: [fail]}
+    action: reject
+    reason: npm heuristics failed
+
+  - id: sandbox-all
+    when:
+      feed: [sandbox]
+    action: auto-approve
+    expires_in: 30d
+
+default:
+  action: review

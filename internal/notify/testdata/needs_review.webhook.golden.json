@@ -1,0 +1,12 @@
+{
+  "schema": "yardlock.event.v1",
+  "id": "6c102ff47a797333",
+  "kind": "request.needs_review",
+  "severity": "info",
+  "occurred_at": "2026-12-08T10:00:00Z",
+  "title": "Review needed: npm:lodash@4.17.21",
+  "reason": "osv: GHSA-xxxx high",
+  "request_id": 42,
+  "version_id": 7,
+  "url": "https://yardlock.example.com/requests/42"
+}

@@ -1,0 +1,286 @@
+# Local Yardlock stack (docs/runbooks/local.md). Start with `make try` (released images, lite checks) or
+# `make local-up`, which builds the images,
+# generates secrets into the `secrets` volume and exports Caddy's root certificate before starting the app.
+name: ${YARDLOCK_LOCAL_PROJECT:-yardlock-local}
+
+x-limits: &small
+  deploy: {resources: {limits: {memory: 128m}}}
+
+x-common-env: &common-env
+  YARDLOCK_LOG_LEVEL: info
+  YARDLOCK_BLOB_BACKEND: s3
+  YARDLOCK_S3_BUCKET: yardlock
+  YARDLOCK_S3_ENDPOINT: https://s3.${YARDLOCK_PUBLIC_HOSTPORT:-yardlock.localhost:8443}
+  YARDLOCK_S3_REGION: us-east-1
+  YARDLOCK_S3_PATH_STYLE: "true"
+  AWS_SHARED_CREDENTIALS_FILE: /run/secrets/yardlock/aws-credentials
+  AWS_CONFIG_FILE: /nonexistent
+  AWS_EC2_METADATA_DISABLED: "true"
+  # System roots for the public upstreams plus the local Caddy root for the IdP and the S3 endpoint.
+  SSL_CERT_DIR: /etc/ssl/certs:/run/yardlock-ca
+
+x-app-env: &app-env
+  <<: *common-env
+  YARDLOCK_PUBLIC_URL: https://${YARDLOCK_PUBLIC_HOSTPORT:-yardlock.localhost:8443}
+  YARDLOCK_POLICY_FILE: /etc/yardlock/policy.yaml
+  YARDLOCK_FEEDS_FILE: /etc/yardlock/feeds.yaml
+  YARDLOCK_NPM_KEYS_FILE: /etc/yardlock/npm-keys.json
+  YARDLOCK_RAW_ARTIFACTS_FILE: /etc/yardlock/raw-artifacts.json
+  YARDLOCK_FORMATS: ${YARDLOCK_LOCAL_FORMATS:-terraform,npm,oci,raw,go,terraform-module,helm}
+  YARDLOCK_HELM_REPOSITORIES: ${YARDLOCK_LOCAL_HELM_REPOSITORIES:-jetstack=https://charts.jetstack.io}
+  YARDLOCK_REVOKER_GROUPS: revokers
+  # upstream.localhost is the optional local upstream registry (profile `upstream`); `.localhost` makes it plain HTTP.
+  YARDLOCK_OCI_ENDPOINTS: ${YARDLOCK_LOCAL_OCI_ENDPOINTS:-upstream.localhost=upstream.localhost:5000}
+
+services:
+  postgres:
+    image: postgres:16-alpine@sha256:a0aa83bb6b608d6d3471e79745b6be0fd25f09d1ae6a2ad87bb4b0074816ffbf
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=80", "-c", "work_mem=4MB"]
+    environment:
+      POSTGRES_USER: yardlock_owner
+      POSTGRES_DB: yardlock
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg/password
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - {type: volume, source: secrets, target: /run/secrets/pg, read_only: true, volume: {subpath: postgres}}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "yardlock_owner", "-d", "yardlock"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    networks: [backend]
+    deploy: {resources: {limits: {memory: 320m}}}
+    restart: unless-stopped
+
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.57@sha256:ac75168c58bd25cb9a01ae7e41647373c53a20894ed5696f3aa2d17f12a29e6f
+    command: ["server", "-dir=/data", "-ip=seaweedfs", "-ip.bind=0.0.0.0", "-volume.max=0", "-master.volumeSizeLimitMB=1024",
+      "-s3", "-s3.port=8333", "-s3.config=/run/secrets/seaweed/s3.json"]
+    volumes:
+      - seaweed:/data
+      - {type: volume, source: secrets, target: /run/secrets/seaweed, read_only: true, volume: {subpath: seaweed}}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9333/cluster/status && wget -q -O /dev/null http://127.0.0.1:8888/"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+    networks: [backend]
+    deploy: {resources: {limits: {memory: 384m}}}
+    restart: unless-stopped
+
+  s3-init:
+    image: chrislusf/seaweedfs:4.57@sha256:ac75168c58bd25cb9a01ae7e41647373c53a20894ed5696f3aa2d17f12a29e6f
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["echo s3.bucket.list | weed shell -master=seaweedfs:9333 | grep -qw yardlock || echo 's3.bucket.create -name yardlock' | weed shell -master=seaweedfs:9333 | grep -q 'created bucket'"]
+    depends_on: {seaweedfs: {condition: service_healthy}}
+    networks: [backend]
+    restart: "no"
+    <<: *small
+
+  devidp:
+    image: yardlock-devidp:${YARDLOCK_LOCAL_TAG:-local}
+    build: {context: ../.., target: devidp}
+    environment:
+      DEVIDP_CONFIG: /run/secrets/devidp/config.json
+    volumes:
+      - {type: volume, source: secrets, target: /run/secrets/devidp, read_only: true, volume: {subpath: devidp}}
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/devidp", "healthcheck"]
+      interval: 3s
+      retries: 20
+    networks: [backend]
+    read_only: true
+    restart: unless-stopped
+    deploy: {resources: {limits: {memory: 64m}}}
+
+  caddy:
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    ports: ["127.0.0.1:${YARDLOCK_LOCAL_PORT:-8443}:${YARDLOCK_LOCAL_PORT:-8443}"]
+    environment:
+      YARDLOCK_CADDY_SITE: "${YARDLOCK_CADDY_SITE:-https://yardlock.localhost:8443}"
+      YARDLOCK_CADDY_S3_SITE: "${YARDLOCK_CADDY_S3_SITE:-https://s3.yardlock.localhost:8443}"
+    volumes:
+      - {type: bind, source: ./Caddyfile, target: /etc/caddy/Caddyfile, read_only: true}
+      - caddy_data:/data
+      - caddy_config:/config
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /data/caddy/pki/authorities/local/root.crt"]
+      interval: 2s
+      retries: 30
+    networks:
+      backend: {aliases: ["${YARDLOCK_LOCAL_HOST:-yardlock.localhost}", "s3.${YARDLOCK_LOCAL_HOST:-yardlock.localhost}"]}
+      clients: {aliases: ["${YARDLOCK_LOCAL_HOST:-yardlock.localhost}", "s3.${YARDLOCK_LOCAL_HOST:-yardlock.localhost}"]}
+    restart: unless-stopped
+    deploy: {resources: {limits: {memory: 96m}}}
+
+  migrate:
+    image: yardlock:${YARDLOCK_LOCAL_TAG:-local}
+    command: ["migrate"]
+    environment:
+      YARDLOCK_LOG_LEVEL: info
+      YARDLOCK_DATABASE_DSN_MIGRATE_FILE: /run/secrets/yardlock/dsn-owner
+      YARDLOCK_DATABASE_DSN_GATEWAY_FILE: /run/secrets/yardlock/dsn-gateway
+      YARDLOCK_DATABASE_DSN_JOBS_FILE: /run/secrets/yardlock/dsn-jobs
+      YARDLOCK_DATABASE_DSN_SCAN_FILE: /run/secrets/yardlock/dsn-scan
+      YARDLOCK_DATABASE_DSN_AUDIT_FILE: /run/secrets/yardlock/dsn-audit
+    volumes:
+      - {type: volume, source: secrets, target: /run/secrets/yardlock, read_only: true, volume: {subpath: migrate}}
+    depends_on: {postgres: {condition: service_healthy}}
+    networks: [backend]
+    restart: "no"
+    <<: *small
+
+  gateway:
+    image: yardlock:${YARDLOCK_LOCAL_TAG:-local}
+    command: ["serve"]
+    # .state/auth.env (optional) adds sign-in providers, e.g. Google: docs/runbooks/google-sign-in.md.
+    env_file: [{path: "${YARDLOCK_LOCAL_STATE_DIR:-./.state}/public.env", required: false}, {path: "${YARDLOCK_LOCAL_STATE_DIR:-./.state}/auth.env", required: false}]
+    environment:
+      <<: *app-env
+      YARDLOCK_DATABASE_DSN_GATEWAY_FILE: /run/secrets/yardlock/dsn
+      YARDLOCK_WEB_DIR: /usr/local/share/yardlock/web
+      YARDLOCK_OIDC_ISSUER: https://${YARDLOCK_PUBLIC_HOSTPORT:-yardlock.localhost:8443}/idp
+      YARDLOCK_OIDC_CLIENT_ID: yardlock-local
+      YARDLOCK_OIDC_CLIENT_SECRET_FILE: /run/secrets/yardlock/oidc-client-secret
+      YARDLOCK_OIDC_DISPLAY_NAME: Dev IdP
+      YARDLOCK_SESSION_KEY_FILE: /run/secrets/yardlock/session-key
+      YARDLOCK_OCI_TOKEN_KEY_FILE: /run/secrets/yardlock/oci-token-key
+      YARDLOCK_API_TOKENS_FILE: /run/secrets/yardlock/tokens.json
+      YARDLOCK_ADMIN_GROUPS: admins
+      YARDLOCK_MEMBER_GROUPS: developers
+      YARDLOCK_AUDIT_GROUPS: admins,auditors
+    volumes:
+      - {type: bind, source: "${YARDLOCK_LOCAL_POLICY:-../../examples/policy/standard.yaml}", target: /etc/yardlock/policy.yaml, read_only: true}
+      - {type: bind, source: "${YARDLOCK_LOCAL_FEEDS:-./feeds.yaml}", target: /etc/yardlock/feeds.yaml, read_only: true}
+      - {type: bind, source: ./npm-keys.json, target: /etc/yardlock/npm-keys.json, read_only: true}
+      - {type: bind, source: ./raw-artifacts.json, target: /etc/yardlock/raw-artifacts.json, read_only: true}
+      - {type: bind, source: "${YARDLOCK_LOCAL_STATE_DIR:-./.state}/auth", target: /etc/yardlock/auth, read_only: true, bind: {create_host_path: true}}
+      - {type: volume, source: secrets, target: /run/yardlock-ca, read_only: true, volume: {subpath: ca}}
+      - {type: volume, source: secrets, target: /run/secrets/yardlock, read_only: true, volume: {subpath: gateway}}
+    tmpfs: ["/tmp:size=256m,uid=65532,gid=65532"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      s3-init: {condition: service_completed_successfully}
+      devidp: {condition: service_healthy}
+      caddy: {condition: service_healthy}
+    networks: [backend]
+    read_only: true
+    restart: unless-stopped
+    deploy: {resources: {limits: {memory: 384m}}}
+
+  jobs:
+    image: yardlock:${YARDLOCK_LOCAL_TAG:-local}
+    command: ["worker", "--role=jobs"]
+    env_file: [{path: "${YARDLOCK_LOCAL_STATE_DIR:-./.state}/public.env", required: false}]
+    environment:
+      <<: *app-env
+      YARDLOCK_DATABASE_DSN_JOBS_FILE: /run/secrets/yardlock/dsn
+      YARDLOCK_EVALUATE_POLL_INTERVAL: 1s
+    volumes:
+      - {type: bind, source: "${YARDLOCK_LOCAL_POLICY:-../../examples/policy/standard.yaml}", target: /etc/yardlock/policy.yaml, read_only: true}
+      - {type: bind, source: "${YARDLOCK_LOCAL_FEEDS:-./feeds.yaml}", target: /etc/yardlock/feeds.yaml, read_only: true}
+      - {type: bind, source: ./npm-keys.json, target: /etc/yardlock/npm-keys.json, read_only: true}
+      - {type: bind, source: ./raw-artifacts.json, target: /etc/yardlock/raw-artifacts.json, read_only: true}
+      - {type: volume, source: secrets, target: /run/yardlock-ca, read_only: true, volume: {subpath: ca}}
+      - {type: volume, source: secrets, target: /run/secrets/yardlock, read_only: true, volume: {subpath: jobs}}
+      - {type: volume, source: jobs_tmp, target: /tmp}
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      s3-init: {condition: service_completed_successfully}
+      caddy: {condition: service_healthy}
+    networks: [backend]
+    read_only: true
+    restart: unless-stopped
+    deploy: {resources: {limits: {memory: 384m}}}
+
+  scan:
+    image: yardlock-scanner:${YARDLOCK_LOCAL_TAG:-local}
+    command: ["worker", "--role=scan"]
+    # YARDLOCK_SCAN_KEY, written by init.sh: an env var stays hidden from the checks, a file would not.
+    env_file: [{path: "${YARDLOCK_LOCAL_STATE_DIR:-./.state}/scan.env", required: false}]
+    environment:
+      <<: *common-env
+      YARDLOCK_DATABASE_DSN_SCAN_FILE: /run/secrets/yardlock/dsn
+      YARDLOCK_SCANNERS: ${YARDLOCK_LOCAL_SCANNERS:-integrity,npm-heuristics,eol,trivy,osv,trivy-config,helm-images}
+      YARDLOCK_VULN_CACHE_DIR: /tmp/vuln
+      YARDLOCK_SCAN_CONCURRENCY: "1"
+    volumes:
+      - {type: volume, source: secrets, target: /run/yardlock-ca, read_only: true, volume: {subpath: ca}}
+      - {type: volume, source: secrets, target: /run/secrets/yardlock, read_only: true, volume: {subpath: scan}}
+      - {type: volume, source: scan_tmp, target: /tmp}
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      s3-init: {condition: service_completed_successfully}
+      caddy: {condition: service_healthy}
+    networks: [backend]
+    read_only: true
+    restart: unless-stopped
+    deploy: {resources: {limits: {memory: 1536m}}}
+
+  # Optional upstream registry for demos (docs/runbooks/local.md): `dc --profile upstream up -d upstream-registry`.
+  # Images pushed to 127.0.0.1:5001 are requestable as upstream.localhost/<repo>, so a tag can be moved upstream.
+  upstream-registry:
+    image: registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+    profiles: [upstream]
+    ports: ["127.0.0.1:${YARDLOCK_LOCAL_UPSTREAM_PORT:-5001}:5000"]
+    volumes:
+      - upstream_registry:/var/lib/registry
+    networks:
+      backend: {aliases: [upstream.localhost]}
+    restart: unless-stopped
+    deploy: {resources: {limits: {memory: 64m}}}
+
+  # One-shot: `make local-anchor` signs the audit chain head; `make local-audit-verify` checks the chain against it.
+  audit:
+    image: yardlock:${YARDLOCK_LOCAL_TAG:-local}
+    command: ["audit", "anchor"]
+    profiles: [tools]
+    env_file: [{path: "${YARDLOCK_LOCAL_STATE_DIR:-./.state}/public.env", required: false}]
+    environment:
+      <<: *common-env
+      YARDLOCK_DATABASE_DSN_AUDIT_FILE: /run/secrets/yardlock/dsn
+      YARDLOCK_AUDIT_ANCHOR_KEY_FILE: /run/secrets/yardlock/anchor.key
+    volumes:
+      - {type: volume, source: secrets, target: /run/yardlock-ca, read_only: true, volume: {subpath: ca}}
+      - {type: volume, source: secrets, target: /run/secrets/yardlock, read_only: true, volume: {subpath: audit}}
+    networks: [backend]
+    read_only: true
+    restart: "no"
+    <<: *small
+
+  # Client tools (terraform, npm, crane) on a network that reaches only Caddy; trusts only the local CA.
+  clients:
+    image: yardlock-clients:${YARDLOCK_LOCAL_TAG:-local}
+    build: {context: ., dockerfile: clients.Dockerfile}
+    environment:
+      # Interactive shells (make try-shell / local-shell) source /try/profile.sh: ready-made client config as alice.
+      ENV: /try/profile.sh
+      PATH: /opt/yardlock/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+      YARDLOCK_LOCAL_HOSTPORT: ${YARDLOCK_PUBLIC_HOSTPORT:-yardlock.localhost:8443}
+    volumes:
+      - {type: volume, source: secrets, target: /run/yardlock-ca, read_only: true, volume: {subpath: ca}}
+      - {type: volume, source: secrets, target: /run/secrets/yardlock, read_only: true, volume: {subpath: clients}}
+      - {type: bind, source: ./smoke, target: /smoke, read_only: true}
+      - {type: bind, source: ./try, target: /try, read_only: true}
+      # The yardlock CLI, copied out of the gateway image by up.sh.
+      - {type: volume, source: secrets, target: /opt/yardlock/bin, read_only: true, volume: {subpath: cli}}
+    tmpfs: ["/home/node:size=512m,uid=1000,gid=1000", "/tmp:size=256m"]
+    networks: [clients]
+    read_only: true
+    restart: unless-stopped
+    deploy: {resources: {limits: {memory: 768m}}}
+
+networks:
+  backend: {}
+  # No route out: clients can only reach Caddy, so every fetch goes through Yardlock.
+  clients: {internal: true}
+
+volumes:
+  pgdata: {}
+  seaweed: {}
+  caddy_data: {}
+  caddy_config: {}
+  secrets: {}
+  jobs_tmp: {}
+  scan_tmp: {}
+  upstream_registry: {}

@@ -1,0 +1,14 @@
+services:
+  db:
+    image: postgres:16.3
+  cache:
+    image: "redis:7.2-alpine"
+  app:
+    image: ${REGISTRY:-ghcr.io/acme}/shop:${TAG:-latest}
+    build: .
+  proxy:
+    image: nginx@sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
+  other:
+    image: ${UNSET_REGISTRY}/thing:1
+  dup:
+    image: postgres:16.3

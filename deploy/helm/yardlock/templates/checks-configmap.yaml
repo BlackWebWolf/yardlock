@@ -1,0 +1,10 @@
+{{- with .Values.config.scan.checks }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "yardlock.fullname" $ }}-checks
+  labels: {{- include "yardlock.labels" $ | nindent 4 }}
+data:
+  checks.yaml: |
+    {{- toYaml (dict "checks" .) | nindent 4 }}
+{{- end }}

@@ -1,0 +1,42 @@
+{
+  "blocks": [
+    {
+      "text": {
+        "emoji": true,
+        "text": ":information_source: Review needed: npm:lodash@4.17.21",
+        "type": "plain_text"
+      },
+      "type": "header"
+    },
+    {
+      "text": {
+        "text": "osv: GHSA-xxxx high",
+        "type": "mrkdwn"
+      },
+      "type": "section"
+    },
+    {
+      "elements": [
+        {
+          "text": {
+            "text": "Open in Yardlock",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "url": "https://yardlock.example.com/requests/42"
+        }
+      ],
+      "type": "actions"
+    },
+    {
+      "elements": [
+        {
+          "text": "info | request.needs_review | 2026-12-08T10:00:00Z",
+          "type": "mrkdwn"
+        }
+      ],
+      "type": "context"
+    }
+  ],
+  "text": ":information_source: Review needed: npm:lodash@4.17.21"
+}

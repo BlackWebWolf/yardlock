@@ -1,0 +1,89 @@
+package integrity
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"strings"
+
+	"github.com/ProtonMail/go-crypto/openpgp"
+
+	"github.com/BlackWebWolf/yardlock/internal/core"
+	"github.com/BlackWebWolf/yardlock/internal/formats/raw"
+	"github.com/BlackWebWolf/yardlock/internal/formats/terraform/upstream"
+)
+
+// RawMaterial is the publisher verification data of one raw file. At least one of
+// Checksums and Signature is required. Signature signs Checksums when set, else the file.
+type RawMaterial struct {
+	Checksums    []byte
+	Signature    []byte
+	PublisherKey string // pinned ASCII-armored key or ring
+}
+
+func (s *Scanner) raw(ctx context.Context, a core.Artifact, sums map[string]hashes, rep *report) error {
+	for _, f := range a.Files {
+		if s.cfg.Source == nil {
+			rep.gap(f.Path, "no material source configured")
+			continue
+		}
+		m, err := s.cfg.Source.Raw(ctx, a.Version, f)
+		if err != nil {
+			if err := rep.fromSource(f.Path, err); err != nil {
+				return err
+			}
+			continue
+		}
+		if len(m.Checksums) == 0 && len(m.Signature) == 0 {
+			rep.gap(f.Path, "no publisher checksum or signature stored")
+			continue
+		}
+		if len(m.Checksums) > 0 {
+			s.rawChecksum(f, m, sums, rep)
+		}
+		if len(m.Signature) > 0 {
+			s.rawSignature(ctx, a, f, m, rep)
+		}
+	}
+	return nil
+}
+
+func (*Scanner) rawChecksum(f core.VersionFile, m RawMaterial, sums map[string]hashes, rep *report) {
+	want, err := raw.ChecksumFor(m.Checksums, f.Path)
+	if err != nil {
+		rep.fail(RuleChecksum, f.Path, "%v", err)
+		return
+	}
+	h, ok := sums[f.Path]
+	if !ok {
+		return
+	}
+	algo := "sha256"
+	if len(want) == 128 {
+		algo = "sha512"
+	}
+	if got := h.of(algo); got != want {
+		rep.fail(RuleChecksum, f.Path, "publisher checksum %s, bytes hash to %s", want, got)
+	}
+}
+
+func (*Scanner) rawSignature(ctx context.Context, a core.Artifact, f core.VersionFile, m RawMaterial, rep *report) {
+	ring, err := openpgp.ReadArmoredKeyRing(strings.NewReader(m.PublisherKey))
+	if err != nil || len(ring) == 0 {
+		rep.gap(f.Path, "publisher key not stored or unreadable")
+		return
+	}
+	var signed io.Reader = bytes.NewReader(m.Checksums)
+	if len(m.Checksums) == 0 {
+		rc, err := a.Open(ctx, f)
+		if err != nil {
+			rep.gap(f.Path, "open: %v", err)
+			return
+		}
+		defer func() { _ = rc.Close() }()
+		signed = rc
+	}
+	if _, err := upstream.VerifySignature(ring, signed, m.Signature); err != nil {
+		rep.fail(RuleSig, f.Path, "publisher signature: %v", err)
+	}
+}

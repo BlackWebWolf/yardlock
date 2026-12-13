@@ -1,0 +1,74 @@
+# Yardlock in GitHub Actions: check package-lock.json against a feed, then install from it. Guide: docs/clients/ci.md.
+# Copy to .github/workflows/yardlock.yml and set the env block. The server must trust GitHub Actions OIDC:
+# YARDLOCK_GITHUB_OIDC_AUDIENCE (equal to YARDLOCK_AUDIENCE below) and YARDLOCK_GITHUB_OIDC_REPOSITORIES.
+name: yardlock
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions: {}
+
+env:
+  YARDLOCK_HOST: yardlock.example.com
+  YARDLOCK_URL: https://yardlock.example.com
+  YARDLOCK_FEED: prod
+  YARDLOCK_AUDIENCE: yardlock          # must equal the server's YARDLOCK_GITHUB_OIDC_AUDIENCE
+  YARDLOCK_CLI_VERSION: v0.4.0         # release of the yardlock CLI to install
+  YARDLOCK_LOCKFILE: package-lock.json
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write                  # lets the job request an OIDC token for Yardlock
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the yardlock CLI (checked against SHA256SUMS)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          f="yardlock_${YARDLOCK_CLI_VERSION#v}_linux_amd64.tar.gz"
+          gh release download "$YARDLOCK_CLI_VERSION" --repo BlackWebWolf/yardlock --pattern "$f" --pattern SHA256SUMS --dir "$RUNNER_TEMP/yl"
+          cd "$RUNNER_TEMP/yl"
+          grep "  $f\$" SHA256SUMS | sha256sum -c -
+          gh attestation verify "$f" --repo BlackWebWolf/yardlock
+          tar -xzf "$f" yardlock
+          echo "$RUNNER_TEMP/yl" >> "$GITHUB_PATH"
+
+      # The token is short-lived (minutes): fetch it right before the steps that use it.
+      - name: Fetch the OIDC token
+        run: |
+          token=$(curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$YARDLOCK_AUDIENCE" | jq -r .value)
+          echo "::add-mask::$token"
+          echo "YARDLOCK_TOKEN=$token" >> "$GITHUB_ENV"
+
+      - name: Check the lockfile against the feed
+        run: |
+          rc=0
+          yardlock diff "$YARDLOCK_LOCKFILE" --feed "$YARDLOCK_FEED" > yardlock-diff.txt || rc=$?
+          cat yardlock-diff.txt
+          if [ "$rc" -gt 1 ]; then exit "$rc"; fi
+          awk '$1 == "missing" || $1 == "pending" { print $2, $3, $4 }' yardlock-diff.txt > yardlock-todo.txt
+          [ -s yardlock-todo.txt ] || exit 0
+          head -n 20 yardlock-todo.txt | while read -r format name version; do
+            yardlock why "$format" "$name" "$version" --feed "$YARDLOCK_FEED" || true
+          done
+          echo "::error::$YARDLOCK_LOCKFILE has versions that are not approved in feed $YARDLOCK_FEED; request them with: yardlock request $YARDLOCK_LOCKFILE --feed $YARDLOCK_FEED --reason \"...\""
+          exit 1
+
+      # npm reads the token from the environment: the file holds ${YARDLOCK_TOKEN} literally.
+      - name: Configure npm
+        run: |
+          npmrc="$RUNNER_TEMP/npmrc"
+          # shellcheck disable=SC2016 # ${YARDLOCK_TOKEN} is for npm to expand
+          printf 'registry=%s/%s/npm/\n//%s/%s/npm/:_authToken=${YARDLOCK_TOKEN}\n' \
+            "$YARDLOCK_URL" "$YARDLOCK_FEED" "$YARDLOCK_HOST" "$YARDLOCK_FEED" > "$npmrc"
+          echo "NPM_CONFIG_USERCONFIG=$npmrc" >> "$GITHUB_ENV"
+      - run: npm ci

@@ -1,0 +1,27 @@
+name: Question
+description: Ask how to set up or use Yardlock.
+labels: [question]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the [FAQ](https://github.com/BlackWebWolf/yardlock/blob/main/docs/faq.md) and the
+        [docs](https://github.com/BlackWebWolf/yardlock/tree/main/docs) first. Never include tokens, passwords or
+        internal URLs you cannot share.
+  - type: textarea
+    id: question
+    attributes:
+      label: Question
+      description: What are you trying to do, and where did you get stuck?
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: What you tried
+      description: Commands, configuration (redacted) and the output or error you got.
+  - type: input
+    id: version
+    attributes:
+      label: Yardlock version
+      description: Output of `yardlock version`, or the image tag.

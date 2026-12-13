@@ -1,0 +1,27 @@
+- group "Groups":
+  - text: ""
+  - list:
+    - listitem:
+      - checkbox "admins"
+      - text: admins admin manage users and groups, including admin
+    - listitem:
+      - checkbox "ai-tooling"
+      - text: ai-tooling approve requests into ai-tools
+    - listitem:
+      - checkbox "auditors"
+      - text: auditors read the audit log
+    - listitem:
+      - checkbox "dev-approvers" [checked]
+      - text: dev-approvers approve requests into sandbox
+    - listitem:
+      - checkbox "developers" [checked]
+      - text: developers sign in and request packages
+    - listitem:
+      - checkbox "infra-approvers"
+      - text: infra-approvers approve requests into staging
+    - listitem:
+      - checkbox "platform-approvers"
+      - text: platform-approvers approve requests into prod
+    - listitem:
+      - checkbox "revokers"
+      - text: revokers revoke versions in any feed

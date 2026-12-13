@@ -1,0 +1,14 @@
+{
+  "schema": "yardlock.event.v1",
+  "id": "73c554dd3cb7af21",
+  "kind": "signing_key.changed",
+  "severity": "critical",
+  "occurred_at": "2026-12-08T10:00:00Z",
+  "title": "Upstream signing key changed",
+  "package": "hashicorp",
+  "details": {
+    "current_keys": "BBBB",
+    "namespace": "hashicorp",
+    "recorded_keys": "AAAA"
+  }
+}

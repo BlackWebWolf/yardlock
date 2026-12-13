@@ -1,0 +1,158 @@
+# Yardlock CI template for GitLab: hidden jobs to extend, nothing runs by itself. Guide: docs/clients/ci.md.
+#
+# Copy this file into your repository (or a shared CI repository) and include it:
+#
+#   include:
+#     - local: ci/yardlock.gitlab-ci.yml        # or project: + file:, or remote:
+#   variables:
+#     YARDLOCK_HOST: yardlock.example.com
+#     YARDLOCK_FEED: prod
+#
+# Authentication is the job's own OIDC id_token, named YARDLOCK_TOKEN so that the yardlock CLI, npm (via the
+# ${YARDLOCK_TOKEN} reference in npmrc), Terraform (TF_TOKEN_<host>) and docker login all pick it up. No secret is
+# stored in GitLab. The server must trust this GitLab: YARDLOCK_CI_JWT_ISSUER, YARDLOCK_CI_JWT_AUDIENCE (equal to
+# YARDLOCK_AUDIENCE below) and YARDLOCK_CI_JWT_NAMESPACES (your group or project path).
+#
+# before_script of the setup jobs is meant to be combined with !reference when a job has its own before_script:
+#
+#   build:
+#     image: node:24
+#     extends: .yardlock-npm
+#     before_script:
+#       - !reference [.yardlock-npm, before_script]
+#       - echo "your own setup"
+#     script: npm ci
+
+variables:
+  YARDLOCK_HOST: yardlock.example.com        # Yardlock server host name, without scheme or port
+  YARDLOCK_URL: https://${YARDLOCK_HOST}     # read by the yardlock CLI
+  YARDLOCK_FEED: prod                        # feed the pipeline installs from (prod, staging, sandbox, ...)
+  YARDLOCK_AUDIENCE: yardlock                # must equal the server's YARDLOCK_CI_JWT_AUDIENCE
+  YARDLOCK_CLI_VERSION: v0.4.0               # release of the yardlock CLI that .yardlock-cli installs
+  # Where .yardlock-cli downloads yardlock_<version>_linux_<arch>.tar.gz and SHA256SUMS from. Point it at an internal
+  # mirror (for example a Yardlock raw feed, docs/clients/raw.md) when runners cannot reach github.com.
+  YARDLOCK_CLI_BASE_URL: https://github.com/BlackWebWolf/yardlock/releases/download/${YARDLOCK_CLI_VERSION}
+
+# The job's id_token, verified by the server against this GitLab's JWKS (project_path must be in
+# YARDLOCK_CI_JWT_NAMESPACES). Every job below extends it.
+.yardlock-auth:
+  id_tokens:
+    YARDLOCK_TOKEN:
+      aud: $YARDLOCK_AUDIENCE
+
+# npm: a user-level npmrc outside the checkout, so the repository's own .npmrc stays as it is (but a registry= in
+# that file wins over this one). The file holds ${YARDLOCK_TOKEN} literally; npm expands it when it reads the file.
+.yardlock-npm:
+  extends: .yardlock-auth
+  before_script:
+    - export NPM_CONFIG_USERCONFIG="$(mktemp -d)/npmrc"
+    - printf 'registry=%s/%s/npm/\n//%s/%s/npm/:_authToken=${YARDLOCK_TOKEN}\n' "$YARDLOCK_URL" "$YARDLOCK_FEED" "$YARDLOCK_HOST" "$YARDLOCK_FEED" > "$NPM_CONFIG_USERCONFIG"
+
+# Terraform / OpenTofu: provider_installation through the feed's network mirror, never the public registry. The
+# token goes into TF_TOKEN_<host> (dots become _, hyphens __), not into the file.
+.yardlock-terraform:
+  extends: .yardlock-auth
+  before_script:
+    - export TF_CLI_CONFIG_FILE="$(mktemp -d)/yardlock.tfrc"
+    - |
+      cat > "$TF_CLI_CONFIG_FILE" <<EOF
+      provider_installation {
+        network_mirror {
+          url = "${YARDLOCK_URL}/${YARDLOCK_FEED}/terraform/providers/"
+        }
+        direct {
+          exclude = ["*/*"]
+        }
+      }
+      EOF
+    - export "TF_TOKEN_$(printf '%s' "$YARDLOCK_HOST" | sed 's/-/__/g; s/\./_/g')=$YARDLOCK_TOKEN"
+
+# docker login against Yardlock's registry (read-only). Images are <host>/<feed>/<name>, for example
+# ${YARDLOCK_HOST}/${YARDLOCK_FEED}/library/alpine:3. The job image needs the docker CLI and a daemon (dind or a
+# socket). The job's own image: is pulled by the runner, not by this login; see docs/clients/ci.md.
+.yardlock-docker:
+  extends: .yardlock-auth
+  before_script:
+    - printf '%s' "$YARDLOCK_TOKEN" | docker login "$YARDLOCK_HOST" --username token --password-stdin
+
+# Installs the yardlock CLI into /usr/local/bin (or $HOME/bin when that is not writable), checked against SHA256SUMS.
+# Needs curl or wget, tar and sha256sum in the image (alpine, debian and ubuntu images have them, except curl/wget on
+# some slim images).
+.yardlock-cli:
+  extends: .yardlock-auth
+  before_script:
+    - |
+      case "$(uname -m)" in
+        x86_64|amd64) yl_arch=amd64 ;;
+        aarch64|arm64) yl_arch=arm64 ;;
+        *) echo "yardlock: unsupported runner architecture $(uname -m)" >&2; exit 1 ;;
+      esac
+      yl_file="yardlock_${YARDLOCK_CLI_VERSION#v}_linux_${yl_arch}.tar.gz"
+      yl_tmp=$(mktemp -d)
+      for f in "$yl_file" SHA256SUMS; do
+        if command -v curl >/dev/null 2>&1; then
+          curl -fsSL --retry 3 -o "$yl_tmp/$f" "$YARDLOCK_CLI_BASE_URL/$f"
+        else
+          wget -q -O "$yl_tmp/$f" "$YARDLOCK_CLI_BASE_URL/$f"
+        fi
+      done
+      grep "  ${yl_file}\$" "$yl_tmp/SHA256SUMS" > "$yl_tmp/sum" || { echo "yardlock: $yl_file not in SHA256SUMS" >&2; exit 1; }
+      (cd "$yl_tmp" && sha256sum -c sum)
+      yl_bin=/usr/local/bin
+      [ -w "$yl_bin" ] || { yl_bin="$HOME/bin"; mkdir -p "$yl_bin"; export PATH="$yl_bin:$PATH"; }
+      tar -xzf "$yl_tmp/$yl_file" -C "$yl_bin" yardlock
+      rm -rf "$yl_tmp"
+      yardlock version
+
+# Checks a lockfile against the feed without changing anything: every entry that is not approved there is listed,
+# and for each one `yardlock why` prints its state, the open request's link, or the `yardlock request` command and
+# the request form URL. Fails when anything is missing or still pending, because the install would fail too.
+# YARDLOCK_LOCKFILE: package-lock.json, npm-shrinkwrap.json, .terraform.lock.hcl, go.sum, go.mod, Chart.lock,
+# yardlock-tools.yaml, a Dockerfile or a Kubernetes manifest (.yaml).
+.yardlock-lockfile-check:
+  extends: .yardlock-cli
+  image: alpine:3
+  variables:
+    YARDLOCK_LOCKFILE: package-lock.json
+    YARDLOCK_WHY_LIMIT: "20"                 # explain at most this many entries; the table lists all of them
+  script:
+    - |
+      rc=0
+      yardlock diff "$YARDLOCK_LOCKFILE" --feed "$YARDLOCK_FEED" > yardlock-diff.txt || rc=$?
+      cat yardlock-diff.txt
+      # 1 = something is missing; anything else non-zero (auth 3, server 7, usage 2) is not a lockfile answer.
+      if [ "$rc" -gt 1 ]; then exit "$rc"; fi
+      awk '$1 == "missing" || $1 == "pending" { print $2, $3, $4 }' yardlock-diff.txt > yardlock-todo.txt
+      if [ ! -s yardlock-todo.txt ]; then
+        echo "Every entry of $YARDLOCK_LOCKFILE is approved in feed $YARDLOCK_FEED."
+        exit 0
+      fi
+      echo
+      echo "Not installable from feed $YARDLOCK_FEED yet:"
+      head -n "$YARDLOCK_WHY_LIMIT" yardlock-todo.txt | while read -r format name version; do
+        echo
+        yardlock why "$format" "$name" "$version" --feed "$YARDLOCK_FEED" || true
+      done
+      echo
+      echo "To request everything in $YARDLOCK_LOCKFILE at once (from your machine, or the request job):"
+      echo "  yardlock request $YARDLOCK_LOCKFILE --feed $YARDLOCK_FEED --reason \"...\""
+      exit 1
+  artifacts:
+    when: always
+    paths: [yardlock-diff.txt]
+    expire_in: 1 week
+
+# Files an approval request for the lockfile and waits for the decision (exit 0 approved, 8 still undecided at the
+# timeout, 9 rejected or otherwise not installable). Run it manually: requests are for people to review. When the
+# feed chain reaches a feed with require_protected_ref (staging and prod by default), run it on a protected branch,
+# or set YARDLOCK_TARGET to a feed that does not require one (sandbox).
+.yardlock-lockfile-request:
+  extends: .yardlock-cli
+  image: alpine:3
+  variables:
+    YARDLOCK_LOCKFILE: package-lock.json
+    YARDLOCK_TARGET: ""                      # last feed to reach; empty = end of the feed's promotion chain
+    YARDLOCK_WAIT: 30m                       # keep it below the job timeout: the id_token expires with the job
+    YARDLOCK_REASON: "$CI_PROJECT_PATH: $YARDLOCK_LOCKFILE at $CI_COMMIT_SHORT_SHA ($CI_PIPELINE_URL)"
+  script:
+    - yardlock request "$YARDLOCK_LOCKFILE" --feed "$YARDLOCK_FEED" ${YARDLOCK_TARGET:+--target "$YARDLOCK_TARGET"} --reason "$YARDLOCK_REASON" --wait="$YARDLOCK_WAIT" --exit-code

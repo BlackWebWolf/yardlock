@@ -1,0 +1,4 @@
+- region "What happens if you submit":
+  - paragraph: "Revoked: cannot be requested"
+  - paragraph: "docker.io/library/node 14 → sha256:8a8a8a8a8a8a"
+  - paragraph: "Revoked on 2026-12-07 15:20 UTC by oidc:dana@example.com: out of date. Revoked versions are never approved again, so this one cannot be requested. Pick another version."

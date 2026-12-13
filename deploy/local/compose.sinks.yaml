@@ -1,0 +1,17 @@
+# Notification sinks (docs/notifications.md): added by lib.sh when .state/sinks.json exists. Gateway and jobs both
+# send notifications. host.docker.internal reaches a receiver on the host (Docker Desktop and colima map it already;
+# Linux needs the host-gateway entry).
+x-sinks-env: &sinks-env
+  YARDLOCK_NOTIFY_SINKS_FILE: /etc/yardlock/sinks.json
+x-sinks-volume: &sinks-volume
+  {type: bind, source: "${YARDLOCK_LOCAL_STATE_DIR:-./.state}/sinks.json", target: /etc/yardlock/sinks.json, read_only: true}
+
+services:
+  gateway:
+    environment: *sinks-env
+    volumes: [*sinks-volume]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+  jobs:
+    environment: *sinks-env
+    volumes: [*sinks-volume]
+    extra_hosts: ["host.docker.internal:host-gateway"]

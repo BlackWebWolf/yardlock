@@ -1,0 +1,10 @@
+{{- with .Values.config.feeds }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "yardlock.fullname" $ }}-feeds
+  labels: {{- include "yardlock.labels" $ | nindent 4 }}
+data:
+  feeds.yaml: |
+    {{- toYaml (dict "feeds" .) | nindent 4 }}
+{{- end }}

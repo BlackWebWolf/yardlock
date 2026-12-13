@@ -1,0 +1,37 @@
+yardlock: approval-gated package gateway
+
+Usage: yardlock <command> [arguments]
+
+Server and operator commands (configured by YARDLOCK_* variables, see docs/configuration.md):
+  serve                    run the gateway: package endpoints, API and web UI
+  migrate                  apply database migrations and create the runtime roles
+  migrate --print-roles    print the role SQL instead, for DBAs who manage roles themselves
+  worker --role=scan       run the scan worker
+  worker --role=jobs       run the jobs worker: evaluation, expiry, promotion, rechecks, notifications
+  audit verify             verify the audit log hash chain (--from N, --to N, --anchors)
+  audit anchor             sign the audit chain head and store it in the blob store
+  feeds apply --file FILE  apply a feeds file to the database (--dry-run, --prune)
+  feeds show               print the stored feeds (--format yaml|json)
+  shadow-report            report what shadow-mode feeds would have blocked (--feed, --since, --format)
+  vuln-db update           download the offline vulnerability databases into the scan cache
+  version                  print the version
+  help                     show this help
+
+Client commands (server from --url or YARDLOCK_URL, token from --token or YARDLOCK_TOKEN; --help for flags):
+  request                  request approval of a lockfile, Dockerfile or single package
+  status                   show a request with per-item outcome and scan summary
+  approve                  approve a request's items
+  reject                   reject a request's items
+  promote                  promote an approved version into the next feed
+  revoke                   revoke an approved version in all feeds
+  accept-risk              accept the risk of one finding of an approved version in a feed
+  diff                     compare a lockfile with a feed (exit 1 if anything is missing)
+  export                   list approved versions of a feed with expiry
+  sbom                     export what a feed allows as a CycloneDX 1.6 SBOM
+  where-used               show which clients (CI projects, tokens) pulled a package, by version and feed
+  changes                  list what was approved, promoted, rejected, revoked or expired in a feed
+  seed                     build a catalog seeding plan from repos, cluster pods and tools (dry run by default)
+  why                      explain why a version is or is not installable, and how to request it
+  setup                    print or --write client configuration for a feed: npm, go, terraform, helm, docker, containerd
+  me                       show the authenticated principal
+  mcp                      serve the Model Context Protocol on stdin/stdout for AI coding agents (check, list, request)

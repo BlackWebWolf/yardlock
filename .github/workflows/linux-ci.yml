@@ -1,0 +1,95 @@
+name: linux-ci
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['docs/**', '**/*.md']
+  pull_request:
+    paths-ignore: ['docs/**', '**/*.md']
+  schedule:
+    - cron: '17 3 * * *' # nightly: e2e + govulncheck only
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
+
+env:
+  GOVULNCHECK_VERSION: v1.10.0
+
+jobs:
+  integration:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Integration tests (testcontainers, race)
+        run: go test -tags integration -race ./...
+
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      TRIVY_CACHE_DIR: ${{ github.workspace }}/.cache/trivy
+      OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY: ${{ github.workspace }}/.cache/osv
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install terraform (SHA256SUMS GPG-verified against pinned key; hack/tools.env)
+        run: |
+          set -euo pipefail
+          sh hack/fetch-terraform.sh amd64 "$RUNNER_TEMP/tools"
+          sudo install -m 0755 "$RUNNER_TEMP/tools/terraform" /usr/local/bin/terraform
+          terraform version
+      - name: Install trivy and osv-scanner (sha256 + cosign / SLSA verified; hack/tools.env)
+        run: |
+          set -euo pipefail
+          sh hack/fetch-tools.sh amd64 "$RUNNER_TEMP/tools"
+          sudo install -m 0755 "$RUNNER_TEMP/tools/trivy" /usr/local/bin/trivy
+          sudo install -m 0755 "$RUNNER_TEMP/tools/osv-scanner" /usr/local/bin/osv-scanner
+          trivy --version
+          osv-scanner --version
+      - name: Download scanner vulnerability databases
+        run: |
+          set -euo pipefail
+          mkdir -p "$TRIVY_CACHE_DIR" "$OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY"
+          trivy image --download-db-only --cache-dir "$TRIVY_CACHE_DIR"
+          # Scan result is irrelevant here (it has findings by design); only the DB download matters.
+          osv-scanner scan source --offline-vulnerabilities --download-offline-databases -L web/package-lock.json -L go.mod || true
+          for eco in npm Go; do test -n "$(find "$OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY" -path "*/$eco/*.zip" -print -quit)" || { echo "no OSV $eco database"; exit 1; }; done
+      - name: e2e + scanner tests
+        run: go test -tags "integration e2e scanners" ./...
+
+  govulncheck:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION} -tags integration ./...

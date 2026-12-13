@@ -1,0 +1,15 @@
+.git
+.github
+.claude
+bin
+deploy
+docs
+web/node_modules
+web/dist
+web/dist-mock
+web/e2e
+web/playwright-report
+web/test-results
+**/*.test
+*.md
+!README.md

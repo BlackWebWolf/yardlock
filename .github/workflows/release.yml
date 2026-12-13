@@ -1,0 +1,125 @@
+name: release
+
+# CLI binaries for v* tags: yardlock_<version>_<os>_<arch>.tar.gz (zip for windows), SHA256SUMS and GitHub artifact
+# attestations, published as the tag's GitHub release with the notes of that version's CHANGELOG.md section.
+# Container images are built by image.yml.
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths: ['hack/release-*.sh', 'Makefile', 'go.*', 'cmd/yardlock/**', '.github/workflows/release.yml']
+
+permissions: {}
+
+jobs:
+  # Pull requests only prove the archives build and the notes extractor works: read-only token, nothing is attested.
+  check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - run: sh hack/release-notes-test.sh
+      - run: sh hack/release-build.sh v0.0.0-pr dist
+      - name: Linux binary runs and reports the version
+        run: |
+          tar -xzOf dist/yardlock_0.0.0-pr_linux_amd64.tar.gz yardlock > yl
+          chmod +x yl
+          test "$(./yl version)" = v0.0.0-pr
+
+  # Clean build on tags: no Go module or build cache (cache-poisoning vector). Holds the attestation permissions,
+  # not contents: write.
+  build:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # The chart's default image tag is v<appVersion>: a tag the chart does not name fails here and publishes nothing.
+      - name: Chart version matches the tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          want="${TAG#v}"
+          chart=deploy/helm/yardlock/Chart.yaml
+          got=$(awk '$1 == "version:" {v = $2} $1 == "appVersion:" {gsub(/"/, "", $2); a = $2} END {print v " " a}' "$chart")
+          [ "$got" = "$want $want" ] || { echo "$chart: version/appVersion are '$got', the tag needs $want for both (RELEASING.md step 1)" >&2; exit 1; }
+      # Before building: a tag without a CHANGELOG.md section fails here and publishes nothing.
+      - name: Release notes
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          sh hack/release-notes-test.sh
+          sh hack/release-notes.sh "$TAG" CHANGELOG.md > release-notes.md
+      - name: Build archives
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          sh hack/release-build.sh "$TAG" dist
+          tar -xzOf "dist/yardlock_${TAG#v}_linux_amd64.tar.gz" yardlock > yl
+          chmod +x yl
+          test "$(./yl version)" = "$TAG"
+          mv release-notes.md dist/
+      # One provenance attestation covering every archive and bare binary, so both a downloaded archive and the
+      # extracted binary verify with gh attestation verify.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/yardlock_*
+            dist/bin/*/yardlock*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: |
+            dist/yardlock_*
+            dist/SHA256SUMS
+            dist/release-notes.md
+          if-no-files-found: error
+          retention-days: 7
+
+  # Only this job can write to the repository: it creates the tag's release, or updates the notes and replaces the
+  # assets of an existing one (a re-run). No checkout, no build: it publishes what build attested.
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: dist
+      - name: Verify checksums
+        working-directory: dist
+        run: sha256sum -c SHA256SUMS
+      - name: Create or update the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          pre=false
+          case "$TAG" in *-*) pre=true ;; esac   # v1.0.0-rc.1 is a prerelease
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TAG" --notes-file dist/release-notes.md --prerelease="$pre"
+            gh release upload "$TAG" --clobber dist/yardlock_* dist/SHA256SUMS
+          else
+            gh release create "$TAG" --verify-tag --title "$TAG" --notes-file dist/release-notes.md --prerelease="$pre" \
+              dist/yardlock_* dist/SHA256SUMS
+          fi

@@ -1,0 +1,23 @@
+# YARDLOCK_FEEDS_FILE of the local stack; groups match deploy/local/users.json.
+# The policy (examples/policy/standard.yaml, or try.yaml for `make try`) auto-approves sandbox versions with a clean scan.
+feeds:
+  sandbox:
+    approver_groups: [sandbox-approvers]
+    default_ttl: 30d
+    min_release_age: 0
+    mode: enforce
+    require_protected_ref: false
+  staging:
+    approver_groups: [staging-approvers]
+    default_ttl: 365d
+    min_release_age: 7d
+    promotes_from: sandbox
+    mode: enforce
+    require_protected_ref: true
+  prod:
+    approver_groups: [prod-approvers]
+    default_ttl: 365d
+    min_release_age: 7d
+    promotes_from: staging
+    mode: enforce
+    require_protected_ref: true
