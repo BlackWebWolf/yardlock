@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -153,6 +154,24 @@ func TestApplyFeedSpecs(t *testing.T) {
 	}
 	if len(events("feed.create")) != 1 || len(events("feed.delete")) != 1 {
 		t.Fatalf("create/delete events missing")
+	}
+
+	if prod.Monitor != core.DefaultFeedMonitor() {
+		t.Fatalf("prod monitor without a monitor block = %+v", prod.Monitor)
+	}
+	withMonitor := strings.Replace(feedsDoc, "    promotion_min_age: 3d\n",
+		"    promotion_min_age: 3d\n    monitor: {notify_at: medium, revoke_at: critical, revoke_after: 72h}\n", 1)
+	plan, err = apply(withMonitor, catalog.ApplyFeedOptions{})
+	if err != nil || len(plan.Changes) != 1 || plan.Changes[0].After["monitor.revoke_at"] != "critical" ||
+		plan.Changes[0].Before["monitor.revoke_at"] != "none" || plan.Changes[0].After["monitor.revoke_after"] != "3d" {
+		t.Fatalf("monitor change = %+v %v", plan, err)
+	}
+	prod, _ = cat.GetFeed(ctx, "prod")
+	if want := (core.FeedMonitor{NotifyAt: core.SeverityMedium, RevokeAt: core.SeverityCritical, RevokeAfter: 72 * time.Hour}); prod.Monitor != want {
+		t.Fatalf("stored monitor = %+v", prod.Monitor)
+	}
+	if plan, err := apply(withMonitor, catalog.ApplyFeedOptions{}); err != nil || len(plan.Changes) != 0 {
+		t.Fatalf("monitor re-apply = %+v %v", plan, err)
 	}
 	if err := audit.New(pool).Verify(ctx, 1, 0); err != nil {
 		t.Fatalf("audit chain: %v", err)

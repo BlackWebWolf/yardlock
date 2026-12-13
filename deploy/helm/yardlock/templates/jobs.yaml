@@ -34,6 +34,7 @@ spec:
             - {name: YARDLOCK_EXPIRE_EVERY, value: {{ .Values.config.schedule.expireEvery | quote }}}
             - {name: YARDLOCK_PROMOTE_EVERY, value: {{ .Values.config.schedule.promoteEvery | quote }}}
             - {name: YARDLOCK_RECHECK_HOUR, value: {{ .Values.config.schedule.recheckHour | quote }}}
+            - {name: YARDLOCK_RECHECK_INTERVAL, value: {{ .Values.config.schedule.recheckInterval | default "24h" | quote }}}
             - {name: YARDLOCK_RENEWAL_WINDOW, value: {{ .Values.config.schedule.renewalWindow | quote }}}
             - {name: YARDLOCK_RENEWAL_EVERY, value: {{ .Values.config.schedule.renewalEvery | quote }}}
             - {name: YARDLOCK_BLOB_GC_ENABLED, value: {{ .Values.config.blobGC.enabled | quote }}}

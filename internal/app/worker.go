@@ -94,7 +94,8 @@ func NewWorker(ctx context.Context, cfg config.Config, log *slog.Logger, role co
 	}
 	if role == config.RoleJobs {
 		o.Workers = workers
-		pc := schedule.PeriodicConfig{ExpireEvery: cfg.ExpireEvery, PromoteEvery: cfg.PromoteEvery, RecheckHour: cfg.RecheckHour}
+		pc := schedule.PeriodicConfig{ExpireEvery: cfg.ExpireEvery, PromoteEvery: cfg.PromoteEvery, RecheckHour: cfg.RecheckHour,
+			RecheckInterval: cfg.RecheckInterval}
 		if cfg.RenewalWindow > 0 {
 			pc.RenewEvery = cfg.RenewalEvery
 		}
@@ -140,7 +141,8 @@ func (w *Worker) buildJobs(workers *river.Workers, o WorkerOptions) error {
 		return err
 	}
 	s := &schedule.Scheduler{Catalog: w.Catalog, Policy: pol, Queue: w.Queue, Now: w.Now, Logger: w.Log,
-		VerifyScan: verifier(trusted), Renewals: w.Catalog, RenewalWindow: w.Config.RenewalWindow, Hooks: w.Notifier}
+		VerifyScan: verifier(trusted), Renewals: w.Catalog, RenewalWindow: w.Config.RenewalWindow, Hooks: w.Notifier,
+		RecheckHour: w.Config.RecheckHour, RecheckInterval: w.Config.RecheckInterval}
 	ps := *s
 	ps.Catalog = approval.GatedCatalog{Catalog: w.Catalog, Promotions: w.promotions(pol, trusted)}
 	deliver, err := notify.NewDeliverer(w.sinks, notify.DelivererOptions{Logger: w.Log, Now: w.Now})
@@ -189,6 +191,7 @@ func (w *Worker) buildJobs(workers *river.Workers, o WorkerOptions) error {
 		go w.notifyScanFailures(ctx)
 		go w.enqueueEvaluations(ctx)
 		go w.sweepSessions(ctx)
+		w.monitorLoops(ctx, verifier(trusted))
 		return pol.Run(ctx)
 	}
 	w.Log.Info("jobs worker ready")
@@ -228,14 +231,18 @@ func (w *Worker) expire(ctx context.Context, s *schedule.Scheduler) error {
 	return nil
 }
 
-// recheck runs the nightly advisory re-scan, then announces versions that entered the expiry
-// window during the last day, so each version is announced once.
+// recheck runs the advisory re-scan, then announces versions that entered the expiry window since the previous
+// re-scan, so each version is announced once.
 func (w *Worker) recheck(ctx context.Context, s *schedule.Scheduler) error {
 	if err := s.RecheckAll(ctx); err != nil {
 		return err
 	}
 	now := w.Now().UTC()
-	lo, hi := now.Add(notify.ExpiringWindow-24*time.Hour), now.Add(notify.ExpiringWindow)
+	every := w.Config.RecheckInterval
+	if every <= 0 {
+		every = 24 * time.Hour
+	}
+	lo, hi := now.Add(notify.ExpiringWindow-every), now.Add(notify.ExpiringWindow)
 	cursor := ""
 	for {
 		vs, next, err := w.Catalog.ListVersions(ctx, core.VersionFilter{

@@ -65,7 +65,8 @@ the override is recorded as `override_scans` in the decision's audit event.
 |---|---|
 | `request --json` | array of Request objects: one per batch of up to 500 items, so a large lockfile files several requests |
 | `status --json`, `approve --json`, `reject --json` | one Request object, the same shape as each element of `request --json` |
-| `why --json` | the version resolve object: `known`, `resolved` (`id`, `version`, `digest`, `display_version`, `state`, `expires_at`), `revocation`, `feeds[]` (`feed`, `state`, `request_id`), `can_request` |
+| `why --json` | the version resolve object: `known`, `resolved` (`id`, `version`, `digest`, `display_version`, `state`, `expires_at`), `revocation`, `feeds[]` (`feed`, `state`, `request_id`; for an approved version also `pending_revocation` `{deadline, findings}` or null and `accepted_findings`), `can_request` |
+| `accept-risk --json` | `{feed, finding, reason, accepted_by, accepted_at}` |
 | `diff --json` | `{feed, summary: {approved, pending, missing}, entries[]}` |
 | `export --format json` | array of `{format, package, version, digest, tags, approved_at, expires_at}`; `tags` lists the version's aliases (OCI tags, npm dist-tags) and is left out when there are none |
 
@@ -73,6 +74,19 @@ To treat both alike, wrap the status object in a list (`yardlock status 1234 --j
 `why --json` are `approved`, `pending`, `requestable`, `unknown`, `rejected`, `expired` and `revoked`; request
 outcomes (`outcome_summary.state`) are `scanning`, `in_review`, `approved`, `partly_approved`, `rejected`, `revoked`,
 `lapsed` and `cancelled`.
+
+## Approved, then vulnerable: yardlock accept-risk
+
+When a re-scan finds a new advisory on an approved version and the feed's `monitor.revoke_after` schedules a
+revocation, `why` (per feed) and `status` (per approved item) print the deadline and the finding ids. An approver of
+that feed who decides the risk is acceptable records it:
+
+```sh
+yardlock accept-risk 1234 --feed prod --finding CVE-2026-1234 --reason "not reachable: we never parse untrusted YAML"
+```
+
+It cancels the pending revocation for that finding in that feed, stops further notifications for it there and is
+audited as `finding.accept`. Pipelines cannot accept. See [product.md](product.md#approved-then-vulnerable).
 
 ## Client configuration: yardlock setup
 

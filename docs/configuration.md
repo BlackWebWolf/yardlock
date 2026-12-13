@@ -185,7 +185,8 @@ keyed without the prefix (`{TRIVY_CONFIG_FAIL_SEVERITY: high}`); other worker va
 | `YARDLOCK_EVALUATE_POLL_INTERVAL` | `2s` | | jobs | How often the jobs worker looks for stored verdicts to evaluate. |
 | `YARDLOCK_EXPIRE_EVERY` | `5m` | | jobs | Interval of the approval expiry job. |
 | `YARDLOCK_PROMOTE_EVERY` | `15m` | | jobs | Interval of the scheduled feed promotion job. |
-| `YARDLOCK_RECHECK_HOUR` | `2` | | jobs | UTC hour (0-23) of the nightly advisory re-scan. |
+| `YARDLOCK_RECHECK_HOUR` | `2` | | jobs | UTC hour (0-23) the advisory re-scan of approved versions is anchored at. |
+| `YARDLOCK_RECHECK_INTERVAL` | `24h` | | jobs | Re-scan cadence from `YARDLOCK_RECHECK_HOUR`: at least `1h`, and a divisor of 24h (`6h` = 02:00, 08:00, ...) or whole days (`48h`). Each run enqueues one scan per approved version in batches of 100 a minute apart. New findings go to the feed's `monitor` setting (see [product.md](product.md#approved-then-vulnerable)). |
 | `YARDLOCK_RENEWAL_WINDOW` | `720h` | | jobs | Approvals that expire within this window are filed, per feed, into one open `renewal` request; `0` turns the renewal job off. |
 | `YARDLOCK_RENEWAL_EVERY` | `1h` | | jobs | Interval of the renewal job. |
 

@@ -141,9 +141,11 @@ func (c *Catalog) writeFeedSpecs(ctx context.Context, tx pgx.Tx, specs []feedcon
 				default_approval_ttl = make_interval(secs => $3::double precision),
 				min_release_age = make_interval(secs => $4::double precision),
 				promotes_from = (SELECT id FROM feeds WHERE name = $5::text),
-				promotion_mode = $6, promotion_min_age = make_interval(secs => $7::double precision), mode = $8
+				promotion_mode = $6, promotion_min_age = make_interval(secs => $7::double precision), mode = $8,
+				monitor_notify_at = $9, monitor_revoke_at = $10, monitor_revoke_after = make_interval(secs => $11::double precision)
 			WHERE name = $1`,
-			s.Name, s.ApproverGroups, secs(ttl), s.MinReleaseAge.Seconds(), from, s.PromotionMode, s.PromotionMinAge.Seconds(), specMode(s))
+			s.Name, orEmptyStrings(s.ApproverGroups), secs(ttl), s.MinReleaseAge.Seconds(), from, s.PromotionMode, s.PromotionMinAge.Seconds(), specMode(s),
+			core.MonitorLevel(s.Monitor.NotifyAt), core.MonitorLevel(s.Monitor.RevokeAt), s.Monitor.RevokeAfter.Seconds())
 		if err != nil {
 			return mapErr(err)
 		}
@@ -195,11 +197,19 @@ func feedState(f core.Feed, idName map[core.ID]string) map[string]any {
 		ttl = feedconfig.FormatDuration(f.DefaultApprovalTTL)
 	}
 	groups := slices.Compact(slices.Sorted(slices.Values(f.ApproverGroups)))
-	return map[string]any{
+	out := map[string]any{
 		"approver_groups": orEmptyStrings(groups), "default_ttl": ttl, "min_release_age": feedconfig.FormatDuration(f.MinReleaseAge),
 		"promotes_from": from, "promotion_mode": string(f.PromotionMode), "promotion_min_age": feedconfig.FormatDuration(f.PromotionMinAge),
 		"mode": modeState(f.Mode),
 	}
+	addMonitorState(out, f.Monitor)
+	return out
+}
+
+func addMonitorState(out map[string]any, m core.FeedMonitor) {
+	out["monitor.notify_at"] = core.MonitorLevel(m.NotifyAt)
+	out["monitor.revoke_at"] = core.MonitorLevel(m.RevokeAt)
+	out["monitor.revoke_after"] = feedconfig.FormatDuration(m.RevokeAfter)
 }
 
 func specState(s feedconfig.Spec) map[string]any {
@@ -207,11 +217,13 @@ func specState(s feedconfig.Spec) map[string]any {
 	if s.DefaultTTL > 0 {
 		ttl = feedconfig.FormatDuration(s.DefaultTTL)
 	}
-	return map[string]any{
+	out := map[string]any{
 		"approver_groups": orEmptyStrings(s.ApproverGroups), "default_ttl": ttl, "min_release_age": feedconfig.FormatDuration(s.MinReleaseAge),
 		"promotes_from": s.PromotesFrom, "promotion_mode": s.PromotionMode, "promotion_min_age": feedconfig.FormatDuration(s.PromotionMinAge),
 		"mode": modeState(ptrOr(specMode(s), "")),
 	}
+	addMonitorState(out, s.Monitor)
+	return out
 }
 
 // ModeUnset is how plans and audit events show a feed whose mode no feeds file sets.

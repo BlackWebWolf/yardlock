@@ -207,6 +207,8 @@ func (a *API) feedView(f core.Feed, names map[core.ID]string) map[string]any {
 		"default_approval_ttl_seconds": nil, "promotes_from": nil, "promotion_mode": string(mode),
 		"promotion_min_age_seconds": int64(f.PromotionMinAge.Seconds()), "approver_groups": orEmpty(f.ApproverGroups),
 		"created_at": f.CreatedAt.UTC(), "require_protected_ref": slices.Contains(a.protectedRefFeeds, f.Name),
+		"monitor": map[string]any{"notify_at": core.MonitorLevel(f.Monitor.NotifyAt), "revoke_at": core.MonitorLevel(f.Monitor.RevokeAt),
+			"revoke_after_seconds": int64(f.Monitor.RevokeAfter.Seconds())},
 	}
 	if f.DefaultApprovalTTL > 0 {
 		out["default_approval_ttl_seconds"] = int64(f.DefaultApprovalTTL.Seconds())

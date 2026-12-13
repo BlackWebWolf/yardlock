@@ -17,6 +17,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/BlackWebWolf/yardlock/internal/core"
 	"github.com/BlackWebWolf/yardlock/internal/formats/blocked"
 	"github.com/BlackWebWolf/yardlock/internal/webroutes"
 )
@@ -35,6 +36,8 @@ type Spec struct {
 	// Mode and RequireProtectedRef are process settings (config), nil = not set in the file.
 	Mode                *blocked.Mode
 	RequireProtectedRef *bool
+	// Monitor is what a re-scan finding something new on an approved version does; core.DefaultFeedMonitor when unset.
+	Monitor core.FeedMonitor
 }
 
 // File is the parsed feeds file, sorted by feed name.
@@ -56,16 +59,23 @@ type fileDoc struct {
 }
 
 type specDoc struct {
-	ApproverGroups      *[]string `yaml:"approver_groups"`
-	DefaultTTL          *string   `yaml:"default_ttl"`
-	MinReleaseAge       *string   `yaml:"min_release_age"`
-	PromotesFrom        string    `yaml:"promotes_from"`
-	PromotionMode       string    `yaml:"promotion_mode"`
-	PromotionMinAge     string    `yaml:"promotion_min_age"`
-	Mode                string    `yaml:"mode"`
-	RequireProtectedRef *bool     `yaml:"require_protected_ref"`
+	ApproverGroups      *[]string   `yaml:"approver_groups"`
+	DefaultTTL          *string     `yaml:"default_ttl"`
+	MinReleaseAge       *string     `yaml:"min_release_age"`
+	PromotesFrom        string      `yaml:"promotes_from"`
+	PromotionMode       string      `yaml:"promotion_mode"`
+	PromotionMinAge     string      `yaml:"promotion_min_age"`
+	Mode                string      `yaml:"mode"`
+	RequireProtectedRef *bool       `yaml:"require_protected_ref"`
+	Monitor             *monitorDoc `yaml:"monitor"`
 	// ReaderGroups is reserved for per-feed read access (F22, deferred); it must stay empty.
 	ReaderGroups []string `yaml:"reader_groups"`
+}
+
+type monitorDoc struct {
+	NotifyAt    *string `yaml:"notify_at"`
+	RevokeAt    *string `yaml:"revoke_at"`
+	RevokeAfter string  `yaml:"revoke_after"`
 }
 
 var (
@@ -174,6 +184,7 @@ func Parse(data []byte) (File, error) {
 			}
 			s.Mode = &m
 		}
+		s.Monitor = parseMonitor(name, d.Monitor, add)
 		out.Feeds = append(out.Feeds, s)
 	}
 	errs = append(errs, checkPromotion(doc, out)...)
@@ -181,6 +192,36 @@ func Parse(data []byte) (File, error) {
 		return File{}, errors.Join(errs...)
 	}
 	return out, nil
+}
+
+func parseMonitor(feed string, d *monitorDoc, add func(string, ...any)) core.FeedMonitor {
+	m := core.DefaultFeedMonitor()
+	if d == nil {
+		return m
+	}
+	level := func(key string, p *string, into *core.Severity) {
+		if p == nil {
+			return
+		}
+		l, err := core.ParseMonitorLevel(*p)
+		if err != nil {
+			add("feed %s: monitor.%s %q must be none, low, medium, high or critical", feed, key, *p)
+			return
+		}
+		*into = l
+	}
+	level("notify_at", d.NotifyAt, &m.NotifyAt)
+	level("revoke_at", d.RevokeAt, &m.RevokeAt)
+	if d.RevokeAfter != "" {
+		if !validDur(d.RevokeAfter) {
+			add("feed %s: monitor.revoke_after %q is not a duration", feed, d.RevokeAfter)
+		}
+		m.RevokeAfter, _ = parseDuration(d.RevokeAfter)
+		if m.RevokeAfter > 0 && m.RevokeAt == core.SeverityUnknown {
+			add("feed %s: monitor.revoke_after needs monitor.revoke_at", feed)
+		}
+	}
+	return m
 }
 
 // checkPromotion rejects promotes_from naming an unknown feed, itself, or forming a cycle.

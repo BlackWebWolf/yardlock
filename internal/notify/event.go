@@ -16,6 +16,8 @@ const (
 	KindVersionExpiring   core.NotificationKind = "version.expiring"
 	KindSigningKeyChanged core.NotificationKind = "signing_key.changed"
 	KindScanFailed        core.NotificationKind = "scan.failed"
+	// KindVersionVulnerable: a re-scan found new findings on an approved version above a feed's monitor threshold.
+	KindVersionVulnerable core.NotificationKind = "version.vulnerable"
 	// KindRequestCompleted is sent once per request when no item is pending: one summary instead of
 	// reading every per-item request.decided event.
 	KindRequestCompleted core.NotificationKind = "request.completed"

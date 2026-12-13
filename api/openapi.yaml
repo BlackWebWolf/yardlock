@@ -892,6 +892,57 @@ paths:
         '409': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
 
+  /versions/{id}/monitor:
+    get:
+      tags: [packages]
+      operationId: getVersionMonitor
+      description: >-
+        What re-scans found on the version after its approval, per feed (only findings no verdict at or before the
+        approval there reported), the revocations still pending with their deadline, and the findings approvers
+        accepted. Each feed's `monitor` setting decides the actions. Any authenticated principal may read it.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        '200':
+          description: Monitor state
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VersionMonitor' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /versions/{id}/accepted-findings:
+    post:
+      tags: [packages]
+      operationId: acceptFinding
+      description: >-
+        Accept the risk of one finding (advisory or rule id) of an approved version in one feed: the monitor no
+        longer notifies or revokes for it there, and a pending revocation for it is cancelled. Audited as
+        `finding.accept`. Approvers of the feed only; pipelines cannot accept. 409 already_exists when it is
+        already accepted, 409 not_approved when the version is not approved.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+        - $ref: '#/components/parameters/CSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [feed, finding, reason]
+              properties:
+                feed: { type: string }
+                finding: { type: string, minLength: 1, maxLength: 200 }
+                reason: { type: string, minLength: 1 }
+      responses:
+        '201':
+          description: Accepted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AcceptedFinding' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+
   /versions/{id}/promote:
     post:
       tags: [packages]
@@ -1501,6 +1552,48 @@ components:
         revoked_at: { type: [string, 'null'], format: date-time }
         active: { type: boolean }
 
+    VersionMonitor:
+      type: object
+      required: [findings, pending_revocations, accepted]
+      properties:
+        findings: { type: array, items: { $ref: '#/components/schemas/MonitorFinding' } }
+        pending_revocations:
+          type: array
+          items:
+            type: object
+            required: [feed, deadline, findings]
+            properties:
+              feed: { type: string }
+              deadline: { type: string, format: date-time, description: The feed approval is revoked then unless the findings are accepted. }
+              findings: { type: array, items: { type: string } }
+        accepted: { type: array, items: { $ref: '#/components/schemas/AcceptedFinding' } }
+
+    MonitorFinding:
+      type: object
+      required: [feed, id, severity, first_seen_at, accepted, pending]
+      properties:
+        feed: { type: string }
+        id: { type: string, description: Advisory or rule id. }
+        severity: { type: string, enum: [unknown, info, low, medium, high, critical] }
+        title: { type: string }
+        first_seen_at: { type: string, format: date-time }
+        notified_at: { type: [string, 'null'], format: date-time }
+        revoke_due_at: { type: [string, 'null'], format: date-time }
+        would_revoke_at: { type: [string, 'null'], format: date-time, description: Shadow-mode feed; nothing was revoked. }
+        revoked_at: { type: [string, 'null'], format: date-time }
+        accepted: { type: boolean }
+        pending: { type: boolean, description: Revocation still due. }
+
+    AcceptedFinding:
+      type: object
+      required: [feed, finding, reason, accepted_by, accepted_at]
+      properties:
+        feed: { type: string }
+        finding: { type: string }
+        reason: { type: string }
+        accepted_by: { type: string }
+        accepted_at: { type: string, format: date-time }
+
     VersionPreflight:
       type: object
       required: [format, package, version, known, resolved, revocation, feeds, can_request]
@@ -1548,6 +1641,16 @@ components:
                   pending = an open request holds it for this feed; approved = servable in this feed now;
                   rejected / expired = may be requested again; revoked = can never be requested.
               request_id: { type: [integer, 'null'], format: int64, description: The open request when state is pending. }
+              pending_revocation:
+                description: Approved versions only; a re-scan found new findings and the feed revokes at the deadline unless they are accepted.
+                oneOf:
+                  - type: object
+                    required: [deadline, findings]
+                    properties:
+                      deadline: { type: string, format: date-time }
+                      findings: { type: array, items: { type: string } }
+                  - type: 'null'
+              accepted_findings: { type: array, items: { type: string }, description: Approved versions only; finding ids approvers accepted in this feed. }
         can_request: { type: boolean, description: False when POST /requests would refuse the version (revoked). }
 
     Version:
@@ -2039,6 +2142,14 @@ components:
         promotion_mode: { type: string, enum: [manual, auto] }
         promotion_min_age_seconds: { type: integer, format: int64, description: For auto promotion. }
         approver_groups: { type: array, items: { type: string }, description: Groups allowed to approve or promote into this feed; empty = nobody. }
+        monitor:
+          type: object
+          description: What a re-scan finding something new on an approved version does (feeds file `monitor`).
+          required: [notify_at, revoke_at, revoke_after_seconds]
+          properties:
+            notify_at: { type: string, enum: [none, low, medium, high, critical] }
+            revoke_at: { type: string, enum: [none, low, medium, high, critical] }
+            revoke_after_seconds: { type: integer, format: int64 }
         require_protected_ref: { type: boolean, description: "Pipelines may file requests whose chain includes this feed only from a protected ref (GitLab ref_protected=true); people are unaffected. Pipelines never promote or decide." }
         created_at: { type: string, format: date-time }
 

@@ -488,6 +488,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/versions/{id}/monitor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description What re-scans found on the version after its approval, per feed (only findings no verdict at or before the approval there reported), the revocations still pending with their deadline, and the findings approvers accepted. Each feed's `monitor` setting decides the actions. Any authenticated principal may read it. */
+        get: operations["getVersionMonitor"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/versions/{id}/accepted-findings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Accept the risk of one finding (advisory or rule id) of an approved version in one feed: the monitor no longer notifies or revokes for it there, and a pending revocation for it is cancelled. Audited as `finding.accept`. Approvers of the feed only; pipelines cannot accept. 409 already_exists when it is already accepted, 409 not_approved when the version is not approved. */
+        post: operations["acceptFinding"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/versions/{id}/promote": {
         parameters: {
             query?: never;
@@ -911,6 +945,51 @@ export interface components {
             revoked_at?: string | null;
             active: boolean;
         };
+        VersionMonitor: {
+            findings: components["schemas"]["MonitorFinding"][];
+            pending_revocations: {
+                feed: string;
+                /**
+                 * Format: date-time
+                 * @description The feed approval is revoked then unless the findings are accepted.
+                 */
+                deadline: string;
+                findings: string[];
+            }[];
+            accepted: components["schemas"]["AcceptedFinding"][];
+        };
+        MonitorFinding: {
+            feed: string;
+            /** @description Advisory or rule id. */
+            id: string;
+            /** @enum {string} */
+            severity: "unknown" | "info" | "low" | "medium" | "high" | "critical";
+            title?: string;
+            /** Format: date-time */
+            first_seen_at: string;
+            /** Format: date-time */
+            notified_at?: string | null;
+            /** Format: date-time */
+            revoke_due_at?: string | null;
+            /**
+             * Format: date-time
+             * @description Shadow-mode feed; nothing was revoked.
+             */
+            would_revoke_at?: string | null;
+            /** Format: date-time */
+            revoked_at?: string | null;
+            accepted: boolean;
+            /** @description Revocation still due. */
+            pending: boolean;
+        };
+        AcceptedFinding: {
+            feed: string;
+            finding: string;
+            reason: string;
+            accepted_by: string;
+            /** Format: date-time */
+            accepted_at: string;
+        };
         VersionPreflight: {
             format: components["schemas"]["Format"];
             package: string;
@@ -951,6 +1030,14 @@ export interface components {
                  * @description The open request when state is pending.
                  */
                 request_id: number | null;
+                /** @description Approved versions only; a re-scan found new findings and the feed revokes at the deadline unless they are accepted. */
+                pending_revocation?: {
+                    /** Format: date-time */
+                    deadline: string;
+                    findings: string[];
+                } | null;
+                /** @description Approved versions only; finding ids approvers accepted in this feed. */
+                accepted_findings?: string[];
             }[];
             /** @description False when POST /requests would refuse the version (revoked). */
             can_request: boolean;
@@ -1398,6 +1485,15 @@ export interface components {
             promotion_min_age_seconds?: number;
             /** @description Groups allowed to approve or promote into this feed; empty = nobody. */
             approver_groups?: string[];
+            /** @description What a re-scan finding something new on an approved version does (feeds file `monitor`). */
+            monitor?: {
+                /** @enum {string} */
+                notify_at: "none" | "low" | "medium" | "high" | "critical";
+                /** @enum {string} */
+                revoke_at: "none" | "low" | "medium" | "high" | "critical";
+                /** Format: int64 */
+                revoke_after_seconds: number;
+            };
             /** @description Pipelines may file requests whose chain includes this feed only from a protected ref (GitLab ref_protected=true); people are unaffected. Pipelines never promote or decide. */
             require_protected_ref?: boolean;
             /** Format: date-time */
@@ -2313,6 +2409,65 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Version"];
+                };
+            };
+            403: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getVersionMonitor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Monitor state */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionMonitor"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    acceptFinding: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required on cookie-authenticated state-changing requests (ADR 0008); any non-empty value, the UI sends "1". */
+                "X-Yardlock-CSRF"?: components["parameters"]["CSRF"];
+            };
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    feed: string;
+                    finding: string;
+                    reason: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcceptedFinding"];
                 };
             };
             403: components["responses"]["Error"];

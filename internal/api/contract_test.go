@@ -22,7 +22,7 @@ func TestSpecValid(t *testing.T) {
 	noErr(t, doc.Validate(context.Background()))
 	for _, op := range []struct{ path, method string }{
 		{"/requests", "POST"}, {"/requests/{id}/decision", "POST"}, {"/requests/{id}/comments", "POST"},
-		{"/versions/{id}/revoke", "POST"}, {"/versions/{id}/promote", "POST"}, {"/auth/logout", "POST"},
+		{"/versions/{id}/revoke", "POST"}, {"/versions/{id}/promote", "POST"}, {"/versions/{id}/accepted-findings", "POST"}, {"/auth/logout", "POST"},
 		{"/me/sessions/revoke-all", "POST"}, {"/admin/sessions/revoke", "POST"},
 		{"/admin/users/groups/set", "POST"}, {"/admin/users/access-requests/grant", "POST"},
 	} {

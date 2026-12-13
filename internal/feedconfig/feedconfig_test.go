@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BlackWebWolf/yardlock/internal/core"
 	"github.com/BlackWebWolf/yardlock/internal/formats/blocked"
 )
 
@@ -17,6 +18,7 @@ feeds:
     mode: shadow
     require_protected_ref: false
     reader_groups: []
+    monitor: {notify_at: none, revoke_at: high}
   staging:
     approver_groups: [staging-approvers]
     default_ttl: 2w
@@ -29,6 +31,7 @@ feeds:
     promotes_from: staging
     promotion_mode: auto
     promotion_min_age: 1d
+    monitor: {notify_at: medium, revoke_at: critical, revoke_after: 3d}
     require_protected_ref: true
 `
 
@@ -51,6 +54,15 @@ func TestParseValid(t *testing.T) {
 	if prod.DefaultTTL != 0 || len(prod.ApproverGroups) != 0 || prod.PromotionMode != "auto" ||
 		prod.PromotionMinAge != 24*time.Hour || !*prod.RequireProtectedRef {
 		t.Fatalf("prod = %+v", prod)
+	}
+	if staging.Monitor != core.DefaultFeedMonitor() {
+		t.Fatalf("staging monitor = %+v", staging.Monitor)
+	}
+	if want := (core.FeedMonitor{NotifyAt: core.SeverityMedium, RevokeAt: core.SeverityCritical, RevokeAfter: 72 * time.Hour}); prod.Monitor != want {
+		t.Fatalf("prod monitor = %+v", prod.Monitor)
+	}
+	if want := (core.FeedMonitor{RevokeAt: core.SeverityHigh}); sandbox.Monitor != want {
+		t.Fatalf("sandbox monitor = %+v", sandbox.Monitor)
 	}
 }
 
@@ -78,6 +90,11 @@ func TestParseErrors(t *testing.T) {
 		{"unknown source", "feeds:\n  sandbox:\n" + base + "    promotes_from: qa\n", "not a feed in this file"},
 		{"self source", "feeds:\n  sandbox:\n" + base + "    promotes_from: sandbox\n", "cycle"},
 		{"cycle", "feeds:\n  a:\n" + base + "    promotes_from: b\n  b:\n" + base + "    promotes_from: a\n", "cycle"},
+		{"bad monitor level", "feeds:\n  sandbox:\n" + base + "    monitor: {notify_at: severe}\n", "monitor.notify_at"},
+		{"info is no level", "feeds:\n  sandbox:\n" + base + "    monitor: {revoke_at: info}\n", "monitor.revoke_at"},
+		{"bad revoke_after", "feeds:\n  sandbox:\n" + base + "    monitor: {revoke_at: high, revoke_after: soon}\n", "monitor.revoke_after"},
+		{"revoke_after alone", "feeds:\n  sandbox:\n" + base + "    monitor: {revoke_after: 3d}\n", "needs monitor.revoke_at"},
+		{"unknown monitor key", "feeds:\n  sandbox:\n" + base + "    monitor: {notify: high}\n", "field notify not found"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

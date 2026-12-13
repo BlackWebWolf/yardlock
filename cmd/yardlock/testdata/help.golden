@@ -24,6 +24,7 @@ Client commands (server from --url or YARDLOCK_URL, token from --token or YARDLO
   reject                   reject a request's items
   promote                  promote an approved version into the next feed
   revoke                   revoke an approved version in all feeds
+  accept-risk              accept the risk of one finding of an approved version in a feed
   diff                     compare a lockfile with a feed (exit 1 if anything is missing)
   export                   list approved versions of a feed with expiry
   sbom                     export what a feed allows as a CycloneDX 1.6 SBOM

@@ -183,6 +183,8 @@ type Config struct {
 	ExpireEvery   time.Duration
 	PromoteEvery  time.Duration
 	RecheckHour   int
+	// RecheckInterval is the re-scan cadence of approved versions, anchored at RecheckHour (UTC).
+	RecheckInterval time.Duration
 	// RenewalWindow: approvals expiring within it are filed as renewal requests every RenewalEvery; 0 = off.
 	RenewalWindow time.Duration
 	RenewalEvery  time.Duration
@@ -475,6 +477,7 @@ func load(l *loader) (Config, error) {
 		ExpireEvery:                l.dur("EXPIRE_EVERY", 5*time.Minute),
 		PromoteEvery:               l.dur("PROMOTE_EVERY", 15*time.Minute),
 		RecheckHour:                l.integer("RECHECK_HOUR", 2, 0, 23),
+		RecheckInterval:            l.dur("RECHECK_INTERVAL", 24*time.Hour),
 		RenewalWindow:              l.durOrOff("RENEWAL_WINDOW", 30*24*time.Hour),
 		RenewalEvery:               l.dur("RENEWAL_EVERY", time.Hour),
 		BlobGC:                     l.boolean("BLOB_GC_ENABLED"),
@@ -755,6 +758,9 @@ func (c Config) validate() []error {
 	}
 	if c.SessionIdleTimeout > c.SessionTTL {
 		add("%sSESSION_IDLE_TIMEOUT: must not exceed SESSION_TTL (%s)", prefix, c.SessionTTL)
+	}
+	if d := c.RecheckInterval; d < time.Hour || (24*time.Hour%d != 0 && d%(24*time.Hour) != 0) {
+		add("%sRECHECK_INTERVAL: %s must be at least 1h and divide 24h or be a whole number of days, so re-scans stay anchored at RECHECK_HOUR", prefix, d)
 	}
 	if c.SessionGroupRecheck > c.SessionIdleTimeout {
 		add("%sSESSION_GROUP_RECHECK: must not exceed SESSION_IDLE_TIMEOUT (%s)", prefix, c.SessionIdleTimeout)

@@ -56,6 +56,19 @@ func TestLoad(t *testing.T) {
 			}
 		}},
 		{name: "protected ref none mixed", env: map[string]string{"YARDLOCK_REQUIRE_PROTECTED_REF_FEEDS": "none,prod"}, wantErr: true},
+		{name: "recheck interval default", check: func(t *testing.T, c Config) {
+			if c.RecheckInterval != 24*time.Hour || c.RecheckHour != 2 {
+				t.Fatalf("recheck = %v at %d", c.RecheckInterval, c.RecheckHour)
+			}
+		}},
+		{name: "recheck interval 6h", env: map[string]string{"YARDLOCK_RECHECK_INTERVAL": "6h", "YARDLOCK_RECHECK_HOUR": "0"}, check: func(t *testing.T, c Config) {
+			if c.RecheckInterval != 6*time.Hour || c.RecheckHour != 0 {
+				t.Fatalf("recheck = %v at %d", c.RecheckInterval, c.RecheckHour)
+			}
+		}},
+		{name: "recheck interval 48h", env: map[string]string{"YARDLOCK_RECHECK_INTERVAL": "48h"}},
+		{name: "recheck interval 7h", env: map[string]string{"YARDLOCK_RECHECK_INTERVAL": "7h"}, wantErr: true},
+		{name: "recheck interval 30m", env: map[string]string{"YARDLOCK_RECHECK_INTERVAL": "30m"}, wantErr: true},
 		{name: "revokers and pipeline groups", env: map[string]string{"YARDLOCK_REVOKER_GROUPS": "sec, oncall", "YARDLOCK_CI_JWT_GROUPS": "ci-approvers"},
 			check: func(t *testing.T, c Config) {
 				if !slices.Equal(c.RevokerGroups, []string{"sec", "oncall"}) || !slices.Equal(c.CIJWTGroups, []string{"ci-approvers"}) {

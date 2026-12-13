@@ -202,6 +202,17 @@ var statusSpec = spec{
 		if err := r.printStatus(rq, raw); err != nil {
 			return err
 		}
+		if !r.o.json {
+			approved := map[int64]string{}
+			for _, it := range rq.Items {
+				if it.Version.State == "approved" {
+					approved[it.Version.ID] = it.Version.Package + "@" + it.Version.Version
+				}
+			}
+			if err := r.printMonitor(ctx, approved); err != nil {
+				return err
+			}
+		}
 		switch {
 		case timedOut:
 			return r.waitTimeout("request " + id)

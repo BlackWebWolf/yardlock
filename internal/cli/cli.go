@@ -66,7 +66,7 @@ func (e Env) Commands() []Command {
 		e.PollInterval = 5 * time.Second
 	}
 	var cmds []Command
-	for _, s := range []spec{requestSpec, statusSpec, approveSpec, rejectSpec, promoteSpec, revokeSpec,
+	for _, s := range []spec{requestSpec, statusSpec, approveSpec, rejectSpec, promoteSpec, revokeSpec, acceptRiskSpec,
 		diffSpec, exportSpec, sbomSpec, whereUsedSpec, changesSpec, seedSpec, whySpec, setupSpec, meSpec, mcpSpec} {
 		cmds = append(cmds, e.command(s))
 	}
@@ -86,6 +86,7 @@ type opts struct {
 
 	feeds, items, repos stringList
 	reason, expires, to string
+	finding             string
 	format              string
 	target, pkg, ver    string
 	all                 bool

@@ -94,6 +94,36 @@ version into the next feed in one action, and a feed can promote automatically a
 feed; the target feed's own rules are checked again. CI only asks: pipelines request, never approve or promote. Approvals **expire**, and a
 version can be **revoked** at any time, which removes it from every feed at once.
 
+#### Approved, then vulnerable
+
+Approved versions are re-scanned on a schedule (`YARDLOCK_RECHECK_HOUR`, `YARDLOCK_RECHECK_INTERVAL`, default once a
+day). Each feed's `monitor` setting in the feeds file decides what a re-scan that finds something new does:
+
+```yaml
+monitor: {notify_at: high, revoke_at: critical, revoke_after: 72h}   # defaults: high, none, 0
+```
+
+- **New** means new for that feed: an advisory or rule id that no trusted verdict finished at or before the version's
+  approval in the feed reported. What a person (or the policy) approved with is never raised again. Each new id is
+  tracked once per version and feed: notified once, revoked once, never nightly. A finding whose severity rises is
+  judged again at the new severity.
+- **notify_at** (`none`, `low`, `medium`, `high`, `critical`): send `version.vulnerable` naming the package, version,
+  feed, its approver groups, the new ids with severity, and the CI projects and tokens that pulled it from the feed in
+  the last 90 days.
+- **revoke_at**: revoke the version in that feed as `system:monitor`, with a reason naming the findings and
+  `monitor.revoke_at`, and a `version.revoked` notification. When the feed is the version's only active feed the
+  version is revoked (terminal); otherwise only that feed's approval closes. `none` (the default) never revokes,
+  because revoking breaks builds.
+- **revoke_after**: notify first and schedule the revocation; it happens when the window ends unless an approver of
+  the feed accepted the finding (`yardlock accept-risk <version-id> --feed F --finding ID --reason TEXT`, audited
+  as `finding.accept`). An accepted finding is never notified or revoked for again in that feed.
+- **Shadow-mode feeds** never revoke: they log and notify "would revoke".
+
+`yardlock why` and `yardlock status` show a pending revocation with its deadline and the accepted findings;
+`GET /versions/{id}/monitor` lists everything the monitor found. The audit log records `version.vulnerable` (with the
+action taken), `decision.revoke`, `feed.revoke`, `finding.accept` and `monitor.revoke_cancelled` (a feed switched
+to shadow or raised its threshold before the deadline).
+
 ### 5. Keeps evidence
 Every request, scan verdict, decision, promotion, revocation and admin change is written to an append-only,
 hash-chained audit log. Its head can be anchored to write-once object storage. `yardlock audit verify` proves the

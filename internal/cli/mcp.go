@@ -308,6 +308,7 @@ func (r *runner) requestFormURL(format, name, version, feed string) string {
 type preflight struct {
 	Known    bool `json:"known"`
 	Resolved *struct {
+		ID        int64   `json:"id"`
 		Version   string  `json:"version"`
 		Digest    *string `json:"digest"`
 		State     string  `json:"state"`
@@ -322,9 +323,14 @@ type preflight struct {
 }
 
 type preflightFeed struct {
-	Feed      string `json:"feed"`
-	State     string `json:"state"`
-	RequestID *int64 `json:"request_id"`
+	Feed              string `json:"feed"`
+	State             string `json:"state"`
+	RequestID         *int64 `json:"request_id"`
+	PendingRevocation *struct {
+		Deadline time.Time `json:"deadline"`
+		Findings []string  `json:"findings"`
+	} `json:"pending_revocation,omitempty"`
+	AcceptedFindings []string `json:"accepted_findings,omitempty"`
 }
 
 func mcpCheckVersion(ctx context.Context, r *runner, raw json.RawMessage) (any, error) {

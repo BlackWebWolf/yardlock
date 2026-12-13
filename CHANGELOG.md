@@ -98,8 +98,35 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `request.completed` was not sent when a promotion (`yardlock promote`, the web promote action or auto promotion)
   settled the last step of a chain request, nor when a held item was approved once its release-age gate passed. Both
   now send it like the other completion paths.
+- `YARDLOCK_RECHECK_HOUR=0` ran the re-scan at 02:00; midnight is now honoured.
+- `feeds apply` failed (`null value in column "approver_groups"`) when it changed a feed whose file says
+  `approver_groups: []`; it now stores the empty list.
 
 ### Added
+
+- Continuous monitoring of approved versions. Re-scans compare each trusted verdict with what the version carried
+  when it was approved in each feed; an advisory or rule id no verdict at or before that approval reported is new, and
+  each new id fires once per version and feed (no nightly repeats; a severity increase is judged again). A feed's
+  `monitor` block in the feeds file decides what happens: `notify_at` (default `high`) sends `version.vulnerable`
+  with the findings, approver groups and the clients that pulled the version from the feed; `revoke_at` (default
+  `none`, opt-in because it breaks builds) revokes the version in that feed as `system:monitor` with a reason naming
+  the findings and `monitor.revoke_at`, plus `version.revoked`; `revoke_after` (e.g. `72h`) notifies first and
+  revokes when the window ends unless an approver accepted the finding. Shadow-mode feeds only report "would revoke".
+  The version becomes revoked (terminal) only when the revoked feeds were all its active feeds; otherwise those feed
+  approvals close. Approvers accept a finding per version and feed with `yardlock accept-risk <version-id> --feed F
+  --finding ID --reason TEXT` or `POST /versions/{id}/accepted-findings` (audited `finding.accept`); `why` and
+  `status` show pending revocations with their deadline and the accepted findings, `GET /versions/{id}/monitor`
+  lists everything, `GET /feeds` carries `monitor`. The re-scan cadence is `YARDLOCK_RECHECK_INTERVAL` (default
+  `24h`, a divisor of 24h or whole days) on a grid through `YARDLOCK_RECHECK_HOUR`; chart
+  `config.schedule.recheckInterval`. See [docs/product.md](docs/product.md#approved-then-vulnerable).
+
+  **Upgrade notes.** Migration 0024 adds `feeds.monitor_notify_at` (`high`), `monitor_revoke_at` (`none`),
+  `monitor_revoke_after` (0), `scan_runs.monitored_at` and the `monitor_findings` and `accepted_findings` tables;
+  existing scan runs are marked as already monitored. Every feed starts notifying at high, which is new traffic on
+  your sinks: route `version.vulnerable` (critical when a critical finding is new) or set `monitor: {notify_at:
+  none}`. The next re-scan after the upgrade reports findings that appeared after approval but before the upgrade,
+  once. A feeds file without `monitor` resets a feed to the defaults on `feeds apply`, like the other keys. Run
+  `yardlock migrate` before the new jobs worker; no role changes (gateway and jobs already hold DML on all tables).
 
 - GitHub Actions OIDC for pipeline auth. Workflows authenticate with their OIDC token (`permissions: id-token:
   write`), verified against the issuer's JWKS with the audience in `YARDLOCK_GITHUB_OIDC_AUDIENCE`; only owners and

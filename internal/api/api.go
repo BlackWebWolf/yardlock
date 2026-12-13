@@ -102,6 +102,7 @@ type API struct {
 	scanRuns          ScanRunSource
 	openRequests      OpenRequestSource
 	compliance        ComplianceSource
+	monitor           MonitorSource
 	publicURL         string
 }
 
@@ -128,6 +129,7 @@ func New(o Options) *API {
 	a.scanRuns, _ = o.Catalog.(ScanRunSource)
 	a.openRequests, _ = o.Catalog.(OpenRequestSource)
 	a.compliance, _ = o.Catalog.(ComplianceSource)
+	a.monitor, _ = o.Catalog.(MonitorSource)
 	a.publicURL = strings.TrimRight(o.PublicURL, "/")
 	if len(a.auditGroups) == 0 {
 		a.auditGroups = DefaultAuditGroups
@@ -161,6 +163,8 @@ func (a *API) Mount(r chi.Router) {
 		r.Get("/feeds/{feed}/sbom", a.feedSBOM)
 		r.Get("/feeds/{feed}/changes", a.feedChanges)
 		r.Post("/versions/{id}/revoke", a.revoke)
+		r.Get("/versions/{id}/monitor", a.versionMonitor)
+		r.Post("/versions/{id}/accepted-findings", a.acceptFinding)
 		r.Get("/audit/export", a.exportAudit)
 		r.Get("/audit/verify", a.verifyAudit)
 		r.Get("/audit/events", a.listAuditEvents)

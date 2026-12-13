@@ -133,6 +133,12 @@ func (a *API) resolvePackageVersion(w http.ResponseWriter, r *http.Request) {
 		}
 		return feedRequestable, 0
 	})
+	if items, ok := out["feeds"].([]map[string]any); ok && v.State == core.StateApproved {
+		if err := a.preflightMonitor(r.Context(), v.ID, items); err != nil {
+			a.fail(w, r, err)
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 

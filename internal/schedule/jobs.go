@@ -124,7 +124,7 @@ func (s *Scheduler) RecheckAll(ctx context.Context) error {
 		gap = defaultBatchGap
 	}
 	now := s.now()
-	day := now.Format("2006-01-02")
+	run := newRecheckAt(s.RecheckHour, s.RecheckInterval).slot(now).Format(time.RFC3339)
 	n := 0
 	cursor := ""
 	for {
@@ -137,7 +137,7 @@ func (s *Scheduler) RecheckAll(ctx context.Context) error {
 			if v.Digest == "" {
 				continue
 			}
-			opts := core.EnqueueOpts{UniqueKey: fmt.Sprintf("recheck:%d:%s", v.ID, day)}
+			opts := core.EnqueueOpts{UniqueKey: fmt.Sprintf("recheck:%d:%s", v.ID, run)}
 			if batch := n / size; batch > 0 {
 				at := now.Add(time.Duration(batch) * gap)
 				opts.RunAt = &at

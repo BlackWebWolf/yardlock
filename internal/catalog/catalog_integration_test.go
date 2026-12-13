@@ -169,6 +169,7 @@ func TestCatalog(t *testing.T) {
 		"feed changes":                testFeedChanges,
 		"request chain":               testRequestChain,
 		"scan gate":                   testScanGate,
+		"approved-version monitor":    testMonitor,
 	}
 	for name, fn := range tests {
 		run(t, name, func(t *testing.T) { fn(t, newHarness(t)) })

@@ -129,6 +129,8 @@ func writeFeeds(w io.Writer, feeds []core.Feed, format string) error {
 				e["promotion_min_age"] = feedconfig.FormatDuration(f.PromotionMinAge)
 			}
 		}
+		e["monitor"] = map[string]any{"notify_at": core.MonitorLevel(f.Monitor.NotifyAt), "revoke_at": core.MonitorLevel(f.Monitor.RevokeAt),
+			"revoke_after": feedconfig.FormatDuration(f.Monitor.RevokeAfter)}
 		out[f.Name] = e
 	}
 	doc := map[string]any{"feeds": out}

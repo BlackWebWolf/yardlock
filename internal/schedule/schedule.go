@@ -53,9 +53,12 @@ type Scheduler struct {
 	// Hooks hear about requests the jobs decide (a held item approved, a promotion settling the last chain step).
 	Hooks CompletionHook
 
-	// RecheckBatchSize versions are scanned per RecheckBatchGap during the nightly re-check.
+	// RecheckBatchSize versions are scanned per RecheckBatchGap during the re-check.
 	RecheckBatchSize int
 	RecheckBatchGap  time.Duration
+	// RecheckHour and RecheckInterval place the re-check runs (recheckAt); they key its scan jobs per run.
+	RecheckHour     int
+	RecheckInterval time.Duration
 
 	// Renewals files renewal requests for approvals expiring within RenewalWindow; nil or 0 = off.
 	Renewals      Renewals
@@ -109,21 +112,40 @@ func (s *Scheduler) Register(w *river.Workers) error {
 type PeriodicConfig struct {
 	ExpireEvery  time.Duration // default 5m
 	PromoteEvery time.Duration // default 15m
-	RecheckHour  int           // UTC hour of the nightly advisory re-check; default 2
-	BlobGCEvery  time.Duration // 0 = no blob_gc job
-	RenewEvery   time.Duration // 0 = no renewal job
+	RecheckHour  int           // UTC hour (0-23) the advisory re-check is anchored at; out of range = 2
+	// RecheckInterval is the re-check cadence from RecheckHour; 0 = 24h. It must divide 24h or be whole days.
+	RecheckInterval time.Duration
+	BlobGCEvery     time.Duration // 0 = no blob_gc job
+	RenewEvery      time.Duration // 0 = no renewal job
 }
 
-type dailyAt struct{ hour int }
+// recheckAt runs every interval on a grid through hour:00 UTC: at 24h once a day at hour, at 6h four times.
+type recheckAt struct {
+	hour  int
+	every time.Duration
+}
 
-func (d dailyAt) Next(t time.Time) time.Time {
-	t = t.UTC()
-	n := time.Date(t.Year(), t.Month(), t.Day(), d.hour, 0, 0, 0, time.UTC)
-	if !n.After(t) {
-		n = n.AddDate(0, 0, 1)
+func newRecheckAt(hour int, every time.Duration) recheckAt {
+	if hour < 0 || hour > 23 {
+		hour = defaultRecheckAt
 	}
-	return n
+	if every <= 0 {
+		every = 24 * time.Hour
+	}
+	return recheckAt{hour: hour, every: every}
 }
+
+// slot is the latest grid point at or before t.
+func (d recheckAt) slot(t time.Time) time.Time {
+	base := time.Date(1970, 1, 1, d.hour, 0, 0, 0, time.UTC)
+	n := t.UTC().Sub(base) / d.every
+	if t.UTC().Before(base.Add(n * d.every)) {
+		n--
+	}
+	return base.Add(n * d.every)
+}
+
+func (d recheckAt) Next(t time.Time) time.Time { return d.slot(t).Add(d.every) }
 
 // PeriodicJobs are meant for queue.WithPeriodicJobs on the worker queue.
 func PeriodicJobs(c PeriodicConfig) []*river.PeriodicJob {
@@ -133,13 +155,10 @@ func PeriodicJobs(c PeriodicConfig) []*river.PeriodicJob {
 	if c.PromoteEvery <= 0 {
 		c.PromoteEvery = 15 * time.Minute
 	}
-	if c.RecheckHour <= 0 || c.RecheckHour > 23 {
-		c.RecheckHour = defaultRecheckAt
-	}
 	jobs := []*river.PeriodicJob{
 		queue.Periodic(river.PeriodicInterval(c.ExpireEvery), core.Job{Kind: core.JobExpire}, nil),
 		queue.Periodic(river.PeriodicInterval(c.PromoteEvery), core.Job{Kind: core.JobFeedPromote}, nil),
-		queue.Periodic(dailyAt{hour: c.RecheckHour}, core.Job{Kind: core.JobAdvisoryRecheck}, nil),
+		queue.Periodic(newRecheckAt(c.RecheckHour, c.RecheckInterval), core.Job{Kind: core.JobAdvisoryRecheck}, nil),
 	}
 	if c.BlobGCEvery > 0 {
 		jobs = append(jobs, queue.Periodic(river.PeriodicInterval(c.BlobGCEvery), core.Job{Kind: core.JobBlobGC}, nil))

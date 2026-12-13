@@ -13,6 +13,7 @@ import (
 	"github.com/BlackWebWolf/yardlock/internal/api"
 	"github.com/BlackWebWolf/yardlock/internal/core"
 	"github.com/BlackWebWolf/yardlock/internal/formats/terraform/upstream"
+	"github.com/BlackWebWolf/yardlock/internal/monitor"
 	"github.com/BlackWebWolf/yardlock/internal/pinning"
 )
 
@@ -327,5 +328,45 @@ func (n *Notifier) VersionExpiring(ctx context.Context, v core.Version) error {
 	e.Package, e.Version, e.VersionID = pkg, v.Name, v.ID
 	e.ExpiresAt = &exp
 	e.URL = n.link("/versions/", v.ID)
+	return n.Publish(ctx, e)
+}
+
+// VersionVulnerable tells a feed's approvers that a re-scan found new findings on a version the feed serves, and
+// what the feed's monitor setting does about it. usedBy names recent clients of the version in that feed.
+func (n *Notifier) VersionVulnerable(ctx context.Context, a monitor.Alert, usedBy []string) error {
+	pkg := a.Version.Ref.String()
+	ids := make([]string, len(a.Findings))
+	worst := core.SeverityUnknown
+	for i, f := range a.Findings {
+		ids[i] = f.ID + " (" + f.Severity.String() + ")"
+		worst = max(worst, f.Severity)
+	}
+	action := a.Action()
+	title := "New findings on an approved version"
+	switch action {
+	case "revoke":
+		title = "Approved version vulnerable: revoking"
+	case "revoke_pending":
+		title = "Approved version vulnerable: revocation pending"
+	case "would_revoke":
+		title = "Approved version vulnerable: would revoke (shadow feed)"
+	}
+	e := n.newEvent(KindVersionVulnerable, SeverityWarning, title, "version:"+pkg+"@"+a.Version.Name+":"+a.Feed.Name, strings.Join(ids, ","))
+	if worst >= core.SeverityCritical {
+		e.Severity = SeverityCritical
+	}
+	e.Package, e.Version, e.VersionID, e.Feeds = pkg, a.Version.Name, a.Version.ID, []string{a.Feed.Name}
+	e.Reason = "new findings: " + strings.Join(ids, ", ")
+	e.Details = map[string]string{
+		"action": action, "findings": strings.Join(ids, ", "), "approver_groups": strings.Join(a.Feed.ApproverGroups, ","),
+		"notify_at": core.MonitorLevel(a.Feed.Monitor.NotifyAt), "revoke_at": core.MonitorLevel(a.Feed.Monitor.RevokeAt),
+	}
+	if a.RevokeDueAt != nil {
+		e.Details["revoke_due_at"] = a.RevokeDueAt.UTC().Format(time.RFC3339)
+	}
+	if len(usedBy) > 0 {
+		e.Details["used_by"] = strings.Join(usedBy, ", ")
+	}
+	e.URL = n.link("/versions/", a.Version.ID)
 	return n.Publish(ctx, e)
 }

@@ -144,6 +144,8 @@ type Feed struct {
 	CreatedAt      time.Time
 	// Mode is "enforce" or "shadow" as stored from a feeds file; "" = not set there (YARDLOCK_FEED_MODES, else enforce).
 	Mode string
+	// Monitor is what happens when a re-scan finds something new on an approved version.
+	Monitor FeedMonitor
 }
 
 type PromotionMode string

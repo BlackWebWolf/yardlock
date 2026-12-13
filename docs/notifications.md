@@ -41,6 +41,7 @@ Other events:
 | `version.expiring` | info | an approval expires soon |
 | `approval.expired` | info | an approval has expired |
 | `scan.failed` | warning | a scanner errored on a version |
+| `version.vulnerable` | warning, critical for a critical finding | a re-scan found new findings on an approved version above the feed's `monitor.notify_at`, or one that `monitor.revoke_at` revokes (now, after `revoke_after`, or "would revoke" in a shadow feed); `details` carry `action`, `findings`, `approver_groups`, `revoke_due_at` and `used_by` ([product.md](product.md#approved-then-vulnerable)) |
 
 Critical events go to every sink, whatever its `events` list says.
 

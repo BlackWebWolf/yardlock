@@ -96,7 +96,9 @@ config:
   # mode is stored with the feed: `yardlock feeds apply` changes it live, but a restart re-applies this file, so keep
   # it in step. mode/require_protected_ref must agree with feedModes/requireProtectedRefFeeds.
   # Keys per feed: approver_groups (required), default_ttl (required, e.g. 365d or never), min_release_age (required),
-  # promotes_from, promotion_mode, promotion_min_age, mode, require_protected_ref; reader_groups is reserved.
+  # promotes_from, promotion_mode, promotion_min_age, mode, require_protected_ref, monitor; reader_groups is reserved.
+  # monitor: {notify_at: high, revoke_at: none, revoke_after: 0} (the defaults) decides what a re-scan finding a new
+  # advisory on an approved version does; revoke_at is opt-in because it breaks builds (docs/product.md).
   feeds: {}
   terraform:
     hostname: registry.terraform.io
@@ -167,7 +169,8 @@ config:
   schedule:
     expireEvery: 5m
     promoteEvery: 15m
-    recheckHour: 2
+    recheckHour: 2        # UTC hour the re-scan of approved versions is anchored at
+    recheckInterval: 24h  # re-scan cadence from recheckHour: a divisor of 24h (6h, 12h) or whole days (48h); min 1h
     renewalWindow: 720h   # file renewal requests this long before an approval expires; "0" = off
     renewalEvery: 1h
   # blob_gc job (jobs role): deletes quarantine blobs that only rejected versions reference, or none, after

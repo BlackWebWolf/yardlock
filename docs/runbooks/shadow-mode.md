@@ -8,6 +8,9 @@ A feed in `mode: shadow` serves versions that are not approved, so a team can ad
 - The response is served from the quarantine zone. Rejected and revoked versions are still refused.
 - Every such request is recorded as a blocked fetch with `would_block = true`, with the principal and, for CI callers, the GitLab project and pipeline.
 - Metadata (npm packument, Terraform index) lists every upstream version in shadow mode.
+- The approved-version monitor never revokes in a shadow feed: when `monitor.revoke_at` is met it sends
+  `version.vulnerable` with action `would_revoke` and audits it; a revocation scheduled before the switch to shadow is
+  cancelled (`monitor.revoke_cancelled`).
 - Shadow needs an upstream configured for the format (OCI: `WithUpstream`; Terraform: `Config.Upstream`; raw: configured artifacts and fetcher).
 
 ## Configuration

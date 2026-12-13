@@ -130,6 +130,17 @@ func (r *runner) whyFeed(ctx context.Context, p preflight, f preflightFeed, form
 	switch f.State {
 	case "approved":
 		_, _ = fmt.Fprintln(r.out, "  Installable now. If the client still refuses, check its registry or mirror points at this feed.")
+		if pr := f.PendingRevocation; pr != nil {
+			_, _ = fmt.Fprintf(r.out, "  A re-scan found new findings: %s\n",
+				pendingRevocation{Deadline: pr.Deadline, Findings: pr.Findings}.line())
+			if p.Resolved != nil {
+				_, _ = fmt.Fprintf(r.out, "  An approver of %s may accept them: yardlock accept-risk %d --feed %s --finding ID --reason TEXT\n",
+					f.Feed, p.Resolved.ID, f.Feed)
+			}
+		}
+		if len(f.AcceptedFindings) > 0 {
+			_, _ = fmt.Fprintf(r.out, "  Accepted findings: %s\n", strings.Join(f.AcceptedFindings, ", "))
+		}
 		return nil
 	case "pending":
 		if f.RequestID == nil {

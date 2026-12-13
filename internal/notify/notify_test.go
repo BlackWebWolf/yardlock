@@ -21,6 +21,7 @@ import (
 
 	"github.com/BlackWebWolf/yardlock/internal/core"
 	"github.com/BlackWebWolf/yardlock/internal/formats/terraform/upstream"
+	"github.com/BlackWebWolf/yardlock/internal/monitor"
 	"github.com/BlackWebWolf/yardlock/internal/pinning"
 )
 
@@ -125,6 +126,14 @@ func events(t *testing.T) map[string]func(*Notifier) error {
 		},
 		"signing_key_changed": func(n *Notifier) error {
 			return n.SigningKeyChanged(ctx, &upstream.ErrSigningKeyChanged{Namespace: "hashicorp", Old: []string{"AAAA"}, New: []string{"BBBB"}})
+		},
+		"version_vulnerable": func(n *Notifier) error {
+			due := t0.Add(72 * time.Hour)
+			return n.VersionVulnerable(ctx, monitor.Alert{Version: ver, RevokeDueAt: &due,
+				Feed: core.Feed{Name: "prod", ApproverGroups: []string{"prod-approvers"},
+					Monitor: core.FeedMonitor{NotifyAt: core.SeverityHigh, RevokeAt: core.SeverityCritical, RevokeAfter: 72 * time.Hour}},
+				Findings: []core.MonitorFinding{{ID: "GHSA-aaaa", Severity: core.SeverityCritical}, {ID: "CVE-2026-1", Severity: core.SeverityHigh}},
+			}, []string{"group/app", "group/api"})
 		},
 		"scan_failed": func(n *Notifier) error {
 			return n.ScanFailed(ctx, ver, core.ScanVerdict{Scanner: "trivy", Status: core.VerdictError, Summary: "scanner crashed"})

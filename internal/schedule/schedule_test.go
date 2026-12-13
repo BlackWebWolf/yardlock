@@ -437,7 +437,7 @@ func TestPeriodicJobsAndSchedule(t *testing.T) {
 			t.Fatalf("%s not registered by the scheduler", k)
 		}
 	}
-	d := dailyAt{hour: 2}
+	d := newRecheckAt(2, 24*time.Hour)
 	if got, want := d.Next(t0), time.Date(2026, 12, 9, 2, 0, 0, 0, time.UTC); !got.Equal(want) {
 		t.Fatalf("next = %v, want %v", got, want)
 	}
@@ -455,6 +455,43 @@ func TestReleaseGate(t *testing.T) {
 	}
 	if ReleaseGate(v, feeds[:1]) != nil || ReleaseGate(core.Version{}, feeds) != nil {
 		t.Fatal("expected no gate")
+	}
+}
+
+func TestRecheckInterval(t *testing.T) {
+	at := func(h, m int) time.Time { return time.Date(2026, 12, 8, h, m, 0, 0, time.UTC) }
+	six := newRecheckAt(2, 6*time.Hour)
+	for _, c := range []struct{ in, want time.Time }{
+		{at(0, 0), at(2, 0)}, {at(2, 0), at(8, 0)}, {at(9, 30), at(14, 0)}, {at(21, 0), time.Date(2026, 12, 9, 2, 0, 0, 0, time.UTC)},
+	} {
+		if got := six.Next(c.in); !got.Equal(c.want) {
+			t.Errorf("6h: next(%v) = %v, want %v", c.in, got, c.want)
+		}
+	}
+	if got := six.slot(at(9, 30)); !got.Equal(at(8, 0)) {
+		t.Errorf("slot = %v", got)
+	}
+	two := newRecheckAt(0, 48*time.Hour)
+	n := two.Next(at(1, 0))
+	if n.Hour() != 0 || n.Sub(at(1, 0)) > 48*time.Hour || two.Next(n).Sub(n) != 48*time.Hour {
+		t.Errorf("48h: next = %v", n)
+	}
+	if d := newRecheckAt(-1, 0); d.hour != defaultRecheckAt || d.every != 24*time.Hour {
+		t.Errorf("defaults = %+v", d)
+	}
+
+	cat := &fakeCatalog{versions: map[core.ID]core.Version{1: {ID: 1, State: core.StateApproved, Digest: "sha256:1"}}}
+	q := &fakeQueue{}
+	now := at(9, 30)
+	s := &Scheduler{Catalog: cat, Queue: q, Now: func() time.Time { return now }, RecheckHour: 2, RecheckInterval: 6 * time.Hour}
+	for _, n := range []time.Time{at(9, 30), at(13, 59), at(14, 1)} {
+		now = n
+		if err := s.RecheckAll(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(q.got) != 3 || q.got[0].opts.UniqueKey != q.got[1].opts.UniqueKey || q.got[1].opts.UniqueKey == q.got[2].opts.UniqueKey {
+		t.Fatalf("jobs = %+v", q.got)
 	}
 }
 

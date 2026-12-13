@@ -12,14 +12,26 @@ import (
 
 const feedCols = `id, name, (EXTRACT(EPOCH FROM min_release_age) * 1000000)::bigint,
 	(EXTRACT(EPOCH FROM default_approval_ttl) * 1000000)::bigint, promotes_from, promotion_mode,
-	(EXTRACT(EPOCH FROM promotion_min_age) * 1000000)::bigint, created_at, approver_groups, COALESCE(mode, '')`
+	(EXTRACT(EPOCH FROM promotion_min_age) * 1000000)::bigint, created_at, approver_groups, COALESCE(mode, ''),
+	monitor_notify_at, monitor_revoke_at, (EXTRACT(EPOCH FROM monitor_revoke_after) * 1000000)::bigint`
 
 func scanFeed(r pgx.Row) (core.Feed, error) {
 	var f core.Feed
-	var minAge, minPromo int64
+	var minAge, minPromo, revokeAfter int64
 	var ttl *int64
-	var mode string
-	err := r.Scan(&f.ID, &f.Name, &minAge, &ttl, &f.PromotesFrom, &mode, &minPromo, &f.CreatedAt, &f.ApproverGroups, &f.Mode)
+	var mode, notifyAt, revokeAt string
+	err := r.Scan(&f.ID, &f.Name, &minAge, &ttl, &f.PromotesFrom, &mode, &minPromo, &f.CreatedAt, &f.ApproverGroups, &f.Mode,
+		&notifyAt, &revokeAt, &revokeAfter)
+	if err != nil {
+		return f, err
+	}
+	if f.Monitor.NotifyAt, err = core.ParseMonitorLevel(notifyAt); err != nil {
+		return f, err
+	}
+	if f.Monitor.RevokeAt, err = core.ParseMonitorLevel(revokeAt); err != nil {
+		return f, err
+	}
+	f.Monitor.RevokeAfter = time.Duration(revokeAfter) * time.Microsecond
 	f.MinReleaseAge = time.Duration(minAge) * time.Microsecond
 	if ttl != nil {
 		f.DefaultApprovalTTL = time.Duration(*ttl) * time.Microsecond
