@@ -11,9 +11,14 @@ import (
 	"time"
 
 	"github.com/riverqueue/river"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/BlackWebWolf/yardlock/internal/core"
 	"github.com/BlackWebWolf/yardlock/internal/queue"
+	"github.com/BlackWebWolf/yardlock/internal/telemetry"
 )
 
 const DefaultTimeout = 5 * time.Minute
@@ -37,7 +42,9 @@ type Runner struct {
 	Scanners []core.Scanner
 	Timeout  time.Duration
 	Log      *slog.Logger
-	now      func() time.Time
+	// Metrics, when set, records scan and check durations.
+	Metrics *Metrics
+	now     func() time.Time
 }
 
 func (r *Runner) timeout() time.Duration {
@@ -83,7 +90,11 @@ func (r *Runner) Handle(ctx context.Context, j core.Job) error {
 	if err != nil {
 		return err
 	}
-	return r.Sink.SaveScan(ctx, v.ID, sv)
+	if err := r.Sink.SaveScan(ctx, v.ID, sv); err != nil {
+		return err
+	}
+	r.Metrics.saved(ctx, v, files, verdict.Status)
+	return nil
 }
 
 func (r *Runner) open(ctx context.Context, f core.VersionFile) (io.ReadCloser, error) {
@@ -127,10 +138,22 @@ func (r *Runner) Run(ctx context.Context, a core.Artifact) core.ScanVerdict {
 		out.Summary = strings.Join(parts, ", ")
 	}
 	out.FinishedAt = r.clock()
+	r.Metrics.scanned(ctx, a.Version.Ref.Format, out.Status, out.FinishedAt.Sub(start))
 	return out
 }
 
-func (r *Runner) runOne(ctx context.Context, s core.Scanner, a core.Artifact) core.ScanVerdict {
+func (r *Runner) runOne(ctx context.Context, s core.Scanner, a core.Artifact) (out core.ScanVerdict) {
+	ctx, span := otel.Tracer(telemetry.ScopeName).Start(ctx, "check "+s.Name(), trace.WithAttributes(
+		attribute.String("check", s.Name()), attribute.String("format", string(a.Version.Ref.Format)), attribute.Int64("version.id", int64(a.Version.ID))))
+	errType, started := "", r.clock()
+	defer func() {
+		r.Metrics.checked(ctx, s.Name(), a.Version.Ref.Format, out.Status, errType, r.clock().Sub(started))
+		span.SetAttributes(attribute.String("status", string(out.Status)))
+		if errType != "" {
+			span.SetStatus(codes.Error, out.Summary)
+		}
+		span.End()
+	}()
 	cctx, cancel := context.WithTimeout(ctx, r.timeout())
 	defer cancel()
 	type res struct {
@@ -147,10 +170,12 @@ func (r *Runner) runOne(ctx context.Context, s core.Scanner, a core.Artifact) co
 		v, err := s.Scan(cctx, a)
 		ch <- res{v, err}
 	}()
-	started := r.clock()
 	fail := func(err error) core.ScanVerdict {
+		if errType == "" {
+			errType = "failure"
+		}
 		if r.Log != nil {
-			r.Log.Warn("scanner failed", "scanner", s.Name(), "version", a.Version.ID, "err", err)
+			r.Log.WarnContext(ctx, "scanner failed", "scanner", s.Name(), "version", a.Version.ID, "err", err)
 		}
 		return core.ScanVerdict{Scanner: s.Name(), Status: core.VerdictError, Summary: err.Error(), StartedAt: started, FinishedAt: r.clock()}
 	}
@@ -169,6 +194,7 @@ func (r *Runner) runOne(ctx context.Context, s core.Scanner, a core.Artifact) co
 	case <-cctx.Done():
 		err := cctx.Err()
 		if errors.Is(err, context.DeadlineExceeded) {
+			errType = "timeout"
 			err = fmt.Errorf("timeout after %s", r.timeout())
 		}
 		return fail(err)

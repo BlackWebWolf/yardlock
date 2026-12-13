@@ -51,7 +51,8 @@ func (d *Deps) newPipeline(pol *policy.Engine, a Adapters) (*pipeline.Pipeline, 
 		return nil, err
 	}
 	return pipeline.New(pipeline.Config{
-		Store: d.Catalog, Adapters: a, Policy: pol, Queue: d.Queue, Notifier: pipelineNotifier{d.Notifier, d.Now}, Hooks: d.Notifier,
+		Store: d.Catalog, Adapters: a, Policy: pol, Queue: d.Queue, Notifier: pipelineNotifier{d.Notifier, d.Now},
+		Hooks: multiHooks{d.Notifier, d.decisions}, Metrics: pipeline.NewMetrics(d.meter()),
 		VerifyScan: verifier(trusted), Permanent: verificationFailed, Now: d.Now, Log: d.Log,
 	}), nil
 }

@@ -74,6 +74,7 @@ spec:
         - {protocol: TCP, port: {{ . }}}
         {{- end }}
     {{- end }}
+    {{- with include "yardlock.otlpEgress" . | trim }}{{ . | nindent 4 }}{{ end }}
     {{- with $np.extraEgress }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
@@ -133,6 +134,7 @@ spec:
         - {protocol: TCP, port: 443}
     {{- end }}
     {{- end }}
+    {{- with include "yardlock.otlpEgress" . | trim }}{{ . | nindent 4 }}{{ end }}
     {{- with $np.extraEgress }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
@@ -186,6 +188,7 @@ spec:
       ports:
         - {protocol: TCP, port: 443}
     {{- end }}
+    {{- with include "yardlock.otlpEgress" . | trim }}{{ . | nindent 4 }}{{ end }}
     {{- with $np.extraEgress }}
     {{- toYaml . | nindent 4 }}
     {{- end }}

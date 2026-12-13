@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"go.opentelemetry.io/otel/metric"
 
 	"github.com/BlackWebWolf/yardlock/internal/core"
 	"github.com/BlackWebWolf/yardlock/internal/upstreamhttp"
@@ -56,6 +57,9 @@ type Config struct {
 	Now        func() time.Time
 	// Locker serialises fetches of one version across replicas; nil serialises within this process only.
 	Locker Locker
+	// Meter, when set, records upstream fetch time and bytes, labelled with Format.
+	Meter  metric.Meter
+	Format string
 }
 
 // Locker takes a lock shared by every replica (PGLocker does).
@@ -102,6 +106,7 @@ type Fetcher struct {
 	cfg      Config
 	mismatch *prometheus.CounterVec
 	locks    keyedMutex
+	metrics  *fetchMetrics
 }
 
 func New(cfg Config) (*Fetcher, error) {
@@ -123,6 +128,9 @@ func New(cfg Config) (*Fetcher, error) {
 			return nil, err
 		}
 	}
+	if cfg.Meter != nil {
+		f.metrics = newFetchMetrics(cfg.Meter, cfg.Format)
+	}
 	return f, nil
 }
 
@@ -133,7 +141,9 @@ func subject(v core.Version) string { return "version:" + v.Ref.String() + "@" +
 
 // Fetch streams the upstream file into quarantine, pinning its digest on first
 // sight and returning ErrDigestMismatch on any later difference.
-func (f *Fetcher) Fetch(ctx context.Context, req Request, opts ...Option) (Result, error) {
+func (f *Fetcher) Fetch(ctx context.Context, req Request, opts ...Option) (_ Result, err error) {
+	var tee *teeHash
+	defer f.metrics.start(ctx)(&tee, &err)
 	var o options
 	for _, opt := range opts {
 		opt(&o)
@@ -171,7 +181,7 @@ func (f *Fetcher) Fetch(ctx context.Context, req Request, opts ...Option) (Resul
 		return Result{}, err
 	}
 	defer func() { _ = body.Close() }()
-	tee := &teeHash{r: io.LimitReader(body, f.cfg.MaxSize+1), h: sha256.New(), max: f.cfg.MaxSize}
+	tee = &teeHash{r: io.LimitReader(body, f.cfg.MaxSize+1), h: sha256.New(), max: f.cfg.MaxSize}
 
 	want := pinned
 	if want == "" {

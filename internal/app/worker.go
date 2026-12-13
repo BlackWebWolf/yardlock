@@ -15,7 +15,6 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
-	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/riverqueue/river"
 
 	"github.com/BlackWebWolf/yardlock/internal/approval"
@@ -29,6 +28,7 @@ import (
 	"github.com/BlackWebWolf/yardlock/internal/scan/integrity"
 	"github.com/BlackWebWolf/yardlock/internal/scan/npmheur"
 	"github.com/BlackWebWolf/yardlock/internal/schedule"
+	"github.com/BlackWebWolf/yardlock/internal/telemetry"
 )
 
 // Migrate applies the catalog and River migrations as the owner role, then creates and grants the
@@ -71,6 +71,7 @@ type Worker struct {
 	Role     config.Role
 	Adapters Adapters
 	reg      *prometheus.Registry
+	tel      *telemetry.Provider
 	start    func(context.Context) error
 	stop     func(context.Context) error
 	cancel   context.CancelFunc
@@ -84,7 +85,12 @@ func NewWorker(ctx context.Context, cfg config.Config, log *slog.Logger, role co
 	if err := cfg.Require(role); err != nil {
 		return nil, err
 	}
-	w := &Worker{Role: role, reg: prometheus.NewRegistry()}
+	tel, err := ensureTelemetry(ctx, o.Telemetry, role)
+	if err != nil {
+		return nil, err
+	}
+	o.Telemetry = tel
+	w := &Worker{Role: role, reg: tel.Registry, tel: tel}
 	workers := river.NewWorkers()
 	if role == config.RoleScan {
 		if err := w.buildScan(ctx, cfg, log, o.Options, workers); err != nil {
@@ -169,6 +175,9 @@ func (w *Worker) buildJobs(workers *river.Workers, o WorkerOptions) error {
 		if err := queue.Register(workers, x.kind, x.h); err != nil {
 			return err
 		}
+	}
+	if err := errors.Join(observeState(w.meter(), w.Catalog), queue.ObserveBacklog(w.meter(), w.Pool, stateCacheFor)); err != nil {
+		return fmt.Errorf("telemetry: %w", err)
 	}
 	pl, err := w.newPipeline(pol, w.Adapters)
 	if err != nil {
@@ -289,7 +298,7 @@ func (w *Worker) Run(ctx context.Context) error {
 	}
 	checks := w.readiness()
 	mux := http.NewServeMux()
-	mux.Handle("/metrics", promhttp.HandlerFor(w.reg, promhttp.HandlerOpts{}))
+	mux.Handle("/metrics", w.tel.Handler())
 	mux.HandleFunc("/healthz", func(rw http.ResponseWriter, _ *http.Request) { _, _ = rw.Write([]byte("ok\n")) })
 	mux.HandleFunc("/readyz", func(rw http.ResponseWriter, r *http.Request) {
 		cctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)

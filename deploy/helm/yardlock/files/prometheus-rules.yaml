@@ -1,0 +1,168 @@
+# Yardlock alerts: a plain Prometheus rule file. The chart ships it as a PrometheusRule
+# (metrics.prometheusRule.enabled); outside Kubernetes load it with `rule_files:` or import it into Grafana /
+# Mimir alerting. docs/observability.md explains every alert and gives Datadog equivalents.
+#
+# Severities: critical = page now, warning = look today, info = review in the weekly ops check.
+# Database-backed gauges (yardlock_requests_*, yardlock_versions, yardlock_queue_*) are reported by every jobs
+# replica with the same value, so they are aggregated with max, never sum.
+groups:
+  - name: yardlock.supply-chain
+    rules:
+      - alert: YardlockDigestMismatch
+        expr: sum by (format) (increase(yardlock_digest_mismatch_total[15m])) > 0
+        labels: {severity: critical}
+        annotations:
+          summary: "Upstream {{ $labels.format }} bytes differ from a pinned digest"
+          description: >-
+            An upstream registry served different bytes for a version Yardlock already pinned. That is how a
+            republished or compromised release looks. The pin held and nothing was served, but find out why.
+            See docs/runbooks/digest-mismatch.md.
+      - alert: YardlockOCITagMoved
+        expr: increase(yardlock_oci_tag_moved_total[1h]) > 0
+        labels: {severity: info}
+        annotations:
+          summary: "An upstream image tag now points at a different digest"
+          description: "Expected for floating tags like latest; unexpected for release tags. Check which tag moved in the audit log."
+
+  - name: yardlock.pipeline
+    rules:
+      - alert: YardlockScanBacklogStale
+        expr: max by (queue) (yardlock_queue_oldest_available_age_seconds{queue=~"scan|scan_large"}) > 900
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Scans in {{ $labels.queue }} have waited {{ $value | humanizeDuration }} for a worker"
+          description: >-
+            The scan workers are down, stuck or too few. Requests wait, and after YARDLOCK_SCAN_TIMEOUT they go to
+            a person as "scan did not finish in time". Check the scan worker pods and yardlock_job_duration_seconds.
+      - alert: YardlockScanTimeoutsSentToReview
+        expr: sum(increase(yardlock_pipeline_rule_hits_total{rule="pipeline.scan-timeout"}[1h])) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} items went to review because no scan finished in time"
+          description: "Reviewers are getting items the policy would normally decide. Fix the scan workers or the slow check first."
+      - alert: YardlockCheckTimingOut
+        expr: |
+          sum by (check) (rate(yardlock_scan_check_duration_seconds_count{error_type="timeout"}[30m]))
+            / sum by (check) (rate(yardlock_scan_check_duration_seconds_count[30m])) > 0.1
+        for: 30m
+        labels: {severity: warning}
+        annotations:
+          summary: "Check {{ $labels.check }} times out on {{ $value | humanizePercentage }} of scans"
+          description: "A timed-out check yields an error verdict, which blocks auto-approval. Raise YARDLOCK_SCAN_TIMEOUT, move big formats to the scan_large lane, or fix the check."
+      - alert: YardlockCheckFailing
+        expr: |
+          sum by (check) (rate(yardlock_scan_check_duration_seconds_count{error_type="failure"}[30m]))
+            / sum by (check) (rate(yardlock_scan_check_duration_seconds_count[30m])) > 0.2
+        for: 30m
+        labels: {severity: warning}
+        annotations:
+          summary: "Check {{ $labels.check }} fails to run on {{ $value | humanizePercentage }} of scans"
+          description: "A failing check (missing binary, stale vulnerability DB, bad config) sends every request to review. See the scan worker logs for 'scanner failed'."
+      - alert: YardlockJobsDiscarded
+        expr: sum by (job_kind) (increase(yardlock_job_duration_seconds_count{outcome="discarded"}[1h])) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} {{ $labels.job_kind }} jobs failed their last attempt"
+          description: >-
+            River gave up on them; their requests will not move on their own. Find them with
+            `SELECT id, kind, errors[array_length(errors, 1)] FROM river_job WHERE state = 'discarded' ORDER BY finalized_at DESC`,
+            fix the cause, then retry them (UPDATE river_job SET state = 'available', max_attempts = attempt + 1 WHERE id = ...).
+      - alert: YardlockJobErrorRate
+        expr: |
+          sum by (job_kind) (rate(yardlock_job_duration_seconds_count{outcome=~"retry|discarded|timeout|panic"}[15m]))
+            / sum by (job_kind) (rate(yardlock_job_duration_seconds_count[15m])) > 0.2
+        for: 30m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.job_kind }} jobs fail {{ $value | humanizePercentage }} of the time"
+      - alert: YardlockRequestsNotProgressing
+        expr: max(yardlock_requests_oldest_age_seconds{status=~"open|scanning"}) > 3600
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "A request has been open or scanning for {{ $value | humanizeDuration }}"
+          description: "Fetch, scan and policy normally finish in minutes. Look at the jobs worker and the upstream fetch errors."
+      - alert: YardlockReviewStalled
+        # Tune to your review SLO; two days suits most teams.
+        expr: max by (feed) (yardlock_requests_oldest_age_seconds{status="needs_review"}) > 2 * 86400
+        for: 1h
+        labels: {severity: warning}
+        annotations:
+          summary: "Oldest review in feed {{ $labels.feed }} is {{ $value | humanizeDuration }} old"
+          description: "Someone is blocked on this. Check that the feed's approver groups exist and that the review notifications reach them."
+      - alert: YardlockPolicyReloadFailed
+        expr: sum(increase(yardlock_policy_reloads_total{result="error"}[10m])) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "The policy file failed to reload; the previous rules are still in force"
+          description: "The log line 'policy reload failed; keeping previous rules' carries the parse error. Fix the policy file; the next poll picks it up."
+      - alert: YardlockBlobGCNotRunning
+        expr: (time() - yardlock_blob_gc_last_success_timestamp_seconds > 2 * 86400) and yardlock_blob_gc_last_success_timestamp_seconds > 0
+        labels: {severity: info}
+        annotations:
+          summary: "Blob GC has not completed for {{ $value | humanizeDuration }}"
+
+  - name: yardlock.serving
+    rules:
+      - alert: YardlockHTTPErrors
+        expr: |
+          sum(rate(yardlock_http_requests_total{status=~"5.."}[5m]))
+            / sum(rate(yardlock_http_requests_total[5m])) > 0.05
+        for: 10m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of gateway requests fail with 5xx"
+          description: "Builds are failing. Check the readiness of database and blob store (/readyz) and the gateway logs."
+      - alert: YardlockBuildsBlocked
+        # A feed whose clients are refused a lot: an enforce cut-over, or a popular version nobody requested yet.
+        expr: |
+          sum by (feed) (rate(yardlock_blocked_total{shadow="false"}[30m]))
+            / (sum by (feed) (rate(yardlock_blocked_total{shadow="false"}[30m])) + sum by (feed) (rate(yardlock_pulls_total{served="true"}[30m])))
+            > 0.2
+        for: 30m
+        labels: {severity: info}
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of pulls from feed {{ $labels.feed }} are refused"
+          description: "Look at the blocked-pulls dashboard in the UI for the versions builds want, and request or seed them."
+      - alert: YardlockUpstreamFetchErrors
+        expr: |
+          sum by (format) (rate(yardlock_upstream_fetch_duration_seconds_count{result="error"}[15m]))
+            / sum by (format) (rate(yardlock_upstream_fetch_duration_seconds_count[15m])) > 0.25
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of {{ $labels.format }} upstream fetches fail"
+          description: "The upstream registry is down, rate-limits us, or the egress network policy blocks it."
+      - alert: YardlockUpstreamRateLimitLow
+        expr: min by (registry) (yardlock_upstream_ratelimit_remaining) < 20
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Only {{ $value }} pulls left in {{ $labels.registry }}'s rate-limit window"
+          description: "Configure registry credentials (e.g. YARDLOCK_OCI_DOCKER_IO_USERNAME) to raise the limit."
+
+  - name: yardlock.capacity
+    rules:
+      - alert: YardlockDBPoolSaturated
+        expr: |
+          max by (instance, pool) (yardlock_db_pool_connections{state="acquired"})
+            / on (instance, pool) max by (instance, pool) (yardlock_db_pool_connections{state="max"}) > 0.9
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.instance }} uses {{ $value | humanizePercentage }} of its {{ $labels.pool }} database pool"
+      - alert: YardlockDBPoolWaiting
+        expr: max by (instance, pool) (rate(yardlock_db_pool_empty_acquire_wait_seconds_total[5m])) > 0.5
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.instance }} waits {{ $value }}s per second for {{ $labels.pool }} database connections"
+          description: "Requests queue behind the pool. Raise the pool size in the DSN (pool_max_conns) or add replicas, after checking Postgres capacity."
+      - alert: YardlockApprovalsExpiring
+        expr: max(yardlock_approvals_expiring) > 25
+        for: 1h
+        labels: {severity: info}
+        annotations:
+          summary: "{{ $value }} approvals expire within 7 days"
+          description: "Expired versions stop being served. Renewal requests are filed automatically when YARDLOCK_RENEWAL_WINDOW is set; make sure reviewers get to them."

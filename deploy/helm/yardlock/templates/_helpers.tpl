@@ -110,6 +110,53 @@ annotations: {{- toYaml . | nindent 2 }}
 - {name: YARDLOCK_FORMATS, value: {{ join "," .Values.config.formats | quote }}}
 {{- end -}}
 
+{{/* OpenTelemetry export (telemetry.otlp); nothing when no endpoint is configured */}}
+{{- define "yardlock.telemetryEnv" -}}
+{{- $o := .Values.telemetry.otlp -}}
+{{- if $o.useHostIP }}
+- name: HOST_IP
+  valueFrom: {fieldRef: {fieldPath: status.hostIP}}
+- {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: {{ printf "http://$(HOST_IP):%v" $o.port | quote }}}
+{{- else if $o.endpoint }}
+- {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: {{ $o.endpoint | quote }}}
+{{- end }}
+{{- if or $o.useHostIP $o.endpoint }}
+- {name: OTEL_METRIC_EXPORT_INTERVAL, value: {{ $o.exportInterval | quote }}}
+{{- with $o.metricsTemporality }}
+- {name: OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE, value: {{ . | quote }}}
+{{- end }}
+{{- if not $o.traces }}
+- {name: OTEL_TRACES_EXPORTER, value: none}
+{{- end }}
+{{- if $o.headersSecret.name }}
+{{ include "yardlock.secretEnv" (dict "env" "OTEL_EXPORTER_OTLP_HEADERS" "ref" $o.headersSecret) }}
+{{- end }}
+{{- end }}
+{{- with .Values.telemetry.resourceAttributes }}
+- {name: OTEL_RESOURCE_ATTRIBUTES, value: {{ . | quote }}}
+{{- end }}
+{{- end -}}
+
+{{/* NetworkPolicy egress rule to the OTLP endpoint (networkPolicy.otlp), as list items under egress: */}}
+{{- define "yardlock.otlpEgress" -}}
+{{- $o := .Values.telemetry.otlp -}}
+{{- $np := .Values.networkPolicy.otlp -}}
+{{- if and (or $o.endpoint $o.useHostIP) (or $np.cidrs $np.namespaceLabels $np.podLabels) }}
+- to:
+    {{- range $np.cidrs }}
+    - ipBlock: {cidr: {{ . | quote }}}
+    {{- end }}
+    {{- $peer := dict }}
+    {{- with $np.namespaceLabels }}{{ $_ := set $peer "namespaceSelector" (dict "matchLabels" .) }}{{ end }}
+    {{- with $np.podLabels }}{{ $_ := set $peer "podSelector" (dict "matchLabels" .) }}{{ end }}
+    {{- if $peer }}
+    - {{ toYaml $peer | indent 6 | trim }}
+    {{- end }}
+  ports:
+    - {protocol: TCP, port: {{ $o.port }}}
+{{- end }}
+{{- end -}}
+
 {{/* env of the gateway and the jobs worker (both hold gateway credentials) */}}
 {{- define "yardlock.appEnv" -}}
 - {name: YARDLOCK_PUBLIC_URL, value: {{ .Values.config.publicUrl | quote }}}

@@ -39,7 +39,7 @@ func (d *Deps) helmAdapter(reg prometheus.Registerer, mode blocked.Mode, v *helm
 	if src, ok := ociAdapter.(helm.ChartSource); ok {
 		cfg.OCI = src
 	}
-	a, err := helm.New(cfg, d.adapterDeps())
+	a, err := helm.New(cfg, d.formatDeps(d.adapterDeps(), core.FormatHelm))
 	if err != nil {
 		return nil, fmt.Errorf("helm: %w", err)
 	}

@@ -13,7 +13,6 @@ import (
 	"sync"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/BlackWebWolf/yardlock/internal/api"
 	"github.com/BlackWebWolf/yardlock/internal/approval"
@@ -107,7 +106,7 @@ func (g *Gateway) build(ctx context.Context, o GatewayOptions) error {
 	if err := g.modes.refresh(ctx); err != nil {
 		return err
 	}
-	reg := prometheus.NewRegistry()
+	reg := g.Telemetry.Registry
 	if g.Adapters, err = g.buildAdapters(reg, ociAuth, g.modes); err != nil {
 		return err
 	}
@@ -122,7 +121,7 @@ func (g *Gateway) build(ctx context.Context, o GatewayOptions) error {
 		return err
 	}
 	a := api.New(api.Options{
-		Catalog: g.Catalog, Flow: g.Catalog, Hooks: multiHooks(append([]api.Hooks{g.Notifier, pipeline.RequestHook{Queue: g.Queue}}, o.Hooks...)),
+		Catalog: g.Catalog, Flow: g.Catalog, Hooks: multiHooks(append([]api.Hooks{g.Notifier, pipeline.RequestHook{Queue: g.Queue}, g.decisions}, o.Hooks...)),
 		Logger: log, Now: g.Now, VerifyScan: verifier(trusted), Audit: g.Audit, AuditGroups: cfg.AuditGroups, Notifier: g.Notifier,
 		Promoter: g.promotions(g.Policy, trusted), ProtectedRefFeeds: cfg.ProtectedRefFeeds, RevokerGroups: cfg.RevokerGroups,
 		Discover: g.discover, PublicURL: cfg.PublicURL,
@@ -169,7 +168,7 @@ func (g *Gateway) build(ctx context.Context, o GatewayOptions) error {
 	g.Server = server.New(server.Options{
 		Auth: routes, Addr: cfg.ListenAddr, MetricsAddr: cfg.MetricsAddr,
 		RequestTimeout: cfg.RequestTimeout, ShutdownTimeout: cfg.ShutdownTimeout, Logger: log,
-		Routes: mount, NotFound: spa, Registry: reg,
+		Routes: mount, NotFound: spa, Registry: reg, Metrics: g.Telemetry.Handler(),
 	})
 	for name, fn := range g.readiness() {
 		g.Server.AddReadiness(name, fn)
@@ -312,6 +311,7 @@ func openPolicy(d *Deps) (*policy.Engine, error) {
 	if err != nil {
 		return nil, err
 	}
+	reloaded := policyReloads(d.meter())
 	e, err := policy.Open(d.Config.PolicyFile, policy.Options{
 		Logger: d.Log, PollInterval: d.Config.PolicyPollInterval, VerifyScan: verifier(trusted), Checks: d.Config.Registry(),
 		Formats: enabledFormats(d.Config),
@@ -334,6 +334,7 @@ func openPolicy(d *Deps) (*policy.Engine, error) {
 			return names, nil
 		},
 		OnReload: func(err error) {
+			reloaded(err)
 			if err != nil {
 				d.Log.Error("policy reload failed; keeping previous rules", "err", err)
 			}

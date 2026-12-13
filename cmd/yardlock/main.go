@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -13,7 +14,7 @@ import (
 	"github.com/BlackWebWolf/yardlock/internal/cli"
 	"github.com/BlackWebWolf/yardlock/internal/config"
 	"github.com/BlackWebWolf/yardlock/internal/procguard"
-	"github.com/BlackWebWolf/yardlock/internal/server"
+	"github.com/BlackWebWolf/yardlock/internal/telemetry"
 )
 
 var version = "dev"
@@ -163,7 +164,7 @@ func setup() (config.Config, *slog.Logger, error) {
 	if err != nil {
 		return cfg, nil, err
 	}
-	log := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: cfg.LogLevel}))
+	log := slog.New(telemetry.LogHandler(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: cfg.LogLevel})))
 	slog.SetDefault(log)
 	return cfg, log, nil
 }
@@ -207,21 +208,35 @@ func serve() error {
 		return err
 	}
 	ctx := context.Background()
-	shutdownTracing, err := server.SetupTracing(ctx)
-	if err != nil {
-		return fmt.Errorf("tracing: %w", err)
-	}
-	g, err := app.NewGateway(ctx, cfg, log, app.GatewayOptions{})
+	tel, err := setupTelemetry(ctx, config.RoleServe)
 	if err != nil {
 		return err
 	}
-	runErr := g.Run(ctx)
-	tctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.ShutdownTimeout)
-	defer cancel()
-	if err := shutdownTracing(tctx); err != nil && runErr == nil {
-		runErr = err
+	g, err := app.NewGateway(ctx, cfg, log, app.GatewayOptions{Options: app.Options{Telemetry: tel}})
+	if err != nil {
+		return errors.Join(err, flushTelemetry(tel, cfg))
 	}
-	return runErr
+	return errors.Join(g.Run(ctx), flushTelemetry(tel, cfg))
+}
+
+// setupTelemetry installs the process metrics and traces: Prometheus on YARDLOCK_METRICS_ADDR always, OTLP push
+// when OTEL_EXPORTER_OTLP_ENDPOINT is set.
+func setupTelemetry(ctx context.Context, role config.Role) (*telemetry.Provider, error) {
+	tel, err := telemetry.Setup(ctx, telemetry.Options{Role: string(role), Version: version, Global: true})
+	if err != nil {
+		return nil, fmt.Errorf("telemetry: %w", err)
+	}
+	return tel, nil
+}
+
+// flushTelemetry sends what the OTLP exporters still hold before the process exits.
+func flushTelemetry(tel *telemetry.Provider, cfg config.Config) error {
+	ctx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+	defer cancel()
+	if err := tel.Shutdown(ctx); err != nil {
+		return fmt.Errorf("telemetry flush: %w", err)
+	}
+	return nil
 }
 
 func worker(role config.Role) error {
@@ -230,9 +245,13 @@ func worker(role config.Role) error {
 		return err
 	}
 	ctx := context.Background()
-	w, err := app.NewWorker(ctx, cfg, log, role, app.WorkerOptions{})
+	tel, err := setupTelemetry(ctx, role)
 	if err != nil {
 		return err
 	}
-	return w.Run(ctx)
+	w, err := app.NewWorker(ctx, cfg, log, role, app.WorkerOptions{Options: app.Options{Telemetry: tel}})
+	if err != nil {
+		return errors.Join(err, flushTelemetry(tel, cfg))
+	}
+	return errors.Join(w.Run(ctx), flushTelemetry(tel, cfg))
 }

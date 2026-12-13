@@ -154,6 +154,7 @@ func TestCatalog(t *testing.T) {
 		"request by item":             testRequestByItem,
 		"file and pin audit":          testFileAndPinAudit,
 		"request kinds":               testRequestKinds,
+		"telemetry snapshot":          testSnapshot,
 		"last pulled":                 testLastPulled,
 		"blocked fetches":             testBlockedFetches,
 		"list audit events":           testListAuditEvents,

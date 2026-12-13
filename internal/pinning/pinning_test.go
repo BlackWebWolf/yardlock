@@ -16,6 +16,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
+	"go.opentelemetry.io/otel/metric"
 
 	blobfs "github.com/BlackWebWolf/yardlock/internal/blob/fs"
 	"github.com/BlackWebWolf/yardlock/internal/core"
@@ -138,7 +139,7 @@ type env struct {
 	url   string
 }
 
-func setup(t *testing.T, maxSize int64) *env {
+func setup(t *testing.T, maxSize int64, meter ...metric.Meter) *env {
 	t.Helper()
 	e := &env{}
 	e.body.Store("original bytes")
@@ -160,10 +161,14 @@ func setup(t *testing.T, maxSize int64) *env {
 		files: map[string]core.VersionFile{},
 	}
 	e.audit, e.alert, e.blobs, e.url = &fakeAudit{}, &fakeAlerter{}, blobs, srv.URL+"/f"
-	e.f, err = pinning.New(pinning.Config{
+	cfg := pinning.Config{
 		Catalog: e.cat, Blobs: blobs, Audit: e.audit, Alerter: e.alert,
 		Registerer: prometheus.NewRegistry(), MaxSize: maxSize, HTTP: srv.Client(),
-	})
+	}
+	if len(meter) > 0 {
+		cfg.Meter, cfg.Format = meter[0], "npm"
+	}
+	e.f, err = pinning.New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

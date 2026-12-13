@@ -79,6 +79,7 @@ spec:
             - {name: metrics, containerPort: {{ .Values.config.metricsPort }}}
           env:
             {{- include "yardlock.commonEnv" . | nindent 12 }}
+            {{- with include "yardlock.telemetryEnv" . | trim }}{{ . | nindent 12 }}{{ end }}
             # Scan role only: no upstream, OIDC or session credentials (ADR 0006). The worker refuses
             # to start if this role can write approvals or read requests.
             {{- include "yardlock.secretEnv" (dict "env" "YARDLOCK_DATABASE_DSN_SCAN" "ref" .Values.secrets.scanDatabaseDsn) | nindent 12 }}

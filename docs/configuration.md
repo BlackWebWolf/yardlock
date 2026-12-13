@@ -204,8 +204,10 @@ keyed without the prefix (`{TRIVY_CONFIG_FAIL_SEVERITY: high}`); other worker va
 | --- | --- | --- | --- | --- |
 | `YARDLOCK_LOG_LEVEL` | `info` | | all server commands | `debug`, `info`, `warn` or `error`; logs are JSON on stderr. |
 
-Tracing is configured with the standard OpenTelemetry variables; it is on only when `OTEL_EXPORTER_OTLP_ENDPOINT` is
-set (serve).
+Every server process serves Prometheus metrics on `YARDLOCK_METRICS_ADDR`. Metrics and traces are also pushed over
+OTLP/HTTP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set (serve and both worker roles); the other standard `OTEL_*`
+variables (headers, temporality, interval, resource attributes) apply. See [observability](observability.md) for the
+metrics, the alerts and the trends to watch.
 
 ## Client commands
 
