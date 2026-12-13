@@ -250,7 +250,7 @@ gateway:
     enabled: false
     className: ""
     annotations: {}
-    hosts:
+    hosts:                 # host may be "" for controllers that take the name from tls (Tailscale)
       - host: yardlock.example.com
         paths: [/]
     tls: []
@@ -355,7 +355,7 @@ vulnDbUpdate:
 
 # Dev OIDC provider (cmd/devidp) for automated end-to-end tests of throwaway test installs. Never enable it
 # anywhere else: users and passwords come from a pre-created Secret, and anyone with a password signs in with
-# that user's groups. Renders only with environment: test. Served under <first gateway ingress host><basePath>.
+# that user's groups. Renders only with environment: test. Served on the gateway Ingress, first host, under basePath.
 testIdentityProvider:
   enabled: false
   basePath: /idp

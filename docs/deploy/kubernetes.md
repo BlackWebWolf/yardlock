@@ -54,13 +54,16 @@ delete only adds a delete marker: add a lifecycle rule that expires noncurrent v
 ### Ingress and TLS
 
 `gateway.ingress` renders one Ingress for `gateway.ingress.hosts`; `config.publicUrl` must be the same
-origin. Options:
+origin. A test install serves its test IdP from the same Ingress, on the first host under
+`testIdentityProvider.basePath`. Options:
 
 - an in-cluster controller (ingress-nginx, Traefik) with cert-manager or a pre-created TLS Secret in
   `gateway.ingress.tls`;
 - a cloud load balancer that ends TLS (AWS ALB with an ACM certificate, [eks.md](eks.md)); leave `tls: []`;
 - a private-only entry: an internal load balancer reached over VPN, the Tailscale Kubernetes operator, or a
-  tunnel (Cloudflare Tunnel + Access). Package clients (npm, terraform, docker) cannot pass an interactive
+  tunnel (Cloudflare Tunnel + Access). With the Tailscale operator set `className: tailscale`,
+  `hosts: [{host: "", paths: [/]}]` and `tls: [{hosts: [<machine name>]}]`: it names the device from `tls`, and
+  `config.publicUrl` is `https://<machine name>.<tailnet>.ts.net`. Package clients (npm, terraform, docker) cannot pass an interactive
   login, so exempt the package paths (`/v2/*`, `/<feed>/npm/*`, `/<feed>/terraform/*`, `/<feed>/terraform-module/*`, `/<feed>/raw/*`) from
   any SSO-in-front layer; they authenticate with Yardlock tokens.
 
@@ -145,6 +148,10 @@ export YARDLOCK_OIDC_CLIENT_SECRET='<client secret from your identity provider>'
 hack/k8s-secrets.sh --dry-run      # shows the kubectl commands
 hack/k8s-secrets.sh                # namespace yardlock, policy examples/policy/standard.yaml
 ```
+
+The password in the DSN must be URL-encoded (`#`, `/`, `?`, `@` and `%` break the DSN otherwise), with no
+trailing newline. For a password in a file: `python3 -c 'import sys, urllib.parse;
+print(urllib.parse.quote(open(sys.argv[1]).read().rstrip("\n"), safe=""))' pw.txt`.
 
 `--namespace`, `--policy FILE` and `--role-prefix` (for several installs on one PostgreSQL cluster) change the
 defaults; `--help` lists them. Without `YARDLOCK_OIDC_CLIENT_SECRET` it skips `yardlock-oidc` (for Google sign-in

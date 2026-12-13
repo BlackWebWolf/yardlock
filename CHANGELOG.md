@@ -7,6 +7,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- Preflight shows a feed as `rejected` when its latest decision there was a rejection, not only when the whole
+  version is rejected: a chain request rejected in its staging step no longer reads "requestable" for staging.
+- The gateway starts when the sign-in provider's discovery document is unreachable, instead of exiting and
+  crash-looping on a fresh install whose ingress is not up yet. Sign-in answers 503 and retries discovery on use.
+- The Helm chart serves the test IdP from the gateway's Ingress instead of a second Ingress, so controllers that
+  make one device or load balancer per Ingress (Tailscale) can serve a test install. `gateway.ingress.hosts[].host`
+  may be empty for controllers that take the name from `tls`.
+- docs/deploy/kubernetes.md: the owner DSN password must be URL-encoded; a Tailscale operator example.
+- e2e: the rejection check follows the chain step that was rejected.
+
 ## [0.4.0] - 2026-12-13
 
 The first release published by the release workflow (CLI binaries, Helm chart, release notes).

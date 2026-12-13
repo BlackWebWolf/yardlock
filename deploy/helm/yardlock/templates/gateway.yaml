@@ -255,11 +255,19 @@ spec:
   tls: {{- toYaml . | nindent 4 }}
   {{- end }}
   rules:
-    {{- range .Values.gateway.ingress.hosts }}
-    - host: {{ .host | quote }}
-      http:
+    {{- range $i, $h := .Values.gateway.ingress.hosts }}
+    - {{ with $h.host }}host: {{ . | quote }}
+      {{ end }}http:
         paths:
-          {{- range .paths }}
+          {{- if and (eq $i 0) $.Values.testIdentityProvider.enabled }}
+          - path: {{ $.Values.testIdentityProvider.basePath }}
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "yardlock.fullname" $ }}-devidp
+                port: {name: http}
+          {{- end }}
+          {{- range $h.paths }}
           - path: {{ . }}
             pathType: Prefix
             backend:
