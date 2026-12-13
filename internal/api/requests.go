@@ -89,9 +89,7 @@ func (a *API) createRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	req := core.Request{Requester: core.Principal{Subject: p.Subject, Display: p.Display, Kind: p.Kind, Groups: slices.Clone(p.Groups)},
 		Reason: b.Reason, Feeds: path, Target: target, Kind: b.Kind, ExpiresAt: utcPtr(b.ExpiresAt)}
-	if ci := ciContext(r); ci != nil && ci.UserEmail != "" {
-		req.OriginRequesters = []string{core.EmailOrigin(ci.UserEmail)}
-	}
+	req.OriginRequesters = pipelineOrigins(r)
 	seen := map[core.ID]bool{}
 	var refused []refusedItem
 	for i, it := range b.Items {

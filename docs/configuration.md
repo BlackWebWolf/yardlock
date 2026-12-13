@@ -87,6 +87,13 @@ The `_FILE` forms are `YARDLOCK_DATABASE_DSN_FILE`, `YARDLOCK_DATABASE_DSN_MIGRA
 | `YARDLOCK_CI_JWT_AUDIENCE` | | CI pipeline auth | serve | Expected `aud` of CI job JWTs. |
 | `YARDLOCK_CI_JWT_NAMESPACES` | | CI issuer set | serve | Project namespaces whose pipelines are accepted. |
 | `YARDLOCK_CI_JWT_GROUPS` | | | serve | Groups granted to every verified pipeline principal. Pipelines never approve or promote, so approver groups here grant nothing. |
+| `YARDLOCK_GITHUB_OIDC_AUDIENCE` | | GitHub Actions auth | serve | Expected `aud` of GitHub Actions OIDC tokens (the workflow asks for it); setting it turns GitHub Actions auth on. See [terraform.md](clients/terraform.md#github-actions). |
+| `YARDLOCK_GITHUB_OIDC_ISSUER` | `https://token.actions.githubusercontent.com` | | serve | Token issuer; keys come from `<issuer>/.well-known/jwks`. GitHub Enterprise Server: `https://<host>/_services/token`. Must differ from `YARDLOCK_CI_JWT_ISSUER`. |
+| `YARDLOCK_GITHUB_OIDC_REPOSITORIES` | | GitHub audience set | serve | Comma-separated owners (`acme`) and repositories (`acme/app`) whose workflows are accepted, case-insensitive; every other repository's token is refused. A `:<id>` suffix (`acme:65`, `acme/app:74`) also requires `repository_owner_id` / `repository_id`, so a deleted and re-registered name does not pass. |
+| `YARDLOCK_GITHUB_OIDC_PROTECTED_REFS` | | | serve | Full refs that count as protected (`refs/heads/main`, `refs/tags/v*`; a trailing `*` matches a prefix). GitHub tokens carry no `ref_protected` claim, so a workflow is protected only through this list or the environments below; protect these refs on GitHub (branch protection, tag rulesets). Ignored for `pull_request_target` and `workflow_run` runs. |
+| `YARDLOCK_GITHUB_OIDC_PROTECTED_ENVIRONMENTS` | | | serve | `environment` claims that count as protected, case-insensitive. Restrict those environments on GitHub (deployment branches, required reviewers). |
+| `YARDLOCK_GITHUB_OIDC_ACTOR_EMAILS` | | | serve | `login=email` pairs mapping GitHub logins to the verified email the person signs in to Yardlock with, so the run's `actor` cannot approve its own request. Unmapped actors are recorded as `github:<login>`, which matches no Yardlock sign-in. |
+| `YARDLOCK_GITHUB_OIDC_GROUPS` | | | serve | Groups granted to every verified GitHub Actions workflow. As for GitLab pipelines, approver groups grant nothing. |
 
 ## Formats and upstreams
 

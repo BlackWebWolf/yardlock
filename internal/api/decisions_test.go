@@ -125,6 +125,58 @@ func TestPipelineProtectedRefFeeds(t *testing.T) {
 	}
 }
 
+// asGitHub is a GitHub Actions workflow of acme/app run by actor on ref.
+func asGitHub(ref, actor string) caller {
+	return func(e *env, r *http.Request) {
+		sig, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: e.key},
+			(&jose.SignerOptions{}).WithType("JWT").WithHeader("kid", "k1"))
+		noErr(e.t, err)
+		raw, err := jwt.Signed(sig).Claims(map[string]any{"iss": e.ghIssuer, "sub": "repo:acme/app:ref:" + ref, "aud": "yardlock",
+			"exp": time.Now().Add(time.Minute).Unix(), "repository": "acme/app", "repository_id": "74", "repository_owner": "acme",
+			"repository_owner_id": "65", "ref": ref, "ref_type": "branch", "actor": actor, "event_name": "push", "run_id": "5",
+			"workflow_ref": "acme/app/.github/workflows/ci.yml@" + ref}).Serialize()
+		noErr(e.t, err)
+		r.Header.Set("Authorization", "Bearer "+raw)
+	}
+}
+
+func TestGitHubActionsOnlyAsks(t *testing.T) {
+	cat, hook := newFakeCatalog(), &recorder{}
+	e := newEnvWith(t, Options{Catalog: cat, Hooks: hook, ProtectedRefFeeds: []string{"staging", "prod"}})
+	cat.addVersion("1.0.0", core.StateDiscovered)
+	createFor := func(who caller, target string) result {
+		return e.do(who, "POST", "/requests", map[string]any{"items": []any{ref("1.0.0")}, "target": target, "reason": "r"})
+	}
+	if res := createFor(asGitHub("refs/heads/feature", "dev"), "prod"); res.status != 403 || errCode(t, res) != "protected_ref_required" {
+		t.Fatalf("unprotected ref into prod: %d %s", res.status, res.body)
+	}
+	if res := createFor(asGitHub("refs/heads/feature", "dev"), "sandbox"); res.status != 201 {
+		t.Fatalf("unprotected ref into sandbox: %d %s", res.status, res.body)
+	}
+	for actor, want := range map[string][]string{"Dev": {"email:dev@example.com", "github:dev"}, "stranger": {"github:stranger"}} {
+		res := createFor(asGitHub("refs/heads/main", actor), "prod")
+		var out reqOut
+		res.json(t, &out)
+		got, err := cat.GetRequest(t.Context(), core.ID(out.ID))
+		noErr(t, err)
+		if res.status != 201 || got.Requester.Subject != "github:repo/74" || !slices.Equal(got.OriginRequesters, want) {
+			t.Fatalf("actor %s: %d %+v", actor, res.status, got)
+		}
+	}
+
+	id := cat.addVersion("2.0.0", core.StateApproved)
+	cat.approvals[[2]core.ID{1, id}] = true
+	if res := e.do(asGitHub("refs/heads/main", "dev"), "POST", "/versions/"+itoa(int64(id))+"/promote", map[string]any{"feed": "staging"}); res.status != 403 {
+		t.Fatalf("workflow promote: %d %s", res.status, res.body)
+	}
+	if res := e.do(asGitHub("refs/heads/main", "dev"), "POST", "/requests/101/decision", map[string]any{"kind": "approve", "reason": "ok"}); res.status != 403 {
+		t.Fatalf("workflow decide: %d %s", res.status, res.body)
+	}
+	if len(hook.decisions) != 0 {
+		t.Fatalf("workflow decisions: %+v", hook.decisions)
+	}
+}
+
 type pendingPromoter struct {
 	cat *fakeCatalog
 	got []core.Decision

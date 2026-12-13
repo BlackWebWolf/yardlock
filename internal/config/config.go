@@ -59,6 +59,15 @@ type Config struct {
 	CIJWTNamespaces  []string
 	// CIJWTGroups are granted to every verified pipeline principal.
 	CIJWTGroups []string
+	// GitHub Actions OIDC; enabled by GitHubOIDCAudience. GitHubOIDCIssuer defaults to github.com's.
+	GitHubOIDCIssuer                string
+	GitHubOIDCAudience              string
+	GitHubOIDCRepositories          []string
+	GitHubOIDCGroups                []string
+	GitHubOIDCProtectedRefs         []string
+	GitHubOIDCProtectedEnvironments []string
+	// GitHubOIDCActorEmails maps GitHub logins to the email their account signs in with (four-eyes).
+	GitHubOIDCActorEmails map[string]string
 	// ProtectedRefFeeds are the feeds a pipeline may only promote into (or file seed/break_glass requests for) from a
 	// protected ref (F05). Default staging and prod; "none" = no feed.
 	ProtectedRefFeeds []string
@@ -504,6 +513,16 @@ func load(l *loader) (Config, error) {
 			c.mergeFeedsFile(f, l.raw("FEED_MODES") != "", l.raw("REQUIRE_PROTECTED_REF_FEEDS") != "", &l.errs)
 		}
 	}
+	c.GitHubOIDCIssuer = l.str("GITHUB_OIDC_ISSUER", "")
+	c.GitHubOIDCAudience = l.str("GITHUB_OIDC_AUDIENCE", "")
+	c.GitHubOIDCRepositories = list(l.str("GITHUB_OIDC_REPOSITORIES", ""))
+	c.GitHubOIDCGroups = list(l.str("GITHUB_OIDC_GROUPS", ""))
+	c.GitHubOIDCProtectedRefs = list(l.str("GITHUB_OIDC_PROTECTED_REFS", ""))
+	c.GitHubOIDCProtectedEnvironments = list(l.str("GITHUB_OIDC_PROTECTED_ENVIRONMENTS", ""))
+	c.GitHubOIDCActorEmails = actorEmails(l.str("GITHUB_OIDC_ACTOR_EMAILS", ""), &l.errs)
+	if c.GitHubOIDCAudience != "" && c.GitHubOIDCIssuer == "" {
+		c.GitHubOIDCIssuer = "https://token.actions.githubusercontent.com"
+	}
 	c.OCIEndpoints = pairs("OCI_ENDPOINTS", l.str("OCI_ENDPOINTS", ""), &l.errs)
 	c.HelmRepositories = helmRepos(l.str("HELM_REPOSITORIES", ""), &l.errs)
 	if v := l.secret("OCI_TOKEN_KEY"); v != "" {
@@ -559,6 +578,24 @@ func pairs(name, s string, errs *[]error) map[string]string {
 			continue
 		}
 		out[strings.TrimSpace(k)] = strings.TrimSpace(v)
+	}
+	return out
+}
+
+// actorEmails parses "login=email,..."; logins are case-insensitive on GitHub.
+func actorEmails(s string, errs *[]error) map[string]string {
+	out := map[string]string{}
+	for _, kv := range list(s) {
+		login, email, ok := strings.Cut(kv, "=")
+		login, email = strings.ToLower(strings.TrimSpace(login)), strings.TrimSpace(email)
+		if !ok || login == "" || !strings.Contains(email, "@") {
+			*errs = append(*errs, fmt.Errorf("%sGITHUB_OIDC_ACTOR_EMAILS: entry %q is not login=email", prefix, kv))
+			continue
+		}
+		if _, dup := out[login]; dup {
+			*errs = append(*errs, fmt.Errorf("%sGITHUB_OIDC_ACTOR_EMAILS: login %q is listed twice", prefix, login))
+		}
+		out[login] = email
 	}
 	return out
 }
@@ -727,6 +764,15 @@ func (c Config) validate() []error {
 	}
 	if c.CIJWTIssuer != "" && len(c.CIJWTNamespaces) == 0 {
 		add("%sCI_JWT_NAMESPACES is required when the CI JWT issuer is set", prefix)
+	}
+	if c.GitHubOIDCAudience == "" && (c.GitHubOIDCIssuer != "" || len(c.GitHubOIDCRepositories) > 0) {
+		add("%sGITHUB_OIDC_AUDIENCE is required to enable GitHub Actions OIDC", prefix)
+	}
+	if c.GitHubOIDCAudience != "" && len(c.GitHubOIDCRepositories) == 0 {
+		add("%sGITHUB_OIDC_REPOSITORIES is required when GitHub Actions OIDC is enabled", prefix)
+	}
+	if c.GitHubOIDCIssuer != "" && strings.TrimRight(c.GitHubOIDCIssuer, "/") == strings.TrimRight(c.CIJWTIssuer, "/") {
+		add("%sGITHUB_OIDC_ISSUER and %sCI_JWT_ISSUER must differ", prefix, prefix)
 	}
 	switch c.BlobBackend {
 	case "":

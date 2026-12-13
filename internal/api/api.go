@@ -346,8 +346,8 @@ func (a *API) isRevoker(p core.Principal) bool {
 	return slices.ContainsFunc(a.revokerGroups, func(g string) bool { return slices.Contains(p.Groups, g) })
 }
 
-// requireProtectedRef refuses pipelines from unprotected refs on the protected-ref feeds (F05). Only
-// GitLab's ref_protected="true" counts; a token without the claim is unprotected.
+// requireProtectedRef refuses pipelines from unprotected refs on the protected-ref feeds (F05). The verifier decides
+// RefProtected (GitLab ref_protected="true", GitHub configured refs/environments); anything else is unprotected.
 func (a *API) requireProtectedRef(r *http.Request, p core.Principal, feeds []string) error {
 	if p.Kind != core.PrincipalPipeline {
 		return nil
@@ -370,6 +370,14 @@ func ciContext(r *http.Request) *core.CIContext {
 	}
 	return &core.CIContext{ProjectPath: info.ProjectPath, PipelineID: info.PipelineID, JobID: info.JobID,
 		Ref: info.Ref, RefType: info.RefType, RefProtected: info.RefProtected, UserLogin: info.UserLogin, UserEmail: info.UserEmail}
+}
+
+func pipelineOrigins(r *http.Request) []string {
+	info, ok := auth.PipelineFrom(r.Context())
+	if !ok {
+		return nil
+	}
+	return slices.Clone(info.OriginRequesters)
 }
 
 // requireApprover fails closed: a feed with no approver groups admits nobody.

@@ -127,6 +127,44 @@ func TestDecisionsF05F09F23RealCatalog(t *testing.T) {
 		}
 	})
 
+	t.Run("F05 GitHub Actions only asks and its actor cannot approve", func(t *testing.T) {
+		inSandbox("3.0.0", 2*24*time.Hour)
+		if res := e.do(asGitHub("refs/heads/feature", "Dev"), "POST", "/requests", map[string]any{"items": item("3.0.0"), "target": "staging"}); res.status != 403 || errCode(t, res) != "protected_ref_required" {
+			t.Fatalf("unprotected workflow: %d %s", res.status, res.body)
+		}
+		res := e.do(asGitHub("refs/heads/main", "Dev"), "POST", "/requests", map[string]any{"items": item("3.0.0"), "target": "staging", "reason": "gh"})
+		if res.status != 201 {
+			t.Fatalf("protected workflow: %d %s", res.status, res.body)
+		}
+		var r reqOut
+		res.json(t, &r)
+		var view struct {
+			Requester struct{ Subject, Kind string } `json:"requester"`
+		}
+		e.do(asUser(dave), "GET", "/requests/"+itoa(r.ID), nil).json(t, &view)
+		if view.Requester.Subject != "github:repo/74" || view.Requester.Kind != "pipeline" {
+			t.Fatalf("requester %+v", view.Requester)
+		}
+		_, err := pool.Exec(ctx, `INSERT INTO user_identities (provider, subject, email, email_verified, first_seen_at, last_seen_at)
+			VALUES ('oidc', 'oidc:dev', 'dev@example.com', true, now(), now())`)
+		noErr(t, err)
+		dev := core.Principal{Subject: "oidc:dev", Groups: []string{"staging-approvers"}}
+		if res := decide2(e, asUser(dev), r.ID, map[string]any{"kind": "approve", "reason": "mine"}); res.status != 403 {
+			t.Fatalf("actor approves the workflow's request: %d %s", res.status, res.body)
+		}
+		if res := decide2(e, asGitHub("refs/heads/main", "Dev"), r.ID, map[string]any{"kind": "approve", "reason": "ci"}); res.status != 403 {
+			t.Fatalf("workflow approves: %d %s", res.status, res.body)
+		}
+		var buf bytes.Buffer
+		noErr(t, log.Export(ctx, 0, 0, &buf))
+		if !strings.Contains(buf.String(), `"origin_requesters":["email:dev@example.com","github:dev"]`) {
+			t.Fatal("request audit lacks the workflow's actor")
+		}
+		if res := decide2(e, asUser(dave), r.ID, map[string]any{"kind": "approve", "reason": "reviewed"}); res.status != 200 {
+			t.Fatalf("other approver: %d %s", res.status, res.body)
+		}
+	})
+
 	t.Run("F09 stricter release-age gate makes the promotion pending", func(t *testing.T) {
 		res := promote(asUser(carol), young, "staging")
 		if res.status != 202 || active(young, "staging") {

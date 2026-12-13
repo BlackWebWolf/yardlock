@@ -20,7 +20,7 @@ Per-scope routing, keeping other scopes on the default registry:
 @myorg:registry=https://yardlock.example.com/prod/npm/
 ```
 
-`YARDLOCK_TOKEN` is an API token (`ylk_...`) or, in GitLab CI, an id_token whose audience equals `YARDLOCK_CI_JWT_AUDIENCE` (see [terraform.md](terraform.md#gitlab-ci)). Never commit the token.
+`YARDLOCK_TOKEN` is an API token (`ylk_...`), in GitLab CI an id_token whose audience equals `YARDLOCK_CI_JWT_AUDIENCE` (see [terraform.md](terraform.md#gitlab-ci)), or in GitHub Actions an OIDC token whose audience equals `YARDLOCK_GITHUB_OIDC_AUDIENCE` (see [terraform.md](terraform.md#github-actions)). Never commit the token.
 
 ## Installs
 

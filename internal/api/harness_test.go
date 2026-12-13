@@ -35,8 +35,10 @@ type env struct {
 	tokens *auth.MemTokenStore
 	key    *ecdsa.PrivateKey
 	issuer string
-	router routers.Router
-	doc    *openapi3.T
+	// ghIssuer is the GitHub Actions OIDC issuer; it shares key k1 with the GitLab one.
+	ghIssuer string
+	router   routers.Router
+	doc      *openapi3.T
 }
 
 type caller func(e *env, r *http.Request)
@@ -54,6 +56,11 @@ func newEnvWith(t *testing.T, o Options) *env {
 		_ = json.NewEncoder(w).Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &key.PublicKey, KeyID: "k1", Algorithm: "ES256", Use: "sig"}}})
 	}))
 	t.Cleanup(jwks.Close)
+	ghJWKS := httptest.NewServer(jwks.Config.Handler)
+	t.Cleanup(ghJWKS.Close)
+	gh, err := auth.NewGitHubVerifier(auth.GitHubConfig{Issuer: ghJWKS.URL, Audience: "yardlock", Repositories: []string{"acme"},
+		ProtectedRefs: []string{"refs/heads/main"}, ActorEmails: map[string]string{"dev": "dev@example.com"}})
+	noErr(t, err)
 	ver, err := auth.NewJWTVerifier(auth.JWTConfig{Issuer: jwks.URL, Audience: "yardlock", Namespaces: []string{"acme"},
 		Groups: []string{"prod-approvers", "staging-approvers"}})
 	noErr(t, err)
@@ -61,7 +68,7 @@ func newEnvWith(t *testing.T, o Options) *env {
 	noErr(t, err)
 	sm.Secure = false
 	tokens := auth.NewMemTokenStore()
-	a := &auth.Authenticator{JWT: ver, Tokens: tokens, Sessions: sm}
+	a := &auth.Authenticator{JWT: ver, GitHub: gh, Tokens: tokens, Sessions: sm}
 
 	r := chi.NewRouter()
 	r.Use(JSONErrors, a.Middleware)
@@ -75,7 +82,7 @@ func newEnvWith(t *testing.T, o Options) *env {
 	doc.Servers = openapi3.Servers{{URL: "/api/v1"}}
 	router, err := gorillamux.NewRouter(doc)
 	noErr(t, err)
-	return &env{t: t, h: r, sm: sm, tokens: tokens, key: key, issuer: jwks.URL, router: router, doc: doc}
+	return &env{t: t, h: r, sm: sm, tokens: tokens, key: key, issuer: jwks.URL, ghIssuer: ghJWKS.URL, router: router, doc: doc}
 }
 
 func asUser(p core.Principal) caller {

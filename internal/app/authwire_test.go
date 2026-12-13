@@ -46,6 +46,29 @@ func TestBuildAuthCIJWT(t *testing.T) {
 	}
 }
 
+func TestBuildAuthGitHubOIDC(t *testing.T) {
+	env := map[string]string{
+		"YARDLOCK_GITHUB_OIDC_AUDIENCE": "yardlock", "YARDLOCK_GITHUB_OIDC_REPOSITORIES": "acme:65,other/app",
+		"YARDLOCK_GITHUB_OIDC_PROTECTED_REFS": "refs/heads/main", "YARDLOCK_GITHUB_OIDC_ACTOR_EMAILS": "Octocat=octo@example.com",
+	}
+	cfg, err := config.Load(func(k string) string { return env[k] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := buildAuth(t.Context(), cfg, slog.Default(), authDeps{tokens: auth.NewMemTokenStore()})
+	if err != nil || rt.Auth.GitHub == nil || rt.Auth.JWT != nil || rt.Auth.GitHub.Issuer() != auth.GitHubIssuer {
+		t.Fatalf("github verifier not built: %v", err)
+	}
+	env["YARDLOCK_GITHUB_OIDC_PROTECTED_REFS"] = "main"
+	cfg, err = config.Load(func(k string) string { return env[k] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := buildAuth(t.Context(), cfg, slog.Default(), authDeps{tokens: auth.NewMemTokenStore()}); err == nil {
+		t.Fatal("short protected ref accepted")
+	}
+}
+
 func TestBuildAuthWarnsSkippedProvider(t *testing.T) {
 	var buf bytes.Buffer
 	cfg := config.Config{SkippedAuthProviders: []config.SkippedAuthProvider{{

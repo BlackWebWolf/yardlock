@@ -75,6 +75,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- GitHub Actions OIDC for pipeline auth. Workflows authenticate with their OIDC token (`permissions: id-token:
+  write`), verified against the issuer's JWKS with the audience in `YARDLOCK_GITHUB_OIDC_AUDIENCE`; only owners and
+  repositories in `YARDLOCK_GITHUB_OIDC_REPOSITORIES` (optional `:id` pins) are accepted. Workflows are pipelines like
+  GitLab jobs: they request, diff, explain and read, and never promote or decide. GitHub issues no `ref_protected`
+  claim, so protection comes from `YARDLOCK_GITHUB_OIDC_PROTECTED_REFS` and `YARDLOCK_GITHUB_OIDC_PROTECTED_ENVIRONMENTS`
+  (the ref list does not apply to `pull_request_target` or `workflow_run` runs); with neither set no workflow is
+  protected. The run's `actor` is
+  recorded as origin requester `github:<login>`, and as `email:<address>` when `YARDLOCK_GITHUB_OIDC_ACTOR_EMAILS` maps
+  the login, which keeps that person from approving the request. Chart: `config.githubOidc`. See
+  [docs/clients/terraform.md](docs/clients/terraform.md#github-actions).
 - CLI: `request`, `status` and `why` take `--exit-code` (8 while undecided, 9 when decided and not installable, 0
   only when approved) and `--wait[=DURATION]` (poll until decided, default timeout 30m, exit 8 on timeout). Without
   the flags the exit codes are unchanged. See [docs/cli.md](docs/cli.md), which also documents the `--json` shapes.

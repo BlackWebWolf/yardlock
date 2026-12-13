@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/go-jose/go-jose/v4/jwt"
+
 	"github.com/BlackWebWolf/yardlock/internal/core"
 )
 
@@ -32,11 +34,28 @@ func PipelineFrom(ctx context.Context) (PipelineInfo, bool) {
 	return p, ok
 }
 
-// Authenticator implements core.Authenticator. Sessions may be nil.
+// Authenticator implements core.Authenticator. Sessions, JWT and GitHub may be nil.
 type Authenticator struct {
 	JWT      *JWTVerifier
+	GitHub   *GitHubVerifier
 	Tokens   TokenStore
 	Sessions *SessionManager
+}
+
+type verifyFunc func(context.Context, string) (core.Principal, PipelineInfo, error)
+
+// pipelineVerifier routes a JWT by its unverified iss; the chosen verifier then checks the signature and issuer.
+func (a *Authenticator) pipelineVerifier(raw string) verifyFunc {
+	if a.GitHub != nil {
+		var c jwt.Claims
+		if tok, err := jwt.ParseSigned(raw, jwtAlgs); err == nil && tok.UnsafeClaimsWithoutVerification(&c) == nil && c.Issuer == a.GitHub.Issuer() {
+			return a.GitHub.Verify
+		}
+	}
+	if a.JWT != nil {
+		return a.JWT.Verify
+	}
+	return nil
 }
 
 var _ core.Authenticator = (*Authenticator)(nil)
@@ -64,10 +83,11 @@ func (a *Authenticator) authenticate(r *http.Request) (core.Principal, *Pipeline
 			p, err := VerifyToken(r.Context(), a.Tokens, tok)
 			return p, nil, err
 		}
-		if a.JWT == nil {
+		verify := a.pipelineVerifier(tok)
+		if verify == nil {
 			return core.Principal{}, nil, ErrInvalidToken
 		}
-		p, info, err := a.JWT.Verify(r.Context(), tok)
+		p, info, err := verify(r.Context(), tok)
 		if err != nil {
 			return core.Principal{}, nil, err
 		}
