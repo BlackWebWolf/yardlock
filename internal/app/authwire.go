@@ -43,6 +43,17 @@ func buildAuth(ctx context.Context, cfg config.Config, log *slog.Logger, d authD
 		}
 		a.JWT = v
 	}
+	if cfg.GitHubOIDCAudience != "" {
+		v, err := auth.NewGitHubVerifier(auth.GitHubConfig{
+			Issuer: cfg.GitHubOIDCIssuer, Audience: cfg.GitHubOIDCAudience, Repositories: cfg.GitHubOIDCRepositories,
+			ProtectedRefs: cfg.GitHubOIDCProtectedRefs, ProtectedEnvironments: cfg.GitHubOIDCProtectedEnvironments,
+			ActorEmails: cfg.GitHubOIDCActorEmails, Groups: cfg.GitHubOIDCGroups,
+		})
+		if err != nil {
+			return nil, err
+		}
+		a.GitHub = v
+	}
 	for _, s := range cfg.SkippedAuthProviders {
 		log.Warn("auth provider skipped", "provider", s.Provider.ID, "client_secret_file", s.SecretFile, "reason", s.Reason)
 	}
@@ -120,6 +131,7 @@ func groupCatalog(cfg config.Config, approverGroups func(context.Context) (map[s
 		}
 		add(cfg.RevokerGroups, "revoke versions in any feed")
 		add(cfg.CIJWTGroups, "granted to every CI pipeline")
+		add(cfg.GitHubOIDCGroups, "granted to every GitHub Actions workflow")
 		audit := cfg.AuditGroups
 		if len(audit) == 0 {
 			audit = api.DefaultAuditGroups

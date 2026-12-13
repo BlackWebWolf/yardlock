@@ -77,6 +77,63 @@ end of the promotion chain (normally prod) and is decided feed by feed; when tha
 pipeline can still ask for a sandbox-only version with `--target sandbox`. When the job token carries the triggering
 user (`user_email`), that user is recorded as an origin requester and cannot approve any step of the request.
 
+## GitHub Actions
+
+Workflows authenticate with their GitHub Actions OIDC token, verified against the keys of
+`https://token.actions.githubusercontent.com/.well-known/jwks`. Configure the server with
+`YARDLOCK_GITHUB_OIDC_AUDIENCE` (any string you choose, e.g. `yardlock`; the workflow asks for it) and
+`YARDLOCK_GITHUB_OIDC_REPOSITORIES` (owners such as `acme` or repositories such as `acme/app`; required, because any
+GitHub repository can mint a token with your audience). Pin IDs with `acme:<repository_owner_id>` or
+`acme/app:<repository_id>` so a deleted and re-registered name is refused. Workflow principals are identified as
+`github:repo/<repository_id>` and carry `repository`, `ref`, `actor`, `workflow_ref`, `environment`, `event_name` and
+`run_id`. All variables are in [configuration.md](../configuration.md#authentication-and-sessions); the chart takes them
+under `config.githubOidc`.
+
+```yaml
+name: lock
+on: {push: {branches: [main]}}
+permissions:
+  contents: read
+  id-token: write            # lets the job request an OIDC token
+jobs:
+  request:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: go install github.com/BlackWebWolf/yardlock/cmd/yardlock@latest   # or pin a release
+      - name: Fetch the OIDC token
+        run: |
+          token=$(curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=yardlock" | jq -r .value)   # audience = YARDLOCK_GITHUB_OIDC_AUDIENCE
+          echo "::add-mask::$token"
+          echo "YARDLOCK_TOKEN=$token" >> "$GITHUB_ENV"
+      - name: Request the providers in the lock file
+        env: {YARDLOCK_URL: "https://yardlock.example.com"}
+        run: yardlock request .terraform.lock.hcl --feed prod --reason "lock update $GITHUB_SHA" --exit-code --wait=20m
+```
+
+The token is short-lived (minutes) and `--wait` keeps polling with it, so for long waits fetch a fresh token and call
+`yardlock status <id> --wait --exit-code`. The same token works as the Terraform `credentials` token, like the GitLab
+example above.
+
+The same rules as for GitLab apply: CI only asks, and promote and every decision return 403.
+
+**Protected refs.** GitHub's OIDC token has no `ref_protected` claim (checked against GitHub's claim reference,
+2026-12), and Yardlock never reads one from a GitHub token. A workflow counts as protected only when its `ref` is in
+`YARDLOCK_GITHUB_OIDC_PROTECTED_REFS` (full refs, a trailing `*` matches a prefix: `refs/heads/main,refs/tags/v*`) or
+its `environment` is in `YARDLOCK_GITHUB_OIDC_PROTECTED_ENVIRONMENTS`. Yardlock cannot see GitHub's branch protection,
+so protect those refs on GitHub yourself (branch protection, tag rulesets), and for environments set deployment branch
+rules or required reviewers. `pull_request_target` and `workflow_run` runs report the default branch as `ref` although
+anyone who opens a pull request can trigger them, so they are never protected through the ref list. Without either
+list no workflow is protected, and requests whose chain reaches a `require_protected_ref` feed get 403
+`protected_ref_required`; `--target sandbox` still works.
+
+**Four-eyes.** The run's `actor` is recorded as origin requester `github:<login>`. Reviewers sign in with an
+identity provider, not GitHub, so a GitHub login matches nobody by itself: map logins to the verified email the person
+signs in with in `YARDLOCK_GITHUB_OIDC_ACTOR_EMAILS` (`octocat=octo@example.com`). A mapped actor is also recorded as
+`email:<address>`, and that person cannot approve any step of the request; an unmapped actor is not blocked. GitHub
+logins can be renamed and reused, so keep the map current.
+
 Status: mounted by `yardlock serve` under `/<feed>/terraform/`; every request must authenticate.
 
 A feed in shadow mode serves unapproved versions and only records them; see [shadow mode](../runbooks/shadow-mode.md).

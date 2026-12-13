@@ -30,7 +30,7 @@ func principalView(p core.Principal) map[string]any {
 	kind := p.Kind
 	if kind == "" {
 		switch {
-		case strings.HasPrefix(p.Subject, "gitlab:"):
+		case strings.HasPrefix(p.Subject, "gitlab:"), strings.HasPrefix(p.Subject, "github:repo/"):
 			kind = core.PrincipalPipeline
 		case strings.HasPrefix(p.Subject, "system:"):
 			kind = core.PrincipalSystem

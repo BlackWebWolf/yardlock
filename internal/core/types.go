@@ -185,7 +185,7 @@ func (a FeedApproval) Active() bool { return a.RevokedAt == nil }
 
 // Principal is an authenticated caller (person via OIDC, pipeline via CI JWT, or API token).
 type Principal struct {
-	Subject string // stable unique id, e.g. "oidc:alice@example.com", "gitlab:project/123"
+	Subject string // stable unique id, e.g. "oidc:alice@example.com", "gitlab:project/123", "github:repo/456"
 	Display string
 	Kind    PrincipalKind
 	Groups  []string
@@ -356,7 +356,7 @@ type CIContext struct {
 	Ref          string
 	RefType      string
 	RefProtected bool
-	// UserLogin and UserEmail name the GitLab user who triggered the pipeline, when the job token says so.
+	// UserLogin and UserEmail name the user who triggered the pipeline, when the token says so (or, for GitHub, config maps the login).
 	UserLogin string
 	UserEmail string
 }

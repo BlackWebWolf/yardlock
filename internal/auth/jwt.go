@@ -36,7 +36,8 @@ const (
 var jwtAlgs = []jose.SignatureAlgorithm{jose.RS256, jose.ES256}
 
 // PipelineInfo is the CI context attached to a pipeline principal. RefProtected gates the
-// protected-ref feeds (F05); it is true only for GitLab's ref_protected="true".
+// protected-ref feeds (F05): GitLab's ref_protected="true", or for GitHub Actions a configured protected ref or
+// environment.
 type PipelineInfo struct {
 	ProjectID      string
 	ProjectPath    string
@@ -46,9 +47,14 @@ type PipelineInfo struct {
 	Ref            string
 	RefType        string
 	RefProtected   bool
-	// UserLogin and UserEmail name the GitLab user whose action ran the pipeline; empty when the token lacks them.
+	// UserLogin and UserEmail name the user whose action ran the pipeline; empty when the token lacks them.
 	UserLogin string
 	UserEmail string
+	// WorkflowRef and Environment come from GitHub Actions tokens only.
+	WorkflowRef string
+	Environment string
+	// OriginRequesters are recorded on the pipeline's requests, so the triggering user cannot decide them.
+	OriginRequesters []string
 }
 
 type JWTConfig struct {
@@ -66,15 +72,8 @@ type JWTConfig struct {
 }
 
 type JWTVerifier struct {
-	cfg     JWTConfig
-	jwksURL string
-
-	fetchMu sync.Mutex // serialises JWKS fetches
-
-	mu          sync.Mutex
-	keys        *jose.JSONWebKeySet
-	fetchedAt   time.Time
-	lastAttempt time.Time
+	cfg  JWTConfig
+	jwks *jwksCache
 }
 
 func NewJWTVerifier(cfg JWTConfig) (*JWTVerifier, error) {
@@ -89,30 +88,51 @@ func NewJWTVerifier(cfg JWTConfig) (*JWTVerifier, error) {
 			return nil, fmt.Errorf("auth: invalid namespace %q", ns)
 		}
 	}
-	u, err := url.Parse(cfg.Issuer)
-	if err != nil || u.Host == "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
-		return nil, fmt.Errorf("auth: invalid issuer %q", cfg.Issuer)
+	if err := checkIssuer(cfg.Issuer); err != nil {
+		return nil, err
 	}
-	if u.Scheme != "https" && (u.Scheme != "http" || !isLoopback(u.Hostname())) {
-		return nil, errors.New("auth: issuer must use https")
+	leeway, err := checkLeeway(cfg.Leeway)
+	if err != nil {
+		return nil, err
 	}
-	if cfg.Leeway == 0 {
-		cfg.Leeway = 30 * time.Second
-	}
-	if cfg.Leeway < 0 || cfg.Leeway > 5*time.Minute {
-		return nil, errors.New("auth: leeway must be within (0, 5m]")
-	}
-	client := &http.Client{Timeout: jwksFetchTimeout}
-	if cfg.Client != nil {
-		c := *cfg.Client
-		client = &c
-	}
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	cfg.Client = client
+	cfg.Leeway = leeway
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &JWTVerifier{cfg: cfg, jwksURL: strings.TrimRight(cfg.Issuer, "/") + "/oauth/discovery/keys"}, nil
+	cfg.Client = jwksClient(cfg.Client)
+	return &JWTVerifier{cfg: cfg, jwks: &jwksCache{url: strings.TrimRight(cfg.Issuer, "/") + "/oauth/discovery/keys",
+		client: cfg.Client, now: cfg.Now}}, nil
+}
+
+func checkIssuer(issuer string) error {
+	u, err := url.Parse(issuer)
+	if err != nil || u.Host == "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		return fmt.Errorf("auth: invalid issuer %q", issuer)
+	}
+	if u.Scheme != "https" && (u.Scheme != "http" || !isLoopback(u.Hostname())) {
+		return errors.New("auth: issuer must use https")
+	}
+	return nil
+}
+
+func checkLeeway(d time.Duration) (time.Duration, error) {
+	if d == 0 {
+		d = 30 * time.Second
+	}
+	if d < 0 || d > 5*time.Minute {
+		return 0, errors.New("auth: leeway must be within (0, 5m]")
+	}
+	return d, nil
+}
+
+func jwksClient(c *http.Client) *http.Client {
+	client := &http.Client{Timeout: jwksFetchTimeout}
+	if c != nil {
+		cp := *c
+		client = &cp
+	}
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return client
 }
 
 func isLoopback(host string) bool {
@@ -144,7 +164,7 @@ func (v *JWTVerifier) Verify(ctx context.Context, raw string) (core.Principal, P
 		return fail(ErrInvalidToken)
 	}
 	h := tok.Headers[0]
-	key, err := v.key(ctx, h.KeyID, jose.SignatureAlgorithm(h.Algorithm))
+	key, err := v.jwks.key(ctx, h.KeyID, jose.SignatureAlgorithm(h.Algorithm))
 	if err != nil {
 		return fail(err)
 	}
@@ -173,7 +193,15 @@ func (v *JWTVerifier) Verify(ctx context.Context, raw string) (core.Principal, P
 		ProjectID: c.ProjectID, ProjectPath: c.ProjectPath, PipelineID: c.PipelineID,
 		PipelineSource: c.PipelineSource, JobID: c.JobID, Ref: c.Ref, RefType: c.RefType,
 		RefProtected: c.RefProtected == "true", UserLogin: c.UserLogin, UserEmail: c.UserEmail,
+		OriginRequesters: emailOrigins(c.UserEmail),
 	}, nil
+}
+
+func emailOrigins(email string) []string {
+	if strings.TrimSpace(email) == "" {
+		return nil
+	}
+	return []string{core.EmailOrigin(email)}
 }
 
 func (v *JWTVerifier) allowedProject(path string) bool {
@@ -185,7 +213,21 @@ func (v *JWTVerifier) allowedProject(path string) bool {
 	return false
 }
 
-func (v *JWTVerifier) key(ctx context.Context, kid string, alg jose.SignatureAlgorithm) (any, error) {
+// jwksCache holds an issuer's signing keys for jwksTTL; an unknown kid refetches at most every jwksMinRefresh.
+type jwksCache struct {
+	url    string
+	client *http.Client
+	now    func() time.Time
+
+	fetchMu sync.Mutex // serialises JWKS fetches
+
+	mu          sync.Mutex
+	keys        *jose.JSONWebKeySet
+	fetchedAt   time.Time
+	lastAttempt time.Time
+}
+
+func (v *jwksCache) key(ctx context.Context, kid string, alg jose.SignatureAlgorithm) (any, error) {
 	v.mu.Lock()
 	k := v.lookup(kid, alg)
 	v.mu.Unlock()
@@ -200,7 +242,7 @@ func (v *JWTVerifier) key(ctx context.Context, kid string, alg jose.SignatureAlg
 		v.mu.Unlock()
 		return k, nil
 	}
-	now := v.cfg.Now()
+	now := v.now()
 	if !v.lastAttempt.IsZero() && now.Sub(v.lastAttempt) < jwksMinRefresh {
 		v.mu.Unlock()
 		return nil, ErrInvalidToken
@@ -222,8 +264,8 @@ func (v *JWTVerifier) key(ctx context.Context, kid string, alg jose.SignatureAlg
 }
 
 // lookup requires v.mu.
-func (v *JWTVerifier) lookup(kid string, alg jose.SignatureAlgorithm) any {
-	if v.keys == nil || v.cfg.Now().Sub(v.fetchedAt) > jwksTTL {
+func (v *jwksCache) lookup(kid string, alg jose.SignatureAlgorithm) any {
+	if v.keys == nil || v.now().Sub(v.fetchedAt) > jwksTTL {
 		return nil
 	}
 	for _, k := range v.keys.Keys {
@@ -250,14 +292,14 @@ func keyMatchesAlg(key any, alg jose.SignatureAlgorithm) bool {
 	return false
 }
 
-func (v *JWTVerifier) fetch(ctx context.Context) (*jose.JSONWebKeySet, error) {
+func (v *jwksCache) fetch(ctx context.Context) (*jose.JSONWebKeySet, error) {
 	ctx, cancel := context.WithTimeout(ctx, jwksFetchTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, v.jwksURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, v.url, nil)
 	if err != nil {
 		return nil, fmt.Errorf("auth: jwks request: %w", err)
 	}
-	resp, err := v.cfg.Client.Do(req)
+	resp, err := v.client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("auth: fetch jwks: %w", err)
 	}

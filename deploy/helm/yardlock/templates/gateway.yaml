@@ -91,6 +91,32 @@ spec:
             - {name: YARDLOCK_CI_JWT_GROUPS, value: {{ join "," . | quote }}}
             {{- end }}
             {{- end }}
+            {{- with .Values.config.githubOidc }}
+            {{- if .audience }}
+            {{- if not .repositories }}{{ fail "config.githubOidc.repositories is required with config.githubOidc.audience" }}{{ end }}
+            - {name: YARDLOCK_GITHUB_OIDC_AUDIENCE, value: {{ .audience | quote }}}
+            - {name: YARDLOCK_GITHUB_OIDC_REPOSITORIES, value: {{ join "," .repositories | quote }}}
+            {{- with .issuer }}
+            - {name: YARDLOCK_GITHUB_OIDC_ISSUER, value: {{ . | quote }}}
+            {{- end }}
+            {{- with .protectedRefs }}
+            - {name: YARDLOCK_GITHUB_OIDC_PROTECTED_REFS, value: {{ join "," . | quote }}}
+            {{- end }}
+            {{- with .protectedEnvironments }}
+            - {name: YARDLOCK_GITHUB_OIDC_PROTECTED_ENVIRONMENTS, value: {{ join "," . | quote }}}
+            {{- end }}
+            {{- with .actorEmails }}
+            {{- $pairs := list }}
+            {{- range $login, $email := . }}
+            {{- $pairs = append $pairs (printf "%s=%s" $login $email) }}
+            {{- end }}
+            - {name: YARDLOCK_GITHUB_OIDC_ACTOR_EMAILS, value: {{ join "," $pairs | quote }}}
+            {{- end }}
+            {{- with .groups }}
+            - {name: YARDLOCK_GITHUB_OIDC_GROUPS, value: {{ join "," . | quote }}}
+            {{- end }}
+            {{- end }}
+            {{- end }}
             - name: YARDLOCK_SESSION_KEY
               valueFrom: {secretKeyRef: {name: {{ .Values.secrets.sessionKey.name }}, key: {{ .Values.secrets.sessionKey.key }}, optional: true}}
             - name: YARDLOCK_SESSION_KEYS_PREVIOUS

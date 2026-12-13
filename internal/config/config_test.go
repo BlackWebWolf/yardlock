@@ -134,6 +134,26 @@ func TestLoad(t *testing.T) {
 				t.Fatalf("%q", c.CIJWTNamespaces)
 			}
 		}},
+		{name: "github needs repositories", env: map[string]string{"YARDLOCK_GITHUB_OIDC_AUDIENCE": "a"}, wantErr: true},
+		{name: "github repositories without audience", env: map[string]string{"YARDLOCK_GITHUB_OIDC_REPOSITORIES": "acme"}, wantErr: true},
+		{name: "github issuer equals ci issuer", env: map[string]string{
+			"YARDLOCK_GITHUB_OIDC_AUDIENCE": "a", "YARDLOCK_GITHUB_OIDC_REPOSITORIES": "acme", "YARDLOCK_CI_JWT_ISSUER": "https://token.actions.githubusercontent.com/",
+			"YARDLOCK_CI_JWT_AUDIENCE": "a", "YARDLOCK_CI_JWT_NAMESPACES": "g",
+		}, wantErr: true},
+		{name: "github bad actor email", env: map[string]string{
+			"YARDLOCK_GITHUB_OIDC_AUDIENCE": "a", "YARDLOCK_GITHUB_OIDC_REPOSITORIES": "acme", "YARDLOCK_GITHUB_OIDC_ACTOR_EMAILS": "octocat",
+		}, wantErr: true},
+		{name: "github", env: map[string]string{
+			"YARDLOCK_GITHUB_OIDC_AUDIENCE": "a", "YARDLOCK_GITHUB_OIDC_REPOSITORIES": "acme, other/app:74",
+			"YARDLOCK_GITHUB_OIDC_PROTECTED_REFS": "refs/heads/main,refs/tags/v*", "YARDLOCK_GITHUB_OIDC_PROTECTED_ENVIRONMENTS": "prod",
+			"YARDLOCK_GITHUB_OIDC_ACTOR_EMAILS": "OctoCat = octo@example.com", "YARDLOCK_GITHUB_OIDC_GROUPS": "ci",
+		}, check: func(t *testing.T, c Config) {
+			if c.GitHubOIDCIssuer != "https://token.actions.githubusercontent.com" || len(c.GitHubOIDCRepositories) != 2 ||
+				len(c.GitHubOIDCProtectedRefs) != 2 || c.GitHubOIDCProtectedEnvironments[0] != "prod" ||
+				c.GitHubOIDCActorEmails["octocat"] != "octo@example.com" || c.GitHubOIDCGroups[0] != "ci" {
+				t.Fatalf("%+v", c)
+			}
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

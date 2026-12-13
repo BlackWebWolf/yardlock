@@ -177,6 +177,11 @@ Decided by the owner, 2026-12-12.
 - `npm audit`: no `/-/npm/v1/security/advisories/bulk`. Either proxy it (it leaks package names upstream; make that configurable) or answer from the local vulnerability DB.
 - Lockfiles: only `package-lock.json` and `npm-shrinkwrap.json` (`internal/lockfile`). Add `yarn.lock` (v1 and berry) and `pnpm-lock.yaml`.
 - Pipeline auth: GitLab CI JWT only (`internal/auth/jwt.go`). Add a GitHub Actions OIDC verifier, with `ref_protected` mapped from `ref` plus branch protection, or via repository/environment claims.
+  Done: `internal/auth/github.go` (`YARDLOCK_GITHUB_OIDC_*`, chart `config.githubOidc`) verifies GitHub Actions
+  tokens against the issuer's JWKS, allow-lists owners/repositories (optional ID pins) and maps protection from
+  configured refs and environments, since GitHub issues no `ref_protected` claim; branch protection itself is not
+  read from GitHub. The `actor` is an origin requester, and blocks a reviewer only through the login-to-email map
+  (`TestGitHubVerify*`, `TestGitHubProtectedRef`, `TestGitHubActionsOnlyAsks`, `TestDecisionsF05F09F23RealCatalog`).
 - Terraform modules (module registry protocol) are not supported.
 - Feed mode changes need a restart (`internal/app/serve.go:85-90`); reload them like the feeds file does.
   Done: the mode is stored with the feed (migration 0022), `yardlock feeds apply` sets it and every gateway re-reads
