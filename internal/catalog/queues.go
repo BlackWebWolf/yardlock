@@ -135,7 +135,7 @@ func (c *Catalog) Promotable(ctx context.Context, q PromotableQuery) ([]Promotab
 		var size *int64
 		v := &e.Version
 		err = r.Scan(&v.ID, &v.PackageID, &format, &v.Ref.Name, &v.Name, &digest, &size, &v.UpstreamPublishedAt, &state,
-			&v.DiscoveredAt, &v.StateChangedAt, &v.ExpiresAt, &v.BlobsPending, &e.InSourceSince)
+			&v.DiscoveredAt, &v.StateChangedAt, &v.ExpiresAt, &v.BlobsPending, &v.RequestedAt, &e.InSourceSince)
 		v.Ref.Format, v.State = core.Format(format), core.VersionState(state)
 		if digest != nil {
 			v.Digest = core.Digest(*digest)

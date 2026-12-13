@@ -30,11 +30,16 @@ func WithClock(now func() time.Time) Option { return func(c *Catalog) { c.now = 
 // never set Version.BlobsPending: nothing would clear it.
 func WithQueue(q core.Queue) Option { return func(c *Catalog) { c.queue = q } }
 
+// WithScanGate makes Decide refuse a person's approval of a version no check has reported on since it was
+// requested (core.ErrScansMissing) unless DecideInput.OverrideScans is set.
+func WithScanGate() Option { return func(c *Catalog) { c.scanGate = true } }
+
 type Catalog struct {
-	pool  *pgxpool.Pool
-	audit AuditAppender
-	queue core.Queue
-	now   func() time.Time
+	pool     *pgxpool.Pool
+	audit    AuditAppender
+	queue    core.Queue
+	now      func() time.Time
+	scanGate bool
 }
 
 var (

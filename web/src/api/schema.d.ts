@@ -411,7 +411,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Approve or reject items. The requester cannot decide their own request (403, code self_approval), nor can the origin requesters (who asked for the version upstream, or triggered the pipeline that asked); pipelines never decide (403). Approving a chain step approves the version into that feed only and files the next step. */
+        /** @description Approve or reject items. The requester cannot decide their own request (403, code self_approval), nor can the origin requesters (who asked for the version upstream, or triggered the pipeline that asked); pipelines never decide (403). Approving a chain step approves the version into that feed only and files the next step. Approving a version no check has reported on since it was requested (for example after a scan timeout) is refused with 409 scans_missing unless override_scans is set; the override is recorded in the audit event. */
         post: operations["decideRequest"];
         delete?: never;
         options?: never;
@@ -726,7 +726,7 @@ export interface components {
              * @description Stable machine code mapped from core sentinel errors.
              * @enum {string}
              */
-            code: "not_found" | "already_exists" | "invalid" | "invalid_transition" | "not_approved" | "digest_mismatch" | "self_approval" | "unauthenticated" | "forbidden" | "protected_ref_required" | "conflict" | "upstream" | "internal" | "unavailable" | "version_revoked" | "session_expired" | "self_assignment" | "group_not_assignable" | "ambiguous_email" | "last_admin";
+            code: "not_found" | "already_exists" | "invalid" | "invalid_transition" | "not_approved" | "digest_mismatch" | "self_approval" | "unauthenticated" | "forbidden" | "protected_ref_required" | "conflict" | "upstream" | "internal" | "unavailable" | "version_revoked" | "session_expired" | "self_assignment" | "group_not_assignable" | "ambiguous_email" | "last_admin" | "scans_missing";
             message: string;
             /** @description Correlates with the server log entry for this error. */
             request_id?: string;
@@ -1376,6 +1376,8 @@ export interface components {
              */
             expires_at?: string | null;
             reason: string;
+            /** @description Approve even though no check has reported on the version since it was requested (409 scans_missing otherwise). Recorded as override_scans in the decision's audit event. Approve only. */
+            override_scans?: boolean;
         };
         Feed: {
             /** Format: int64 */

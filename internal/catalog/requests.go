@@ -314,8 +314,11 @@ func (c *Catalog) recordDecisionTx(ctx context.Context, tx pgx.Tx, d core.Decisi
 		return d, err
 	}
 	d.DecidedAt = now
-	return d, c.emit(ctx, tx, now, d.Decider.Subject, "decision."+string(d.Kind), versionSubject(v), map[string]any{
-		"decision_id": int64(d.ID), "feeds": feeds, "reason": d.Reason, "request_item_id": int64(d.RequestItemID)})
+	data := map[string]any{"decision_id": int64(d.ID), "feeds": feeds, "reason": d.Reason, "request_item_id": int64(d.RequestItemID)}
+	if d.OverrideScans {
+		data["override_scans"] = true
+	}
+	return d, c.emit(ctx, tx, now, d.Decider.Subject, "decision."+string(d.Kind), versionSubject(v), data)
 }
 
 func (c *Catalog) checkItemDecision(ctx context.Context, tx pgx.Tx, d *core.Decision, feeds []string, now time.Time) error {

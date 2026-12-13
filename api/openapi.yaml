@@ -722,6 +722,8 @@ paths:
         Approve or reject items. The requester cannot decide their own request (403, code self_approval), nor can the
         origin requesters (who asked for the version upstream, or triggered the pipeline that asked); pipelines never
         decide (403). Approving a chain step approves the version into that feed only and files the next step.
+        Approving a version no check has reported on since it was requested (for example after a scan timeout) is
+        refused with 409 scans_missing unless override_scans is set; the override is recorded in the audit event.
       parameters:
         - $ref: '#/components/parameters/CSRF'
       requestBody:
@@ -1280,7 +1282,7 @@ components:
           enum: [not_found, already_exists, invalid, invalid_transition, not_approved,
                  digest_mismatch, self_approval, unauthenticated, forbidden, protected_ref_required,
                  conflict, upstream, internal, unavailable, version_revoked, session_expired, self_assignment,
-                 group_not_assignable, ambiguous_email, last_admin]
+                 group_not_assignable, ambiguous_email, last_admin, scans_missing]
         message: { type: string }
         request_id:
           type: string
@@ -2019,6 +2021,11 @@ components:
             chain step, so this picks the steps to decide (without item_ids: every pending step in these feeds).
         expires_at: { type: [string, 'null'], format: date-time, description: "Explicit global expiry; default = earliest default TTL of the decided feeds." }
         reason: { type: string, minLength: 1 }
+        override_scans:
+          type: boolean
+          description: >-
+            Approve even though no check has reported on the version since it was requested (409 scans_missing
+            otherwise). Recorded as override_scans in the decision's audit event. Approve only.
 
     Feed:
       type: object

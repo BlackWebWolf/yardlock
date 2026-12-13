@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"time"
 
 	"github.com/BlackWebWolf/yardlock/internal/core"
 )
@@ -74,9 +73,8 @@ func (p *Pipeline) HandleFetch(ctx context.Context, j core.Job) error {
 }
 
 // VerdictReuseWindow is how long the verdicts of a rejected version stand for a new request of it. Re-entering
-// requested makes them stale by FreshVerdicts, which would rescan identical bytes; past the window the scanner
-// databases have moved on and the version is scanned again.
-const VerdictReuseWindow = 24 * time.Hour
+// requested makes them stale by FreshVerdicts, which would rescan identical bytes.
+const VerdictReuseWindow = core.VerdictReuseWindow
 
 // reusableVerdicts returns the newest verdict of every scanner of a rejected version when they are all trusted,
 // none is an error, and all finished within VerdictReuseWindow; otherwise nil (scan again).

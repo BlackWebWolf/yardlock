@@ -84,10 +84,13 @@ func testRequestChain(t *testing.T, h *harness) {
 		}
 
 		// An approver's explicit promote is the prod step.
-		must(h.promote(v, "staging", "prod"))
+		d := must(h.promote(v, "staging", "prod"))
 		got = must(h.cat.GetRequest(ctx, req.ID))
 		if len(pendingSteps(got)) != 0 || got.Status != core.RequestDecided || !h.served(v, "prod") {
 			t.Fatalf("after promote: %+v", got)
+		}
+		if !slices.Equal(d.Completed, []core.ID{req.ID}) {
+			t.Fatalf("promotion completed %v", d.Completed)
 		}
 	})
 

@@ -28,6 +28,7 @@ type Store interface {
 	GetVersionByID(ctx context.Context, id core.ID) (core.Version, error)
 	Transition(ctx context.Context, in core.TransitionInput) (core.Version, error)
 	ListScans(ctx context.Context, versionID core.ID) ([]core.ScanVerdict, error)
+	ListDecisions(ctx context.Context, versionID core.ID) ([]core.Decision, error)
 	GetFeed(ctx context.Context, name string) (core.Feed, error)
 	ApprovedVersions(ctx context.Context, feed string, packageID core.ID, now time.Time) ([]core.Version, error)
 	AutoDecide(ctx context.Context, in core.DecideInput) (core.DecideResult, error)

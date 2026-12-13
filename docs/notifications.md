@@ -16,7 +16,7 @@ filed ──► fetched and checked ──┬─► policy decides ────�
 | Checks ran and the policy cannot decide | `request.needs_review` | approvers: this is the one that asks for action |
 | A break-glass request is filed | `request.break_glass` | approvers, security |
 | One item is approved, rejected or promoted | `request.decided` | integrations that act per version; too detailed for a channel |
-| No item is pending any more | `request.completed` | the team: one message per request, every item with who decided it and why |
+| No item is pending any more, however the last one was settled (decision, policy, refusal, promotion) | `request.completed` | the team: one message per request, every item with who decided it and why |
 | A version could not be fetched safely (signature, digest) | `version.fetch_rejected` | security (critical) |
 | An item was refused because its version was revoked | `request.item_refused` | the team |
 

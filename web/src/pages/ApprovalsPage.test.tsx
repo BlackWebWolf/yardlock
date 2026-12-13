@@ -160,4 +160,26 @@ describe('ApprovalsPage', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Reject' }))
     expect(await within(dialog).findByText('not an approver of feed prod')).toBeInTheDocument()
   })
+
+  it('asks for an explicit override when no scan reported on the version', async () => {
+    const bodies: Record<string, unknown>[] = []
+    server.use(
+      http.post('*/api/v1/requests/:id/decision', async ({ request }) => {
+        const body = (await request.clone().json()) as Record<string, unknown>
+        bodies.push(body)
+        if (!body.override_scans) return HttpResponse.json({ code: 'scans_missing', message: 'no check has reported' }, { status: 409 })
+      }),
+    )
+    renderAs('alice')
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Review hashicorp/aws 5.82.0 in request 101' }))
+    const dialog = await screen.findByRole('dialog')
+    await user.type(await within(dialog).findByLabelText('Reason (required)'), 'checked by hand')
+    await user.click(within(dialog).getByRole('button', { name: 'Approve' }))
+    const override = await within(dialog).findByRole('checkbox', { name: 'Approve without scan results' })
+    await user.click(override)
+    await user.click(within(dialog).getByRole('button', { name: 'Approve' }))
+    expect(await screen.findByText('hashicorp/aws 5.82.0 approved.')).toBeInTheDocument()
+    expect(bodies.map((b) => b.override_scans)).toEqual([undefined, true])
+  })
 })

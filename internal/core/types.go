@@ -67,6 +67,8 @@ type Version struct {
 	State               VersionState
 	DiscoveredAt        time.Time
 	StateChangedAt      time.Time
+	// RequestedAt is when the version last entered requested; nil if that was before migration 0023.
+	RequestedAt *time.Time
 	// ExpiresAt is the global approval expiry (ADR 0004); nil = never. At
 	// ExpiresAt the version goes Approved -> Expired and leaves every feed.
 	ExpiresAt *time.Time
@@ -338,6 +340,10 @@ type Decision struct {
 	DecidedAt time.Time
 	// CI is the pipeline context of a pipeline Decider; it is written to the audit event, not the decision row.
 	CI *CIContext
+	// OverrideScans: a person approved without scan verdicts (DecideInput.OverrideScans); audit event only.
+	OverrideScans bool
+	// Completed lists the requests a promotion decided by settling their last pending chain step; not stored.
+	Completed []ID
 }
 
 // DecisionEvent describes one recorded decision; Request and Item are nil/zero for promotions.

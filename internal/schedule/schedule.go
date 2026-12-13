@@ -36,6 +36,11 @@ type Approval struct {
 	ApprovedAt time.Time
 }
 
+// CompletionHook is told when a request has no pending item left (notify.Notifier satisfies it).
+type CompletionHook interface {
+	OnRequestCompleted(ctx context.Context, r core.Request) error
+}
+
 type Scheduler struct {
 	Catalog core.Catalog
 	Policy  core.PolicyEngine
@@ -45,6 +50,8 @@ type Scheduler struct {
 	Logger  *slog.Logger
 	// VerifyScan reports whether a stored verdict carries a valid signature from a trusted key; nil trusts none.
 	VerifyScan func(core.ScanVerdict) bool
+	// Hooks hear about requests the jobs decide (a held item approved, a promotion settling the last chain step).
+	Hooks CompletionHook
 
 	// RecheckBatchSize versions are scanned per RecheckBatchGap during the nightly re-check.
 	RecheckBatchSize int

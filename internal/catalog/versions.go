@@ -72,7 +72,7 @@ func (c *Catalog) SearchPackages(ctx context.Context, f core.PackageFilter) ([]c
 }
 
 const versionCols = `v.id, v.package_id, p.format, p.name, v.version, v.digest, v.size,
-	v.upstream_published_at, v.state, v.discovered_at, v.state_changed_at, v.expires_at, v.blobs_pending`
+	v.upstream_published_at, v.state, v.discovered_at, v.state_changed_at, v.expires_at, v.blobs_pending, v.requested_at`
 
 const versionFrom = ` FROM versions v JOIN packages p ON p.id = v.package_id `
 
@@ -82,7 +82,7 @@ func scanVersion(r pgx.Row) (core.Version, error) {
 	var digest *string
 	var size *int64
 	err := r.Scan(&v.ID, &v.PackageID, &format, &v.Ref.Name, &v.Name, &digest, &size,
-		&v.UpstreamPublishedAt, &state, &v.DiscoveredAt, &v.StateChangedAt, &v.ExpiresAt, &v.BlobsPending)
+		&v.UpstreamPublishedAt, &state, &v.DiscoveredAt, &v.StateChangedAt, &v.ExpiresAt, &v.BlobsPending, &v.RequestedAt)
 	v.Ref.Format = core.Format(format)
 	v.State = core.VersionState(state)
 	if digest != nil {
@@ -462,7 +462,8 @@ func notifyFeedChange(ctx context.Context, tx pgx.Tx, versionID core.ID) error {
 // later re-approval cannot silently reactivate old ones, and re-requesting clears the old expiry.
 func (c *Catalog) applyState(ctx context.Context, tx pgx.Tx, v core.Version, to core.VersionState, now time.Time) error {
 	if _, err := tx.Exec(ctx, `UPDATE versions SET state = $2, state_changed_at = $3,
-		expires_at = CASE WHEN $2 = 'requested' THEN NULL ELSE expires_at END WHERE id = $1`, v.ID, string(to), now); err != nil {
+		expires_at = CASE WHEN $2 = 'requested' THEN NULL ELSE expires_at END,
+		requested_at = CASE WHEN $2 = 'requested' THEN $3 ELSE requested_at END WHERE id = $1`, v.ID, string(to), now); err != nil {
 		return err
 	}
 	if v.State == core.StateApproved {

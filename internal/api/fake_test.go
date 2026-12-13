@@ -25,6 +25,9 @@ type fakeCatalog struct {
 	nextID    core.ID
 	stats     statsData
 	aliases   map[core.ID][]string
+	// scansMissing makes Decide refuse approvals without OverrideScans; promoteCompletes is what Promote settles.
+	scansMissing     bool
+	promoteCompletes []core.ID
 }
 
 func (f *fakeCatalog) GetPackage(_ context.Context, ref core.PackageRef) (core.Package, error) {
@@ -268,6 +271,7 @@ func (f *fakeCatalog) Promote(_ context.Context, d core.Decision) (core.Decision
 	f.approvals[[2]core.ID{dst.ID, d.VersionID}] = true
 	f.nextID++
 	d.ID = f.nextID
+	d.Completed = f.promoteCompletes
 	return d, nil
 }
 
@@ -335,6 +339,9 @@ func (f *fakeCatalog) Decide(ctx context.Context, in core.DecideInput) (core.Dec
 	}
 	if len(items) == 0 {
 		return core.DecideResult{}, core.ErrConflict
+	}
+	if in.Kind == core.DecisionApprove && f.scansMissing && !in.OverrideScans {
+		return core.DecideResult{}, fmt.Errorf("%w: item %d", core.ErrScansMissing, items[0].ID)
 	}
 	var res core.DecideResult
 	for _, it := range items {

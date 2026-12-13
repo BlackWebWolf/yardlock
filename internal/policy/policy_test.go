@@ -303,11 +303,17 @@ default: {action: auto-approve}
 		{"error and warn", core.StateQuarantined, []core.ScanVerdict{{Scanner: "a", Status: core.VerdictWarn}, {Scanner: "b", Status: core.VerdictError}}, core.OutcomeNeedsReview, InvariantScanError},
 		{"revoked", core.StateRevoked, []core.ScanVerdict{pass("a")}, core.OutcomeReject, InvariantRevoked},
 		{"clean", core.StateQuarantined, []core.ScanVerdict{pass("a")}, core.OutcomeAutoApprove, "yolo"},
+		{"human rejected", core.StateQuarantined, []core.ScanVerdict{pass("a")}, core.OutcomeNeedsReview, InvariantHumanRejected},
+		{"human rejected and fail", core.StateQuarantined, []core.ScanVerdict{{Scanner: "a", Status: core.VerdictFail}}, core.OutcomeReject, InvariantScanFail},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			in := base
 			in.Version.State, in.Scans = c.state, c.scans
+			if strings.HasPrefix(c.name, "human rejected") {
+				in.HumanRejection = &core.Decision{Kind: core.DecisionReject, Decider: core.Principal{Subject: "oidc:bob", Kind: core.PrincipalUser},
+					Reason: "typosquat", DecidedAt: now}
+			}
 			out, err := eng.Evaluate(t.Context(), in)
 			if err != nil {
 				t.Fatal(err)
@@ -651,4 +657,24 @@ func waitFor(t *testing.T, cond func() bool) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatal("condition not met in time")
+}
+
+func TestHumanRejectionReason(t *testing.T) {
+	rs, errs := Compile([]byte("rules: []\ndefault: {action: auto-approve}\n"))
+	if errs != nil {
+		t.Fatal(errs)
+	}
+	out, err := NewEngine(rs, Options{}).Evaluate(t.Context(), core.PolicyInput{
+		Version: core.Version{Ref: core.PackageRef{Format: core.FormatNPM, Name: "a"}, Name: "1.0.0"}, Feed: feeds["sandbox"], Now: now,
+		Scans: []core.ScanVerdict{pass("a")},
+		HumanRejection: &core.Decision{Kind: core.DecisionReject, Decider: core.Principal{Subject: "oidc:bob", Kind: core.PrincipalUser},
+			Reason: "typosquat", DecidedAt: now},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "auto-approve blocked: rejected by oidc:bob on 2026-12-08 (typosquat)"
+	if out.Kind != core.OutcomeNeedsReview || !slices.Contains(out.Reasons, want) || out.ExpiresAt != nil {
+		t.Fatalf("got %+v", out)
+	}
 }

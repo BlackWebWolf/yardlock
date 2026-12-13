@@ -15,4 +15,6 @@ var (
 	ErrConflict          = errors.New("concurrent modification")
 	ErrUpstream          = errors.New("upstream unavailable")
 	ErrAuditChainBroken  = errors.New("audit hash chain broken")
+	// ErrScansMissing refuses a person's approval of a version no check has reported on (DecideInput.OverrideScans).
+	ErrScansMissing = errors.New("no scan verdicts for the version")
 )

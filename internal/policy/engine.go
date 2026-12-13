@@ -224,6 +224,8 @@ const (
 	InvariantScanFail    = "invariant:scan-fail"
 	InvariantScanWarn    = "invariant:scan-warn"
 	InvariantScanError   = "invariant:scan-error"
+	// InvariantHumanRejected: the latest decision a person took on the version rejects it.
+	InvariantHumanRejected = "invariant:human-rejected"
 	// RuleRequiredMissing: a check or kind the policy requires for the format and feed has no verdict (F11).
 	RuleRequiredMissing = core.RuleRequiredMissing
 	// RuleEOL: the feed rejects end-of-life findings (eol: fail).
@@ -339,7 +341,8 @@ func build(r *rule, in core.PolicyInput) core.Outcome {
 }
 
 // applyInvariants enforces the ADR 0006 verdict mapping over any rule: fail rejects; only pass may
-// auto-approve, so warn, error or no verdict at all go to review.
+// auto-approve, so warn, error or no verdict at all go to review. A version a person rejected last goes to
+// review as well.
 func applyInvariants(o core.Outcome, in core.PolicyInput) core.Outcome {
 	has := func(st core.VerdictStatus) bool {
 		return slices.ContainsFunc(in.Scans, func(v core.ScanVerdict) bool { return v.Status == st })
@@ -359,6 +362,8 @@ func applyInvariants(o core.Outcome, in core.PolicyInput) core.Outcome {
 		return o
 	}
 	switch {
+	case in.HumanRejection != nil:
+		return downgrade(InvariantHumanRejected, humanRejected(in.HumanRejection))
 	case len(in.Scans) == 0:
 		return downgrade(InvariantScanMissing, "auto-approve blocked: no scan results")
 	case slices.ContainsFunc(in.Scans, func(v core.ScanVerdict) bool {
@@ -369,6 +374,14 @@ func applyInvariants(o core.Outcome, in core.PolicyInput) core.Outcome {
 		return downgrade(InvariantScanWarn, "auto-approve blocked: a scanner reported warn")
 	}
 	return o
+}
+
+func humanRejected(d *core.Decision) string {
+	why := "auto-approve blocked: rejected by " + d.Decider.Subject + " on " + d.DecidedAt.UTC().Format(time.DateOnly)
+	if d.Reason != "" {
+		why += " (" + d.Reason + ")"
+	}
+	return why
 }
 
 // trustedScans downgrades every verdict that verify rejects, or that belongs to another version or

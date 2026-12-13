@@ -175,7 +175,13 @@ func TestRequestApproveDiffRevoke(t *testing.T) {
 	if code, _, _ := h.run("bob", "approve", "101", "--reason", "ok", "--expires", "bogus"); code != ExitUsage {
 		t.Fatalf("bad expiry exit %d", code)
 	}
-	h.ok("bob", "approve", "101", "--item", "102", "--expires", "30d", "--reason", "reviewed")
+	h.cat.scansMissing = true
+	if code, _, errw := h.run("bob", "approve", "101", "--item", "102", "--reason", "reviewed"); code != ExitConflict ||
+		!strings.Contains(errw, "scans_missing") || !strings.Contains(errw, "--override-scans") {
+		t.Fatalf("scans missing: exit %d %s", code, errw)
+	}
+	h.ok("bob", "approve", "101", "--item", "102", "--expires", "30d", "--reason", "reviewed", "--override-scans")
+	h.cat.scansMissing = false
 	if got := h.cat.version(2).ExpiresAt; got == nil || !got.Equal(t0.AddDate(0, 0, 30)) {
 		t.Fatalf("expiry = %v", got)
 	}

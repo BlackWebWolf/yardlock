@@ -23,6 +23,8 @@ type DecideInput struct {
 	ExpiresAt *time.Time
 	Reason    string
 	At        time.Time
+	// OverrideScans lets a person approve a version that has no scan verdicts (ErrScansMissing otherwise).
+	OverrideScans bool
 }
 
 type ItemDecision struct {
@@ -74,6 +76,40 @@ func LatestVerdicts(scans []ScanVerdict) []ScanVerdict {
 		}
 	}
 	return out
+}
+
+// VerdictReuseWindow is how long verdicts stand for a new request of a version that already has them: a
+// rejected version requested again within it is decided on them without a rescan. Past it the scanner
+// databases have moved on.
+const VerdictReuseWindow = 24 * time.Hour
+
+// CurrentVerdicts keeps the newest run of every scanner that describes the version's current request: finished
+// after it was last requested, or reusable from just before (VerdictReuseWindow). A version last requested before
+// RequestedAt was recorded keeps every newest run.
+func CurrentVerdicts(scans []ScanVerdict, v Version) []ScanVerdict {
+	if v.RequestedAt == nil {
+		return LatestVerdicts(scans)
+	}
+	since := v.RequestedAt.Add(-VerdictReuseWindow)
+	return slices.DeleteFunc(LatestVerdicts(scans), func(s ScanVerdict) bool { return s.FinishedAt.Before(since) })
+}
+
+// HumanRejection is the latest decision a person (any non-system principal) took on the version when it is a
+// reject; nil when nobody did or the latest one approves or promotes. ds must be in decision order.
+func HumanRejection(ds []Decision) *Decision {
+	for i := len(ds) - 1; i >= 0; i-- {
+		d := ds[i]
+		if d.Decider.Kind == PrincipalSystem {
+			continue
+		}
+		switch d.Kind {
+		case DecisionReject:
+			return &d
+		case DecisionApprove, DecisionPromotion:
+			return nil
+		}
+	}
+	return nil
 }
 
 // FreshVerdicts keeps the newest run of every scanner that finished after the version entered its
@@ -161,6 +197,9 @@ func ScannerStatuses(verdicts []ScanVerdict) map[string]VerdictStatus {
 
 // RuleRequiredMissing is the outcome rule id when a required scanner has no verdict (F11).
 const RuleRequiredMissing = "scan.required-missing"
+
+// RuleScanTimeout marks an item sent to review because no scan had finished; late results re-run policy for it.
+const RuleScanTimeout = "pipeline.scan-timeout"
 
 // ScanRequirements is implemented by policy engines that require checks (by name or kind) per format and feed (F11).
 type ScanRequirements interface {

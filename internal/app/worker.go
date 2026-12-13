@@ -140,7 +140,7 @@ func (w *Worker) buildJobs(workers *river.Workers, o WorkerOptions) error {
 		return err
 	}
 	s := &schedule.Scheduler{Catalog: w.Catalog, Policy: pol, Queue: w.Queue, Now: w.Now, Logger: w.Log,
-		VerifyScan: verifier(trusted), Renewals: w.Catalog, RenewalWindow: w.Config.RenewalWindow}
+		VerifyScan: verifier(trusted), Renewals: w.Catalog, RenewalWindow: w.Config.RenewalWindow, Hooks: w.Notifier}
 	ps := *s
 	ps.Catalog = approval.GatedCatalog{Catalog: w.Catalog, Promotions: w.promotions(pol, trusted)}
 	deliver, err := notify.NewDeliverer(w.sinks, notify.DelivererOptions{Logger: w.Log, Now: w.Now})

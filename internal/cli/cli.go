@@ -94,6 +94,7 @@ type opts struct {
 	readOnly            bool
 	rng, since, until   string
 	exitCode, findings  bool
+	overrideScans       bool
 	wait                waitFlag
 	write, modules      bool
 	dir, ca             string

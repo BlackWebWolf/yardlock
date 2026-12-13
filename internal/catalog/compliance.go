@@ -63,7 +63,7 @@ func (c *Catalog) FeedInventory(ctx context.Context, feed string, now time.Time)
 		var size *int64
 		v := &e.Version
 		err := r.Scan(&v.ID, &v.PackageID, &format, &v.Ref.Name, &v.Name, &digest, &size,
-			&v.UpstreamPublishedAt, &state, &v.DiscoveredAt, &v.StateChangedAt, &v.ExpiresAt, &v.BlobsPending,
+			&v.UpstreamPublishedAt, &state, &v.DiscoveredAt, &v.StateChangedAt, &v.ExpiresAt, &v.BlobsPending, &v.RequestedAt,
 			&e.ApprovedAt, &e.PromotedFrom,
 			&e.Decision.ID, &kind, &e.Decision.Decider.Subject, &dk, &e.Decision.Reason, &e.Decision.DecidedAt, &e.DeciderDisplay,
 			&e.RequestID, &e.Requester, &e.RequesterReason, &e.Rules, &e.LastPulled)
@@ -265,7 +265,7 @@ func (c *Catalog) FeedChanges(ctx context.Context, feed string, since, until tim
 		var size *int64
 		v := &ch.Version
 		err := r.Scan(&v.ID, &v.PackageID, &format, &v.Ref.Name, &v.Name, &digest, &size,
-			&v.UpstreamPublishedAt, &state, &v.DiscoveredAt, &v.StateChangedAt, &v.ExpiresAt, &v.BlobsPending,
+			&v.UpstreamPublishedAt, &state, &v.DiscoveredAt, &v.StateChangedAt, &v.ExpiresAt, &v.BlobsPending, &v.RequestedAt,
 			&ch.At, &kind, &ch.Actor, &ch.Reason, &ch.RequestID, &ch.SourceFeed, &display)
 		v.Ref.Format, v.State, ch.Kind = core.Format(format), core.VersionState(state), ChangeKind(kind)
 		if digest != nil {

@@ -46,6 +46,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   scopes (`@testing-library/react`) is now `typosquat-near` (medium). `safer-buffer`, `object.assign`, `parse5` and
   `esquery` joined the popular-package list. Fixes high findings on `@types/*`, `@types/node`, `safer-buffer`,
   `core-js` and `protobufjs`.
+- A version a person rejected is never auto-approved again. When the latest decision a person (user or token, any
+  feed) took on a version is a reject, every policy run sends it to review with the new invariant
+  `invariant:human-rejected` ("auto-approve blocked: rejected by <who> on <date> (<reason>)"), whether its verdicts
+  are reused or it is scanned again, after a hold, and in the promotion gate (a promotion files a review in the target
+  feed). Rejections by policy, a failing scan or the pipeline do not count; a later approval or promotion by a person
+  clears it. Before, a clean version a person had rejected could be auto-approved by the next request for a feed
+  whose policy auto-approves.
+- A person can no longer approve a version no check has reported on since it was requested (typically after a scan
+  timeout): `POST /requests/{id}/decision` answers 409 `scans_missing`. Set `override_scans: true`
+  (`yardlock approve --override-scans`, a checkbox in the web decision dialog) to approve anyway; the decision's audit
+  event records `override_scans: true`. Before, a timed-out item looked like any other review and was approved
+  without any check having run.
+
+  **Upgrade notes.** Migration 0023 adds `versions.requested_at`; versions last requested before it count every
+  verdict they have, as before. Scripts that approve right after a scan timeout get 409 `scans_missing` (CLI exit 6)
+  until results arrive or they pass the override.
 
 ### Fixed
 
@@ -72,6 +88,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `401 authentication required`. The 401 and `WWW-Authenticate` challenge stay; `errors[0].message` of the
   resource and of the token endpoint now names the `<host>/<feed>/<repository>` convention and that a token is needed
   (`docker login`, `imagePullSecret`).
+- A second request for a version already in review stayed `scanning` for ever: no scan was queued and policy never
+  ran for its item. Policy now evaluates the new item in its own feed (or chain step) on the version's current
+  verdicts; usually it joins the open review (outcome needs_review, request in review, `request.needs_review` sent),
+  and a feed whose policy auto-approves approves it there.
+- Scan results that arrive after the scan timeout now re-run policy for the items that went to review with "scan did
+  not finish in time" (`pipeline.scan-timeout`): they are auto-approved, rejected on a failing scan, or stay in review
+  with the real reasons. A request joining such a review waits for the same results.
+- `request.completed` was not sent when a promotion (`yardlock promote`, the web promote action or auto promotion)
+  settled the last step of a chain request, nor when a held item was approved once its release-age gate passed. Both
+  now send it like the other completion paths.
 
 ### Added
 

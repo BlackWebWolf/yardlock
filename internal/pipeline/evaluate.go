@@ -32,11 +32,14 @@ func (p *Pipeline) HandleEvaluate(ctx context.Context, j core.Job) error {
 	if err != nil {
 		return err
 	}
+	timedOut := item.Outcome != nil && slices.Contains(item.Outcome.RuleIDs, core.RuleScanTimeout)
 	switch v.State {
 	case core.StateQuarantined, core.StateApproved:
 	case core.StateNeedsReview:
-		// Only an interrupted policy decision is finished here; reviews belong to people.
-		if item.Outcome == nil || (item.Outcome.Kind != core.OutcomeAutoApprove && item.Outcome.Kind != core.OutcomeReject) {
+		// Reviews belong to people. Policy runs for a new item joining the review, for late scan results of an item
+		// that timed out, and to finish an interrupted policy decision.
+		interrupted := item.Outcome != nil && (item.Outcome.Kind == core.OutcomeAutoApprove || item.Outcome.Kind == core.OutcomeReject)
+		if item.Outcome != nil && !timedOut && !interrupted {
 			return nil
 		}
 	case core.StateRevoked:
@@ -49,25 +52,53 @@ func (p *Pipeline) HandleEvaluate(ctx context.Context, j core.Job) error {
 		return err
 	}
 	var verdicts []core.ScanVerdict
-	if v.State == core.StateQuarantined {
+	switch {
+	case v.State == core.StateQuarantined:
 		verdicts = core.FreshVerdicts(scans, v)
 		if len(verdicts) == 0 {
 			if p.now().Sub(v.StateChangedAt) < p.cfg.ScanTimeout {
 				return nil
 			}
-			return p.apply(ctx, req, item, v, []core.Outcome{{Kind: core.OutcomeNeedsReview,
-				Reasons: []string{"scan did not finish in time"}, RuleIDs: []string{"pipeline.scan-timeout"}}}, nil)
+			return p.apply(ctx, req, item, v, []core.Outcome{scanTimeout()}, nil)
 		}
-	} else {
+	case v.State == core.StateNeedsReview && timedOut:
+		if verdicts = scannedSinceRequest(scans, v); len(verdicts) == 0 {
+			return nil
+		}
+	case v.State == core.StateNeedsReview && item.Outcome == nil:
+		if verdicts = core.CurrentVerdicts(scans, v); len(verdicts) == 0 {
+			return p.apply(ctx, req, item, v, []core.Outcome{scanTimeout()}, nil)
+		}
+	default:
 		verdicts = core.LatestVerdicts(scans)
 	}
 	return p.evaluate(ctx, req, item, v, core.TrustedVerdicts(verdicts, v, p.cfg.VerifyScan))
+}
+
+func scanTimeout() core.Outcome {
+	return core.Outcome{Kind: core.OutcomeNeedsReview, Reasons: []string{"scan did not finish in time"},
+		RuleIDs: []string{core.RuleScanTimeout}}
+}
+
+// scannedSinceRequest keeps the newest run of every scanner that finished after the version was last requested:
+// the results a timed-out item waited for. Without RequestedAt, after the version went to review.
+func scannedSinceRequest(scans []core.ScanVerdict, v core.Version) []core.ScanVerdict {
+	since := v.StateChangedAt
+	if v.RequestedAt != nil {
+		since = *v.RequestedAt
+	}
+	return slices.DeleteFunc(core.LatestVerdicts(scans), func(s core.ScanVerdict) bool { return s.FinishedAt.Before(since) })
 }
 
 // evaluate runs policy over trusted verdicts for every feed of the request and applies the outcome.
 func (p *Pipeline) evaluate(ctx context.Context, req core.Request, item core.RequestItem, v core.Version, verdicts []core.ScanVerdict) error {
 	st := p.cfg.Store
 	now := p.now()
+	decisions, err := st.ListDecisions(ctx, v.ID)
+	if err != nil {
+		return err
+	}
+	rejected := core.HumanRejection(decisions)
 	names := req.ItemFeeds(item)
 	feeds := make([]core.Feed, 0, len(names))
 	approved := make(map[string][]core.Version, len(names))
@@ -85,7 +116,7 @@ func (p *Pipeline) evaluate(ctx context.Context, req core.Request, item core.Req
 	for _, f := range feeds {
 		o, err := p.cfg.Policy.Evaluate(ctx, core.PolicyInput{
 			Version: v, Feed: f, Requester: req.Requester, RequestKind: req.Kind, RequestedAt: req.CreatedAt,
-			Scans: verdicts, Now: now, Approved: approved})
+			Scans: verdicts, Now: now, Approved: approved, HumanRejection: rejected})
 		if err != nil {
 			return err
 		}

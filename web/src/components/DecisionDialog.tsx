@@ -38,6 +38,8 @@ export function DecisionDialog({ requestId, itemId, intent, onClose, onDecided, 
   const [loadError, setLoadError] = useState<unknown>(null)
   const [reason, setReason] = useState('')
   const [expiry, setExpiry] = useState('')
+  const [scansRefused, setScansRefused] = useState(false)
+  const [overrideScans, setOverrideScans] = useState(false)
   const [touched, setTouched] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<{ message: string; cause?: unknown } | null>(null)
@@ -68,9 +70,16 @@ export function DecisionDialog({ requestId, itemId, intent, onClose, onDecided, 
         item_ids: [itemId],
         reason: reason.trim(),
         ...(kind === 'approve' && expiry ? { expires_at: `${expiry}T00:00:00Z` } : {}),
+        ...(kind === 'approve' && overrideScans ? { override_scans: true } : {}),
       })
       onDecided(`${label} ${kind === 'approve' ? 'approved' : 'rejected'}.`)
     } catch (e) {
+      if (e instanceof ApiError && e.code === 'scans_missing') {
+        setScansRefused(true)
+        setError({ message: 'No check has reported on this version. Tick the override to approve it without scan results.' })
+        setBusy(false)
+        return
+      }
       if (e instanceof ApiError && e.status === 409) {
         onConflict(`${label} was already decided by someone else; the queue has been refreshed.`)
         return
@@ -84,6 +93,7 @@ export function DecisionDialog({ requestId, itemId, intent, onClose, onDecided, 
   const fresh = published ? now - new Date(published).getTime() < 7 * DAY : false
   const rules = item?.outcome?.rule_ids ?? []
   const reasons = item?.outcome?.reasons ?? []
+  const scansMissing = scansRefused || rules.includes('pipeline.scan-timeout')
 
   return (
     <Modal title={`Decide ${label}`} onClose={onClose} wide badge={req ? <KindBadge kind={req.kind} /> : undefined}>
@@ -209,6 +219,18 @@ export function DecisionDialog({ requestId, itemId, intent, onClose, onDecided, 
               Default: the earliest default TTL of the target feeds.
             </p>
           </div>
+
+          {scansMissing && (
+            <div className="field">
+              <label className="row">
+                <input type="checkbox" checked={overrideScans} aria-describedby="decision-override-help" onChange={(e) => setOverrideScans(e.target.checked)} />
+                Approve without scan results
+              </label>
+              <p id="decision-override-help" className="hint">
+                No check has reported on this version since it was requested. The override is recorded in the audit log.
+              </p>
+            </div>
+          )}
 
           {error && <ErrorState message={error.message} error={error.cause} />}
           <div className="actions">
