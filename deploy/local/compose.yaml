@@ -53,7 +53,7 @@ services:
     restart: unless-stopped
 
   seaweedfs:
-    image: chrislusf/seaweedfs:4.57@sha256:ac75168c58bd25cb9a01ae7e41647373c53a20894ed5696f3aa2d17f12a29e6f
+    image: chrislusf/seaweedfs:4.58@sha256:f26673b1a6c7545d8b68f70513ebe07b71d2c5d1173357039e5b679bcb5ea168
     command: ["server", "-dir=/data", "-ip=seaweedfs", "-ip.bind=0.0.0.0", "-volume.max=0", "-master.volumeSizeLimitMB=1024",
       "-s3", "-s3.port=8333", "-s3.config=/run/secrets/seaweed/s3.json"]
     volumes:
@@ -69,7 +69,7 @@ services:
     restart: unless-stopped
 
   s3-init:
-    image: chrislusf/seaweedfs:4.57@sha256:ac75168c58bd25cb9a01ae7e41647373c53a20894ed5696f3aa2d17f12a29e6f
+    image: chrislusf/seaweedfs:4.58@sha256:f26673b1a6c7545d8b68f70513ebe07b71d2c5d1173357039e5b679bcb5ea168
     entrypoint: ["/bin/sh", "-c"]
     command: ["echo s3.bucket.list | weed shell -master=seaweedfs:9333 | grep -qw yardlock || echo 's3.bucket.create -name yardlock' | weed shell -master=seaweedfs:9333 | grep -q 'created bucket'"]
     depends_on: {seaweedfs: {condition: service_healthy}}
