@@ -2,7 +2,7 @@
 # Client tools for the local smoke test. The image trusts no public CA: only the local Caddy root mounted at
 # /run/yardlock-ca/ca.crt, so every fetch has to go through Yardlock.
 # Same version and key as hack/tools.env (make verify-tools checks they match). A bad signature or a rotated key fails the build.
-FROM node:26-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS terraform
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS terraform
 ARG TARGETARCH
 ARG TERRAFORM_VERSION=1.14.6
 ARG HASHICORP_GPG_FINGERPRINT=C874011F0AB405110D02105534365D9472D7468F
@@ -24,7 +24,7 @@ RUN set -eu; \
 
 # Same version and sha256 values as hack/tools.env (make verify-tools checks they match); the download is also checked
 # against the release's published .sha256sum.
-FROM node:26-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS helm
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS helm
 ARG TARGETARCH
 ARG HELM_VERSION=4.3.3
 ARG HELM_SHA256_AMD64=6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
@@ -43,7 +43,7 @@ FROM gcr.io/go-containerregistry/crane:v0.22.1@sha256:1f968817b95790bed063f71175
 
 FROM golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS golang
 
-FROM node:26-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33
 COPY --from=terraform /out/terraform /usr/local/bin/terraform
 COPY --from=crane /ko-app/crane /usr/local/bin/crane
 COPY --from=helm /out/helm /usr/local/bin/helm
